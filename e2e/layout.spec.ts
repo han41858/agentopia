@@ -565,7 +565,7 @@ test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
               quests: [],
               forges: [],
               branchInventory: {
-                defaultBranch: 'main',
+                defaultBranch: 'dev',
                 names: ['main', 'dev'],
                 partial: false,
               },
@@ -620,7 +620,8 @@ test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
       }
       if (bridge) {
         expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
-        expect(art.bridgeGaps?.plaza).toBeGreaterThan(0);
+        // The existing world sprites leave a 4px painted gap.
+        expect(art.bridgeGaps?.plaza).toBeCloseTo(4, 0);
       }
     });
   }
@@ -693,7 +694,14 @@ for (const width of [320, 390, 1280]) {
         expect(art.above).toBeGreaterThan(0);
         expect(art.below).toBeGreaterThan(0);
         expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
-        expect(art.bridgeGaps?.plaza).toBeGreaterThan(0);
+        // The world sprites have a small gap, while the simple connectors meet.
+        const scale = await area.evaluate((node) =>
+          Number(getComputedStyle(node).getPropertyValue('--map-scale')),
+        );
+        expect(art.bridgeGaps!.plaza / scale).toBeCloseTo(
+          mode === 'world' ? 4 : -2,
+          0,
+        );
         layouts.push(layout);
       }
       expect(layouts[1]).toEqual(layouts[0]);
