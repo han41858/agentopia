@@ -571,7 +571,11 @@ function confirmedIntervention(
     !state?.recovery?.pending &&
     (state?.status === 'failed' || developmentFailed)
   )
-    return { kind: 'failed', reason: reason ?? failureReason };
+    return {
+      kind: 'failed',
+      reason:
+        state?.status === 'failed' ? (reason ?? failureReason) : failureReason,
+    };
 }
 
 function approvalRequired(run?: Run): RecoveryBadge | undefined {

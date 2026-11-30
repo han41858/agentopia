@@ -1521,6 +1521,7 @@ test('parallel cancellations stay in history without hiding development or its r
   const checkpoint = comment(1, 'developing', {
     runId: undefined,
     run: current.id,
+    reason: '개발 커밋을 게시했습니다.',
   });
   const userComment = {
     ...comment(1, 'failed', { runId: 103 }),
@@ -1556,6 +1557,11 @@ test('parallel cancellations stay in history without hiding development or its r
     const interrupted = quest({ ...current, status: 'completed', conclusion });
     assert.equal(interrupted.stage, expected);
     assert.equal(interrupted.evidence?.url, current.html_url);
+    if (conclusion === 'failure')
+      assert.equal(
+        interrupted.issueRecoveryBadge?.reason,
+        'AI development · failure',
+      );
     assert.equal(
       interrupted.issueRecoveryBadge?.kind,
       conclusion === 'action_required'
