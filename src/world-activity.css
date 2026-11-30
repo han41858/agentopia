@@ -262,13 +262,16 @@
   padding-inline: 28px;
 }
 .heritage-arc {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(var(--map-hit-size), 1fr));
-  /* Keep the four positions independent of the artwork and growth tier. */
-  width: calc(4 * var(--heritage-column-size) + 12px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  width: fit-content;
   max-width: 100%;
-  column-gap: 4px;
+  gap: 4px;
   margin: 0 auto;
+  /* Clear the sides of the arch without staggering the baseline. */
+  padding-block-start: 12px;
 }
 .heritage-arc:empty {
   /* Keep a target for the lazy-load observer without reserving a row. */
@@ -278,6 +281,7 @@
   width: 1px;
   min-height: 1px;
   margin: 0;
+  padding: 0;
 }
 .heritage-arc:not(:empty) + .kingdom {
   /* Move the art up without shrinking the palace button. */
@@ -287,12 +291,11 @@
   display: grid;
   place-items: end center;
   position: relative;
-  align-self: start;
-  /* Reserve the same baseline and palace clearance in both modes. */
-  min-height: max(var(--map-hit-size), calc(var(--heritage-column-size) + 2px));
-  width: 100%;
-  min-width: var(--map-hit-size);
-  margin-top: var(--arc-drop);
+  flex: none;
+  box-sizing: border-box;
+  /* The smaller simple bar uses the same tier-sized slot as the world art. */
+  width: max(var(--map-hit-size), var(--heritage-art-size));
+  height: max(var(--map-hit-size), calc(var(--heritage-art-size) + 2px));
   padding: 0 0 2px;
   border: 0;
   border-radius: 5px;
@@ -313,13 +316,8 @@
     width 250ms ease,
     height 250ms ease;
 }
-.heritage-arc:not(.heritage-arc--simple) .heritage-building {
-  width: 100%;
-  max-width: var(--heritage-column-size);
-}
 .heritage-arc:not(.heritage-arc--simple) .facility-sprite {
-  /* Scale every tier with the available column, rather than clipping large tiers to one size. */
-  width: var(--heritage-art-width);
+  width: var(--heritage-art-size);
   height: auto;
   aspect-ratio: 1;
   object-fit: contain;
