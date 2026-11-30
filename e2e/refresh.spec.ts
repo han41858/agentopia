@@ -1,3 +1,4 @@
+import type { Report } from '../server/model.ts';
 import { alpha, alphaReport, empty, noPlaza } from './fixtures.ts';
 import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import type { Call } from './github.ts';
@@ -5,6 +6,162 @@ import { expect, test } from './test.ts';
 
 const summary = (calls: Call[]) =>
   calls.map((call) => `${call.kind} ${call.repo}`).sort();
+
+for (const { mode, reducedMotion } of [
+  { mode: 'world', reducedMotion: 'no-preference' },
+  { mode: 'simple', reducedMotion: 'no-preference' },
+  { mode: 'world', reducedMotion: 'reduce' },
+] as const) {
+  test(`PR·이슈 변경 강조의 표시와 만료를 유지한다 (${mode}, ${reducedMotion})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    await openWorld(page, [alpha], mode);
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    const switchMode = page.getByRole('button', { name: '간단 모드' });
+    const responsePromise = page.waitForResponse((response) => {
+      const params = new URL(response.url()).searchParams;
+      return params.get('refresh') === '1' && params.get('branches') === '1';
+    });
+    await refresh.click();
+    const response = await responsePromise;
+    const body = (await response.json()) as Report | { report: Report };
+    const report = 'report' in body ? body.report : body;
+    await settled(page);
+
+    const pulls = (report.forges ?? report.pullQuests ?? []).map((pull) => ({
+      ...pull,
+      stage: pull.stage === 'ci' ? ('developing' as const) : ('ci' as const),
+    }));
+    const updated: Report = {
+      ...report,
+      forges: pulls,
+      quests: report.quests.map((quest) =>
+        quest.state === 'open'
+          ? {
+              ...quest,
+              stage: quest.stage === 'developing' ? 'ci' : 'developing',
+            }
+          : quest,
+      ),
+    };
+    const reportPath = new URL(response.url()).pathname;
+    await page.route(
+      (url) =>
+        url.pathname === reportPath && url.searchParams.get('refresh') === '1',
+      (route) =>
+        route.fulfill({
+          json: 'report' in body ? { ...body, report: updated } : updated,
+        }),
+    );
+
+    const pulseSelector =
+      '.facility-marker .party-pulse, .expedition .party-pulse';
+    const pulses = page.locator(pulseSelector);
+    await expect
+      .poll(() =>
+        pulses.evaluateAll((nodes) =>
+          nodes.every((node) => getComputedStyle(node).opacity === '0'),
+        ),
+      )
+      .toBe(true);
+
+    // Pause the real CSS timeline as soon as the changed report is rendered.
+    // Seeking makes the two sides of the boundary testable without wall-clock races.
+    const paused = page.evaluate((selector) => {
+      return new Promise<number>((resolve) => {
+        const observer = new MutationObserver(() => {
+          const nodes = [...document.querySelectorAll(selector)];
+          const animations = nodes.flatMap((node) =>
+            node
+              .getAnimations()
+              .filter(
+                (animation) =>
+                  animation instanceof CSSAnimation &&
+                  animation.animationName === 'party-highlight-window' &&
+                  animation.playState !== 'finished',
+              ),
+          );
+          if (!animations.length) return;
+          observer.disconnect();
+          for (const animation of animations) {
+            animation.pause();
+            animation.currentTime = 700;
+          }
+          resolve(animations.length);
+        });
+        observer.observe(document.querySelector('.map-viewport')!, {
+          childList: true,
+          subtree: true,
+        });
+      });
+    }, pulseSelector);
+    await refresh.click();
+    expect(await paused).toBeGreaterThanOrEqual(2);
+    await settled(page);
+
+    const prPulse = page.locator('.facility-marker .party-pulse').first();
+    const issuePulse = page.locator('.expedition .party-pulse').first();
+    const seek = async (time: number) => {
+      for (const pulse of [prPulse, issuePulse]) {
+        await pulse.evaluate((node, time) => {
+          const timer = node
+            .getAnimations()
+            .find(
+              (animation) =>
+                animation instanceof CSSAnimation &&
+                animation.animationName === 'party-highlight-window',
+            );
+          if (timer?.playState !== 'paused') {
+            throw new Error(
+              '모드 전환 또는 동일 갱신이 강조 타이머를 바꿨습니다.',
+            );
+          }
+          timer.currentTime = time;
+        }, time);
+      }
+    };
+
+    for (const pulse of [prPulse, issuePulse]) {
+      await expect(pulse).toHaveCSS('opacity', '1');
+      await expect(pulse).toHaveCSS(
+        'box-shadow',
+        mode === 'simple' || reducedMotion === 'reduce' ? /inset/ : 'none',
+      );
+    }
+    await switchMode.click();
+    for (const pulse of [prPulse, issuePulse]) {
+      await expect(pulse).toHaveCSS(
+        'box-shadow',
+        mode === 'world' || reducedMotion === 'reduce' ? /inset/ : 'none',
+      );
+    }
+
+    const issue = page
+      .locator('button.expedition')
+      .filter({ has: page.locator('.party-pulse') })
+      .first();
+    await issue.hover();
+    await issue.focus();
+    await expect(issue).toBeFocused();
+    expect(await issue.evaluate((node) => node.matches(':hover'))).toBe(true);
+    await expect(issuePulse).toHaveCSS('pointer-events', 'none');
+
+    await seek(1499);
+    await expect(prPulse).toHaveCSS('opacity', '1');
+    await expect(issuePulse).toHaveCSS('opacity', '1');
+    await seek(1500);
+    await expect(prPulse).toHaveCSS('opacity', '0');
+    await expect(issuePulse).toHaveCSS('opacity', '0');
+    await expect(issue).toBeFocused();
+
+    await refresh.click();
+    await settled(page);
+    await seek(1500);
+    await expect(prPulse).toHaveCSS('opacity', '0');
+    await expect(issuePulse).toHaveCSS('opacity', '0');
+  });
+}
 
 test.describe('갱신 요청 수', () => {
   test('첫 로드는 저장소마다 왕국 1회, 유산 1회만 요청한다', async ({
