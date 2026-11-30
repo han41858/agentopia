@@ -903,6 +903,8 @@ test.describe('월드맵 배치 순서', () => {
         url: `https://github.com/${alpha}/pull/${number}`,
         draft: false,
         stage: number === 99 ? (failed ? 'failed' : 'ci') : 'idle',
+        recoveryBadge:
+          number === 99 && failed ? { kind: 'stopped' } : undefined,
         issues: number === 99 ? [9, 10] : number === 100 ? [9, 15] : [],
         runs: [],
       }));
@@ -913,6 +915,8 @@ test.describe('월드맵 배치 순서', () => {
         url: `https://github.com/${alpha}/issues/${number}`,
         state: 'open',
         stage: number === 10 && failed ? 'failed' : 'idle',
+        issueRecoveryBadge:
+          number === 10 && failed ? { kind: 'stopped' } : undefined,
         parent: [10, 2, 9].includes(number) ? 20 : undefined,
         subIssueCount: number === 20 ? 3 : undefined,
         workPull: undefined,

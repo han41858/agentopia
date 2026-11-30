@@ -252,7 +252,6 @@ type AutomationState = {
   reviewer?: Agent;
   pullNumber?: number;
   phase?: string;
-  failureCode?: string;
   recovery?: {
     pending?: string;
     ciReviewHead?: string;
@@ -562,16 +561,17 @@ const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
 };
 
 function confirmedIntervention(
-  state?: AutomationState,
+  state: AutomationState | undefined,
+  developmentFailed: boolean,
+  failureReason?: string,
 ): RecoveryBadge | undefined {
   const reason = typeof state?.reason === 'string' ? state.reason : undefined;
   if (state?.status === 'needs_human') return { kind: 'stopped', reason };
   if (
-    state?.status === 'failed' &&
-    state.failureCode === 'execution_failed' &&
-    !state.recovery?.pending
+    !state?.recovery?.pending &&
+    (state?.status === 'failed' || developmentFailed)
   )
-    return { kind: 'failed', reason };
+    return { kind: 'failed', reason: reason ?? failureReason };
 }
 
 function approvalRequired(run?: Run): RecoveryBadge | undefined {
@@ -1076,7 +1076,13 @@ export function makeQuests(
         ? undefined
         : manuallyStopped
           ? { kind: 'stopped' as const, reason }
-          : (confirmedIntervention(state) ??
+          : (confirmedIntervention(
+              state,
+              outcome === 'failed' &&
+                stage === 'failed' &&
+                !approvedForCompletion,
+              reason,
+            ) ??
             (stage === 'attention'
               ? (approvalRequired(run) ?? approvalRequired(ci))
               : undefined));

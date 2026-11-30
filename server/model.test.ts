@@ -1558,7 +1558,11 @@ test('parallel cancellations stay in history without hiding development or its r
     assert.equal(interrupted.evidence?.url, current.html_url);
     assert.equal(
       interrupted.issueRecoveryBadge?.kind,
-      conclusion === 'action_required' ? 'stopped' : undefined,
+      conclusion === 'action_required'
+        ? 'stopped'
+        : conclusion === 'failure'
+          ? 'failed'
+          : undefined,
     );
   }
   assert.equal(
@@ -1580,6 +1584,16 @@ test('parallel cancellations stay in history without hiding development or its r
   });
   assert.equal(quest(current, human).stage, 'attention');
   assert.equal(quest(current, human).reason, '사람 확인 요청');
+  const lostCheckpoint = makeQuests(
+    commitTrail,
+    [issue(1)],
+    [],
+    [{ ...current, status: 'completed', conclusion: 'failure' }],
+    [],
+    new Map(),
+    [],
+  )[0];
+  assert.equal(lostCheckpoint.issueRecoveryBadge?.kind, 'failed');
 
   const retry = quest({ ...current, run_attempt: 2 }, human);
   assert.equal(retry.stage, 'developing');
@@ -2146,10 +2160,13 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
   );
   assert.equal(
     observe([], [previous], [comment(2, 'failed', { reason })]).quest
-      .issueRecoveryBadge,
-    undefined,
+      .issueRecoveryBadge?.kind,
+    'failed',
   );
-  assert.equal(observe([], [previous], []).quest.issueRecoveryBadge, undefined);
+  assert.equal(
+    observe([], [previous], []).quest.issueRecoveryBadge?.kind,
+    'failed',
+  );
   assert.equal(
     observe(
       [],
@@ -2193,7 +2210,6 @@ test('only a confirmed queued retry marks the issue and its last verified PR as 
   const pending = run(2, { id: failed.id + 1, status: 'pending' });
   const checkpoint = comment(2, 'failed', {
     pullNumber: pull.number,
-    failureCode: 'execution_failed',
     reason: '검사 실패',
   });
   function observe(runs: Run[], comments: Comment[], current = pull) {
@@ -2371,7 +2387,6 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     forge('failed', {
       reason: '실행 종료',
       recovery: {},
-      failureCode: 'execution_failed',
     }).recoveryBadge,
     {
       kind: 'failed',
