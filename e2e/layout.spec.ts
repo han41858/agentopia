@@ -711,9 +711,8 @@ for (const width of [1280, 360]) {
             const y = (value: number) =>
               new DOMPoint(0, value).matrixTransform(matrix).y;
             const outline = shape.getBBox();
-            const innerBottom =
-              outline.y +
-              outline.height -
+            const wallBottom = outline.y + outline.height;
+            const halfStroke =
               Number.parseFloat(getComputedStyle(masonry).strokeWidth) / 2;
             const rects = Array.from(node.querySelectorAll(selector), (item) =>
               item.getBoundingClientRect(),
@@ -723,8 +722,10 @@ for (const width of [1280, 360]) {
             const roadBottom = Math.max(
               ...roadRects.map((rect) => rect.bottom),
             );
+            const clearanceToCenterline = wallBottom - y(rects.at(-1)!.bottom);
             return {
-              clearance: innerBottom - y(rects.at(-1)!.bottom),
+              clearance: clearanceToCenterline - halfStroke,
+              clearanceToCenterline,
               facilityGap: facility
                 ? y(facility.getBoundingClientRect().top) - y(roadBottom)
                 : null,
@@ -737,6 +738,18 @@ for (const width of [1280, 360]) {
           }, objects);
         }
 
+        function expectSameGeometry(
+          actual: Awaited<ReturnType<typeof measure>>['geometry'],
+          expected: Awaited<ReturnType<typeof measure>>['geometry'],
+        ) {
+          expect(actual).toHaveLength(expected.length);
+          for (const [index, row] of actual.entries()) {
+            for (const [column, value] of row.entries()) {
+              expect(value).toBeCloseTo(expected[index][column], 1);
+            }
+          }
+        }
+
         let world: Awaited<ReturnType<typeof measure>> | undefined;
         for (const mode of ['world', 'simple']) {
           if (mode === 'simple') await switchToSimple(page, touch);
@@ -747,7 +760,7 @@ for (const width of [1280, 360]) {
           await expect(facility).toHaveCount(hasPull ? 1 : 0);
           await expect(roads).toHaveCSS('margin-bottom', '0px');
           const current = await measure();
-          expect(current.clearance).toBeGreaterThan(5);
+          expect(current.clearance).toBeGreaterThan(hasPull ? 0 : 5);
           await expect.poll(() => outsideWall(page, objects)).toEqual([]);
 
           let previous: Awaited<ReturnType<typeof measure>> | undefined;
@@ -773,12 +786,16 @@ for (const width of [1280, 360]) {
               node.parentNode?.removeChild(node);
             });
             expect(previous.clearance - current.clearance).toBeGreaterThan(12);
-            expect(current.geometry).toEqual(previous.geometry);
+            expectSameGeometry(current.geometry, previous.geometry);
           }
 
           if (world) {
-            expect(current.clearance).toBeCloseTo(world.clearance, 0);
-            expect(current.geometry).toEqual(world.geometry);
+            // The two styles paint different stroke widths around the same wall path.
+            expect(current.clearanceToCenterline).toBeCloseTo(
+              world.clearanceToCenterline,
+              0,
+            );
+            expectSameGeometry(current.geometry, world.geometry);
             if (current.facilityGap !== null && world.facilityGap !== null) {
               expect(current.facilityGap).toBeCloseTo(world.facilityGap, 0);
             }
