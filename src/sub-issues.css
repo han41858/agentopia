@@ -4,12 +4,32 @@
   list-style: none;
 }
 
+.detail-dialog.issue-dialog .sub-issues h4 {
+  margin-block-end: 4px;
+}
+
 .sub-issues li > a {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   min-height: 44px;
   overflow-wrap: anywhere;
+}
+
+.issue-dialog .sub-issues li > a {
+  box-sizing: border-box;
+  min-height: 24px;
+  padding-block: 2px;
+}
+
+.issue-dialog .sub-issues li > a > span:last-child {
+  min-width: 0;
+}
+
+@media (any-pointer: coarse) {
+  .issue-dialog .sub-issues li > a {
+    min-height: 44px;
+  }
 }
 
 .sub-issues a > [role='img'] {

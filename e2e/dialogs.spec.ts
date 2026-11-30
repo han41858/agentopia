@@ -1006,6 +1006,165 @@ test.describe('상세 창', () => {
     });
   }
 
+  for (const mode of ['world', 'simple'] as const) {
+    for (const touch of [false, true]) {
+      test.describe(`서브 이슈 간격: ${mode}, ${touch ? '터치' : '데스크톱'}`, () => {
+        test.use({
+          hasTouch: touch,
+          viewport: touch
+            ? { width: 320, height: 420 }
+            : { width: 1280, height: 720 },
+        });
+
+        test('같은 여섯 항목을 입력 방식에 맞춰 표시한다', async ({
+          page,
+          context,
+        }) => {
+          await mockGitHub(page);
+          await seedSettings(page, [alpha], mode);
+          const items = [
+            ...done,
+            child(204, 'open'),
+            { ...child(205, 'open'), title: 'x'.repeat(48) },
+          ];
+          const report = structuredClone(alphaReport);
+          const parent = report.quests.find(({ number }) => number === 1)!;
+          report.quests = [
+            {
+              ...parent,
+              number: 122,
+              url: issueUrl(122),
+              subIssueCount: items.length,
+              subIssues: { items },
+            },
+          ];
+          await page.route('**/api/github?**', async (route) => {
+            const params = new URL(route.request().url()).searchParams;
+            if (
+              params.get('repo') !== alpha ||
+              ['summary', 'activity', 'heritage', 'repository', 'reviews'].some(
+                (key) => params.has(key),
+              )
+            )
+              return route.fallback();
+            await route.fulfill({ json: report });
+          });
+
+          await page.goto('/');
+          await settled(page);
+          await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+            'data-display-mode',
+            mode,
+          );
+          await page.getByRole('button', { name: /^이슈 #122 / }).click();
+          const dialog = page.getByRole('dialog', { name: '이슈 #122' });
+          const section = dialog.getByRole('region', { name: '서브 이슈' });
+          const heading = section.getByRole('heading', {
+            name: '서브 이슈 · 4/6 완료',
+          });
+          await expect(heading).toBeVisible();
+          const links = section.getByRole('link');
+          await expect(links).toHaveCount(6);
+          const headingBox = (await heading.boundingBox())!;
+          const firstBox = (await links.first().boundingBox())!;
+          const headingGap = firstBox.y - (headingBox.y + headingBox.height);
+          expect(headingGap).toBeGreaterThanOrEqual(0);
+          expect(headingGap).toBeLessThanOrEqual(4);
+
+          if (!touch) {
+            const heights = await section.getByRole('list').evaluate((list) => {
+              const links = Array.from(
+                list.querySelectorAll<HTMLAnchorElement>('li > a'),
+              );
+              const rowHeights = links.map(
+                (link) => link.getBoundingClientRect().height,
+              );
+              const compact = list.getBoundingClientRect().height;
+              // Measure the former 44px minimum with the same data and viewport.
+              for (const link of links) link.style.minHeight = '44px';
+              const previous = list.getBoundingClientRect().height;
+              for (const link of links) link.style.removeProperty('min-height');
+              return { compact, previous, rowHeights };
+            });
+            console.log('서브 이슈 데스크톱 높이 (px)', {
+              mode,
+              headingGap,
+              ...heights,
+            });
+            expect(heights.compact).toBeLessThan(heights.previous);
+            for (const height of heights.rowHeights) {
+              expect(height).toBeGreaterThanOrEqual(24);
+              expect(height).toBeLessThan(44);
+            }
+            await links.last().focus();
+            await expect(links.last()).toBeFocused();
+            return;
+          }
+
+          const rowHeights = await links.evaluateAll((nodes) =>
+            nodes.map((node) => node.getBoundingClientRect().height),
+          );
+          for (const height of rowHeights)
+            expect(height).toBeGreaterThanOrEqual(44);
+
+          const last = links.last();
+          const glyph = last.getByRole('img', { name: '열림' });
+          await expect(glyph).toBeVisible();
+          const title = last.locator('span').last();
+          await expect(title).toHaveText(`#205 · ${items[5].title}`);
+          const titleLayout = await title.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            return {
+              height: box.height,
+              lineHeight: parseFloat(getComputedStyle(node).lineHeight),
+              left: box.left,
+              right: box.right,
+              scrollWidth: node.scrollWidth,
+              clientWidth: node.clientWidth,
+            };
+          });
+          console.log('서브 이슈 터치 레이아웃 (px)', {
+            mode,
+            headingGap,
+            rowHeights,
+            titleLayout,
+          });
+          expect(titleLayout.height).toBeGreaterThan(titleLayout.lineHeight);
+          expect(titleLayout.scrollWidth).toBeLessThanOrEqual(
+            titleLayout.clientWidth,
+          );
+          const glyphBox = (await glyph.boundingBox())!;
+          const linkBox = (await last.boundingBox())!;
+          expect(glyphBox.x + glyphBox.width).toBeLessThan(titleLayout.left);
+          expect(titleLayout.right).toBeLessThanOrEqual(
+            linkBox.x + linkBox.width,
+          );
+
+          const header = dialog.locator('.dialog-heading');
+          const headerTop = (await header.boundingBox())!.y;
+          const scrollTop = await dialog
+            .locator('.dialog-body')
+            .evaluate((body) => {
+              body.scrollTop = body.scrollHeight;
+              return body.scrollTop;
+            });
+          expect(scrollTop).toBeGreaterThan(0);
+          expect((await header.boundingBox())!.y).toBeCloseTo(headerTop);
+
+          const url = issueUrl(205);
+          await context.route(url, (route) =>
+            route.fulfill({ body: 'Sub-issue' }),
+          );
+          const [popup] = await Promise.all([
+            page.waitForEvent('popup'),
+            last.tap(),
+          ]);
+          await expect(popup).toHaveURL(url);
+        });
+      });
+    }
+  }
+
   test('몬스터: PR별로 기록을 열고 근거와 실행 링크를 중복 표시하지 않는다', async ({
     page,
   }) => {
