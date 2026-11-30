@@ -37,6 +37,13 @@ export const simpleSprites = {
   adventurerClaude: badge('CL', '#704934'),
   partyLeader: badge('A', '#3e5176'),
 };
-export const simpleHeritage = symbol(
-  '<rect x="18" y="5" width="12" height="36" rx="1" fill="#6c97a0"/><path d="M12 42h24"/>',
-);
+export const simpleHeritageHeights = [12, 26, 40, 54, 68] as const;
+
+export const simpleHeritage = simpleHeritageHeights.map((height) => ({
+  width: 18,
+  height,
+  src: symbol(
+    `<g stroke-width="1.2"><rect x="4.8" y="1" width="8.4" height="${height - 3}" rx="0.7" fill="#6c97a0"/><path d="M0.6 ${height - 1}h16.8"/></g>`,
+    `0 0 18 ${height}`,
+  ),
+}));

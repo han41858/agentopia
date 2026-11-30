@@ -1006,6 +1006,10 @@ for (const width of [1280, 390, 320]) {
         else await monument.click();
         const dialog = page.getByRole('dialog');
         await expect(dialog.locator('.heritage-total dd')).toHaveText('13');
+        await expect(dialog.locator('.facility-detail img')).toHaveAttribute(
+          'src',
+          small.src ?? '',
+        );
         await dialog.getByRole('button', { name: '닫기' }).click();
 
         counts = [20_001, 20_001, 45_001, 100_001];
@@ -1015,14 +1019,26 @@ for (const width of [1280, 390, 320]) {
         expect(gaps.above).toBeGreaterThan(0);
         expect(gaps.below).toBeGreaterThan(0);
         for (const [index, building] of maximum.entries()) {
-          expect(building.src).toBe(mixed[index].src);
           if (index)
             expect(building.left).toBeGreaterThan(maximum[index - 1].right);
           if (mode === 'simple') {
+            expect(building.height).toBeCloseTo(68, 0);
             expect(building.width).toBeCloseTo(mixed[index].width, 0);
             expect(building.baseline).toBeCloseTo(mixed[index].baseline, 0);
-          } else if (!touch) {
-            expect(building.width).toBeCloseTo(88, 0);
+          } else {
+            expect(building.src).toBe(mixed[index].src);
+            if (!touch) expect(building.width).toBeCloseTo(88, 0);
+          }
+        }
+        if (mode === 'simple') {
+          expect(small.height).toBeCloseTo(12, 0);
+          for (const bar of [...mixed, ...maximum]) {
+            const height = Math.round(bar.height);
+            const svg = decodeURIComponent(bar.src ?? '');
+            expect(svg).toContain(
+              `<rect x="4.8" y="1" width="8.4" height="${height - 3}" rx="0.7" fill="#6c97a0"/>`,
+            );
+            expect(svg).toContain(`<path d="M0.6 ${height - 1}h16.8"/>`);
           }
         }
         await testInfo.attach(`heritage-growth-${mode}`, {

@@ -1,4 +1,3 @@
-import { heritageSize } from './object-sizes.ts';
 import { heritageTier } from './heritage-scale.ts';
 import { WorldArt } from './world-art.tsx';
 import { useState } from 'react';
@@ -586,7 +585,7 @@ export function HeritageDetail({
         <div className="facility-detail">
           <WorldArt
             sprite={sprite}
-            size={heritageSize(heritageTier(metric, record?.count))}
+            heritageTier={heritageTier(metric, record?.count)}
             className="facility-sprite"
           />
         </div>
