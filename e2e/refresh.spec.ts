@@ -11,6 +11,7 @@ for (const { mode, reducedMotion } of [
   { mode: 'world', reducedMotion: 'no-preference' },
   { mode: 'simple', reducedMotion: 'no-preference' },
   { mode: 'world', reducedMotion: 'reduce' },
+  { mode: 'simple', reducedMotion: 'reduce' },
 ] as const) {
   test(`PR·이슈 변경 강조의 표시와 만료를 유지한다 (${mode}, ${reducedMotion})`, async ({
     page,
@@ -36,14 +37,29 @@ for (const { mode, reducedMotion } of [
     const updated: Report = {
       ...report,
       forges: pulls,
-      quests: report.quests.map((quest) =>
-        quest.state === 'open'
-          ? {
-              ...quest,
-              stage: quest.stage === 'developing' ? 'ci' : 'developing',
-            }
-          : quest,
-      ),
+      quests: report.quests.map((quest) => {
+        if (quest.number === 1) {
+          return {
+            ...quest,
+            stage: quest.stage === 'developing' ? 'ci' : 'developing',
+          };
+        }
+        if (quest.number === 2) {
+          // Change the failed issue's activity without clearing its failure.
+          return {
+            ...quest,
+            issueComments: 1,
+            activity: {
+              commits: 0,
+              issueComments: 1,
+              pullComments: 0,
+              reviews: 0,
+              participants: 1,
+            },
+          };
+        }
+        return quest;
+      }),
     };
     const reportPath = new URL(response.url()).pathname;
     await page.route(
@@ -66,29 +82,36 @@ for (const { mode, reducedMotion } of [
       )
       .toBe(true);
 
-    // Pause the real CSS timeline as soon as the changed report is rendered.
-    // Seeking makes the two sides of the boundary testable without wall-clock races.
+    // Freeze the CSS timelines on render so overlap and expiry can be checked
+    // without racing the decorative flash or the visibility window.
     const paused = page.evaluate((selector) => {
       return new Promise<number>((resolve) => {
         const observer = new MutationObserver(() => {
           const nodes = [...document.querySelectorAll(selector)];
           const animations = nodes.flatMap((node) =>
             node
-              .getAnimations()
+              .getAnimations({ subtree: true })
               .filter(
-                (animation) =>
+                (animation): animation is CSSAnimation =>
                   animation instanceof CSSAnimation &&
-                  animation.animationName === 'party-highlight-window' &&
                   animation.playState !== 'finished',
               ),
           );
-          if (!animations.length) return;
+          const timers = animations.filter(
+            (animation) => animation.animationName === 'party-highlight-window',
+          );
+          if (!timers.length) return;
           observer.disconnect();
-          for (const animation of animations) {
-            animation.pause();
-            animation.currentTime = 700;
+          for (const timer of timers) {
+            timer.pause();
+            timer.currentTime = 700;
           }
-          resolve(animations.length);
+          for (const animation of animations) {
+            if (animation.animationName !== 'party-pulse') continue;
+            animation.pause();
+            animation.currentTime = 262.5;
+          }
+          resolve(timers.length);
         });
         observer.observe(document.querySelector('.map-viewport')!, {
           childList: true,
@@ -97,13 +120,17 @@ for (const { mode, reducedMotion } of [
       });
     }, pulseSelector);
     await refresh.click();
-    expect(await paused).toBeGreaterThanOrEqual(2);
+    expect(await paused).toBeGreaterThanOrEqual(3);
     await settled(page);
 
-    const prPulse = page.locator('.facility-marker .party-pulse').first();
-    const issuePulse = page.locator('.expedition .party-pulse').first();
+    const pr = page.getByRole('button', { name: /^PR #11 · / });
+    const issue = page.getByRole('button', { name: /^이슈 #1 / });
+    const failed = page.getByRole('button', { name: /^이슈 #2 / });
+    const changedPulses = [pr, issue, failed].map((marker) =>
+      marker.locator('.party-pulse'),
+    );
     const seek = async (time: number) => {
-      for (const pulse of [prPulse, issuePulse]) {
+      for (const pulse of changedPulses) {
         await pulse.evaluate((node, time) => {
           const timer = node
             .getAnimations()
@@ -122,44 +149,82 @@ for (const { mode, reducedMotion } of [
       }
     };
 
-    for (const pulse of [prPulse, issuePulse]) {
-      await expect(pulse).toHaveCSS('opacity', '1');
-      await expect(pulse).toHaveCSS(
+    const expectInteraction = async () => {
+      for (const { marker, state, style } of [
+        { marker: issue, state: 'selected', style: 'solid' },
+        { marker: pr, state: 'related', style: 'dashed' },
+        { marker: failed, state: 'related', style: 'dashed' },
+      ]) {
+        await expect(marker).toHaveAttribute('data-highlight', state);
+        await expect(marker).toHaveCSS('outline-style', style);
+        await expect(marker).toHaveCSS('outline-color', 'rgb(250, 233, 167)');
+        await expect(marker).toHaveCSS('outline-offset', '1px');
+      }
+      await expect(failed).toHaveClass(/\bblocked\b/);
+      await expect(failed).toHaveCSS(
         'box-shadow',
-        mode === 'simple' || reducedMotion === 'reduce' ? /inset/ : 'none',
+        /rgb\(189, 108, 96\).*inset/,
       );
-    }
-    await switchMode.click();
-    for (const pulse of [prPulse, issuePulse]) {
-      await expect(pulse).toHaveCSS(
-        'box-shadow',
-        mode === 'world' || reducedMotion === 'reduce' ? /inset/ : 'none',
-      );
-    }
+    };
 
-    const issue = page
-      .locator('button.expedition')
-      .filter({ has: page.locator('.party-pulse') })
-      .first();
-    await issue.hover();
-    await issue.focus();
-    await expect(issue).toBeFocused();
-    expect(await issue.evaluate((node) => node.matches(':hover'))).toBe(true);
-    await expect(issuePulse).toHaveCSS('pointer-events', 'none');
+    const expectOverlap = async (displayMode: 'world' | 'simple') => {
+      await issue.hover();
+      expect(await issue.evaluate((node) => node.matches(':hover'))).toBe(true);
+      await expectInteraction();
+
+      await page.mouse.move(2, 2);
+      await issue.focus();
+      await expect(issue).toBeFocused();
+      await expectInteraction();
+
+      for (const pulse of changedPulses) {
+        await expect(pulse).toHaveCSS('opacity', '1');
+        await expect(pulse).toHaveCSS('pointer-events', 'none');
+        await expect(pulse).toHaveCSS('top', '3px');
+        if (displayMode === 'simple' || reducedMotion === 'reduce') {
+          await expect(pulse).toHaveCSS('border-top-style', 'dotted');
+          await expect(pulse).toHaveCSS(
+            'border-top-color',
+            'rgb(208, 187, 255)',
+          );
+        } else {
+          await expect(pulse).toHaveCSS('border-top-width', '0px');
+          const flash = await pulse.evaluate((node) => {
+            const style = getComputedStyle(node, '::before');
+            return {
+              opacity: Number(style.opacity),
+              visibility: style.visibility,
+              background: style.backgroundColor,
+            };
+          });
+          expect(flash.opacity).toBeGreaterThan(0.9);
+          expect(flash.visibility).toBe('visible');
+          expect(flash.background).not.toBe('rgba(0, 0, 0, 0)');
+        }
+      }
+    };
+
+    await expectOverlap(mode);
+    await switchMode.click();
+    await expectOverlap(mode === 'world' ? 'simple' : 'world');
 
     await seek(1499);
-    await expect(prPulse).toHaveCSS('opacity', '1');
-    await expect(issuePulse).toHaveCSS('opacity', '1');
+    for (const pulse of changedPulses) {
+      await expect(pulse).toHaveCSS('opacity', '1');
+    }
     await seek(1500);
-    await expect(prPulse).toHaveCSS('opacity', '0');
-    await expect(issuePulse).toHaveCSS('opacity', '0');
+    for (const pulse of changedPulses) {
+      await expect(pulse).toHaveCSS('opacity', '0');
+    }
     await expect(issue).toBeFocused();
+    await expectInteraction();
 
     await refresh.click();
     await settled(page);
     await seek(1500);
-    await expect(prPulse).toHaveCSS('opacity', '0');
-    await expect(issuePulse).toHaveCSS('opacity', '0');
+    for (const pulse of changedPulses) {
+      await expect(pulse).toHaveCSS('opacity', '0');
+    }
   });
 }
 
