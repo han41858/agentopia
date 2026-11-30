@@ -394,6 +394,17 @@
   --branch-plaza-gap: 0px;
   --branch-facility-gap: 0px;
 }
+.kingdom-area:has(> .branch-roads > .branch-plaza):not(
+    :has(> .kingdom-workshops)
+  ) {
+  /* Leave room inside the wall for the last branch or list button. */
+  padding-bottom: 22px;
+}
+.kingdom-area:not(:has(> .kingdom-workshops))
+  > .branch-roads:has(> .branch-plaza) {
+  /* The wall padding is enough when no workshop row follows the roads. */
+  margin-block-end: 0;
+}
 .branch-plaza,
 .branch-road-tiers {
   display: grid;

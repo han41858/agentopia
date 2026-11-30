@@ -1012,6 +1012,194 @@ test.describe('월드맵 배치 순서', () => {
   });
 });
 
+for (const width of [1280, 360]) {
+  const touch = width === 360;
+  test.describe(`왕국 하단 여백 (${width}px)`, () => {
+    test.use({
+      viewport: { width, height: 844 },
+      hasTouch: touch,
+      reducedMotion: 'reduce',
+    });
+
+    for (const scenario of ['plaza', 'branches', 'list', 'pull'] as const) {
+      test(`${scenario}: 두 모드에서 마지막 요소와 성벽 사이에 여유가 있다`, async ({
+        page,
+      }, testInfo) => {
+        await mockGitHub(page);
+        const hasPull = scenario === 'pull';
+        const hasBranch = scenario !== 'plaza';
+        const hasList = scenario === 'list';
+        const forge: PullQuest = {
+          number: 99,
+          title: '하단 여백 테스트 PR',
+          url: `https://github.com/${alpha}/pull/99`,
+          draft: false,
+          stage: 'idle',
+          runs: [],
+        };
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            params.get('repo') !== alpha ||
+            ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+              (key) => params.has(key),
+            )
+          ) {
+            await route.fallback();
+            return;
+          }
+          await route.fulfill({
+            json: {
+              ...alphaReport,
+              quests: [],
+              forges: hasPull ? [forge] : [],
+              branchInventory: {
+                defaultBranch: 'dev',
+                names: hasBranch ? ['main', 'dev', 'topic'] : ['main', 'dev'],
+                partial: hasList,
+              },
+              branchPulls: hasPull
+                ? [{ number: 99, base: 'dev', head: 'topic', merged: false }]
+                : [],
+            },
+          });
+        });
+        await seedSettings(page, [alpha]);
+        await page.goto('/');
+        await settled(page);
+
+        const area = page
+          .getByRole('region', { name: 'alpha', exact: true })
+          .locator('.kingdom-area');
+        const roads = area.locator('.branch-roads');
+        const plaza = roads.locator('[data-road-role="plaza"]');
+        const branch = roads.locator('[data-road-role="road"]');
+        const list = roads.getByRole('button', { name: '브랜치 목록' });
+        const facility = area.locator('.facility-marker');
+        const objects = '.branch-bridge, .branch-road-node, .facility-marker';
+        async function measure() {
+          // Wait for the wall's ResizeObserver after changing the bottom spacing.
+          await expect
+            .poll(() =>
+              area.evaluate((node) => {
+                if (!(node instanceof HTMLElement)) return false;
+                const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+                return wall?.viewBox.baseVal.height === node.offsetHeight;
+              }),
+            )
+            .toBe(true);
+          return area.evaluate((node, selector) => {
+            const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+            const shape = wall?.querySelector<SVGPathElement>('defs path');
+            const masonry = wall?.querySelector('.kingdom-wall-masonry');
+            const matrix = wall?.getScreenCTM()?.inverse();
+            if (!shape || !masonry || !matrix) {
+              throw new Error('성벽 도형을 찾지 못했습니다.');
+            }
+            const y = (value: number) =>
+              new DOMPoint(0, value).matrixTransform(matrix).y;
+            const outline = shape.getBBox();
+            const wallBottom = outline.y + outline.height;
+            const halfStroke =
+              Number.parseFloat(getComputedStyle(masonry).strokeWidth) / 2;
+            const rects = Array.from(node.querySelectorAll(selector), (item) =>
+              item.getBoundingClientRect(),
+            );
+            const facility = node.querySelector('.facility-marker');
+            const roadRects = facility ? rects.slice(0, -1) : rects;
+            const roadBottom = Math.max(
+              ...roadRects.map((rect) => rect.bottom),
+            );
+            const clearanceToCenterline = wallBottom - y(rects.at(-1)!.bottom);
+            return {
+              clearance: clearanceToCenterline - halfStroke,
+              clearanceToCenterline,
+              facilityGap: facility
+                ? y(facility.getBoundingClientRect().top) - y(roadBottom)
+                : null,
+              geometry: rects.map((rect) => [
+                rect.width * matrix.a,
+                rect.height * matrix.d,
+                y(rect.top) - y(rects[0].top),
+              ]),
+            };
+          }, objects);
+        }
+
+        function expectSameGeometry(
+          actual: Awaited<ReturnType<typeof measure>>['geometry'],
+          expected: Awaited<ReturnType<typeof measure>>['geometry'],
+        ) {
+          expect(actual).toHaveLength(expected.length);
+          for (const [index, row] of actual.entries()) {
+            for (const [column, value] of row.entries()) {
+              expect(value).toBeCloseTo(expected[index][column], 1);
+            }
+          }
+        }
+
+        let world: Awaited<ReturnType<typeof measure>> | undefined;
+        for (const mode of ['world', 'simple']) {
+          if (mode === 'simple') await switchToSimple(page, touch);
+          await expect(plaza).toBeVisible();
+          await expect(roads.locator('.branch-bridge')).toBeVisible();
+          await expect(branch).toHaveCount(hasBranch ? 1 : 0);
+          await expect(list).toHaveCount(hasList ? 1 : 0);
+          await expect(facility).toHaveCount(hasPull ? 1 : 0);
+          await expect(roads).toHaveCSS('margin-bottom', '0px');
+          const current = await measure();
+          expect(current.clearance).toBeGreaterThan(hasPull ? 0 : 5);
+          await expect.poll(() => outsideWall(page, objects)).toEqual([]);
+
+          let previous: Awaited<ReturnType<typeof measure>> | undefined;
+          if (hasPull) {
+            // One junction and one workshop keep their existing compact spacing.
+            await expect(roads).toHaveCSS('row-gap', '0px');
+            expect(current.facilityGap).not.toBeNull();
+            expect(current.facilityGap!).toBeGreaterThanOrEqual(-0.1);
+          } else {
+            // Restore only the old bottom rules, keeping the data and viewport fixed.
+            const baseline = await page.addStyleTag({
+              content: `
+                .kingdom-area:has(> .branch-roads > .branch-plaza):not(:has(> .kingdom-workshops)) {
+                  padding-bottom: 34px;
+                }
+                .kingdom-area:not(:has(> .kingdom-workshops)) > .branch-roads:has(> .branch-plaza) {
+                  margin-block-end: var(--branch-facility-gap, 11px);
+                }
+              `,
+            });
+            previous = await measure();
+            await baseline.evaluate((node) => {
+              node.parentNode?.removeChild(node);
+            });
+            expect(previous.clearance - current.clearance).toBeGreaterThan(12);
+            expectSameGeometry(current.geometry, previous.geometry);
+          }
+
+          if (world) {
+            // The two styles paint different stroke widths around the same wall path.
+            expect(current.clearanceToCenterline).toBeCloseTo(
+              world.clearanceToCenterline,
+              0,
+            );
+            expectSameGeometry(current.geometry, world.geometry);
+            if (current.facilityGap !== null && world.facilityGap !== null) {
+              expect(current.facilityGap).toBeCloseTo(world.facilityGap, 0);
+            }
+          } else {
+            world = current;
+          }
+          await testInfo.attach(`kingdom-bottom-${mode}`, {
+            body: JSON.stringify({ width, scenario, current, previous }),
+            contentType: 'application/json',
+          });
+        }
+      });
+    }
+  });
+}
+
 test.describe('창 너비에 따른 왕국 줄바꿈', () => {
   test.use({ reducedMotion: 'reduce' });
 
