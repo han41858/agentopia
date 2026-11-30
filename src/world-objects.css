@@ -161,10 +161,6 @@
     opacity: 1;
   }
 }
-.expedition.blocked {
-  --accent: #ffb4aa;
-  box-shadow: inset 0 0 0 1px #bd6c60;
-}
 .expedition.closed-issue {
   --accent: #bbc8d3;
 }

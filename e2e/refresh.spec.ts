@@ -160,11 +160,8 @@ for (const { mode, reducedMotion } of [
         await expect(marker).toHaveCSS('outline-color', 'rgb(250, 233, 167)');
         await expect(marker).toHaveCSS('outline-offset', '1px');
       }
-      await expect(failed).toHaveClass(/\bblocked\b/);
-      await expect(failed).toHaveCSS(
-        'box-shadow',
-        /rgb\(189, 108, 96\).*inset/,
-      );
+      await expect(failed).not.toHaveClass(/\bblocked\b/);
+      await expect(failed.locator('.monster-recovery')).toHaveCount(0);
     };
 
     const expectOverlap = async (displayMode: 'world' | 'simple') => {
