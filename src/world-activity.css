@@ -251,15 +251,11 @@
 .kingdom-area:has(.kingdom-workshops) {
   padding-bottom: 12px;
 }
-.kingdom-region:has(.heritage-slot),
-.kingdom-area:has(.heritage-slot) {
-  min-width: min(100%, 261px);
-}
 .kingdom-area:has(.heritage-slot) {
   /* Flatten the arch so the outer monuments still clear the wall. */
   --kingdom-arch-depth: 56;
   padding-top: 38px;
-  padding-inline: 28px;
+  padding-inline: 24px;
 }
 .heritage-arc {
   display: flex;
