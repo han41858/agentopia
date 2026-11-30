@@ -256,9 +256,11 @@ function heritageArtGaps(area: Locator) {
     const palaceArt = paintedColumns(palace);
     let above = Infinity;
     let below = Infinity;
+    let heritageBottom = -Infinity;
     for (const image of heritage) {
       for (const column of paintedColumns(image).columns) {
         if (!column) continue;
+        heritageBottom = Math.max(heritageBottom, column.bottom);
         const point = new DOMPoint(column.x, column.top).matrixTransform(
           inverse,
         );
@@ -286,6 +288,14 @@ function heritageArtGaps(area: Locator) {
             (palaceColumn.top - column.bottom) / matrix.d,
           );
       }
+    }
+    if (Number.isFinite(heritageBottom) && below === Infinity) {
+      // Narrow bars may have no painted column in common with the palace.
+      // Measure the vertical gap between the painted bounds in that case.
+      const palaceTop = Math.min(
+        ...palaceArt.columns.flatMap((column) => (column ? [column.top] : [])),
+      );
+      below = (palaceTop - heritageBottom) / matrix.d;
     }
     if (!Number.isFinite(above) || !Number.isFinite(below))
       throw new Error('유산 그림 위아래의 간격을 측정하지 못했습니다.');
