@@ -71,6 +71,19 @@ const recoveryCases = {
     'post-ci-limit',
     'during-review',
   ],
+  'manual CI repair': [
+    'manual-ci-success',
+    'manual-ci-pre-review',
+    'manual-ci-passing',
+    'manual-ci-passes-before-reservation',
+    'manual-ci-stale-attempt',
+    'manual-ci-base-shift',
+    'manual-ci-stop',
+    'manual-ci-closed-pr',
+    'manual-ci-closed-issue',
+    'manual-ci-manual-head',
+    'manual-ci-read-only',
+  ],
   'base and branch recovery': [
     'before',
     'after',
@@ -98,6 +111,7 @@ function registerRecoveryCase(group, testCase) {
     );
     const delayedPull = testCase === 'review-revision-delayed-pr';
     const scenario = delayedPull ? 'review-revision' : testCase;
+    const manualCi = scenario.startsWith('manual-ci-');
     const root = mkdtempSync(join(tmpdir(), 'agentopia-smoke-'));
     const cwd = process.cwd();
     t.after(() => {
@@ -196,6 +210,7 @@ function registerRecoveryCase(group, testCase) {
     const states = [];
     let issueBody = 'Update README.';
     let interrupted = false;
+    let manualDiagnosticRead = false;
     let resumed = false;
     let last,
       reviewCalls = 0,
@@ -312,6 +327,18 @@ function registerRecoveryCase(group, testCase) {
           assert.equal(saved().recovery.ciRepairs, undefined);
           assert.equal(saved().recovery.reviewRevisions, undefined);
           assert.equal(reviewCalls, 0);
+          edits.push({
+            path: 'README.md',
+            before: 'Updated',
+            after: 'Revision1',
+          });
+        }
+        if (commits && manualCi) {
+          const context = JSON.parse(body.input[0].content);
+          assert.match(context.failedCI, /src\/main.tsx:42 Property/);
+          assert.equal(context.developmentNote, '재현 조건');
+          assert.equal(saved().recovery.pending, 'development');
+          assert.equal(saved().recovery.manualCiRepair.ciAttempt, '1/1');
           edits.push({
             path: 'README.md',
             before: 'Updated',
@@ -478,7 +505,10 @@ function registerRecoveryCase(group, testCase) {
       assert.ok(pathname.startsWith(prefix));
       const path = pathname.slice(prefix.length);
       if (path === '/collaborators/tester/permission')
-        return Response.json({ permission: 'write' });
+        return Response.json({
+          permission:
+            resumed && scenario === 'manual-ci-read-only' ? 'read' : 'write',
+        });
       if (path === '/issues/15' && scenario === 'first-guard' && !resumed)
         throw Error('initial network failure');
       if (path === '/issues/15')
@@ -488,7 +518,10 @@ function registerRecoveryCase(group, testCase) {
               ? '🎨 이슈 팝업: 제목 옆에 활동량 표시하고 파티 목록 정리'
               : 'Test issue',
           body: issueBody,
-          state: 'open',
+          state:
+            resumed && scenario === 'manual-ci-closed-issue'
+              ? 'closed'
+              : 'open',
           labels: [
             { name: claudeDeveloper ? 'ai:develop:claude' : 'ai:develop' },
             ...(blocked ? [{ name: 'ai:stop' }] : []),
@@ -520,9 +553,17 @@ function registerRecoveryCase(group, testCase) {
         const conclusion =
           scenario === 'pre-review-cancelled' && !resumed
             ? 'cancelled'
-            : scenario.startsWith('pre-review-') &&
-                scenario !== 'pre-review-cancelled' &&
-                (commits === 1 || scenario === 'pre-review-repair-limit')
+            : (scenario.startsWith('pre-review-') &&
+                  scenario !== 'pre-review-cancelled' &&
+                  (commits === 1 || scenario === 'pre-review-repair-limit')) ||
+                (manualCi &&
+                  resumed &&
+                  commits === 1 &&
+                  scenario !== 'manual-ci-passing' &&
+                  !(
+                    scenario === 'manual-ci-passes-before-reservation' &&
+                    manualDiagnosticRead
+                  ))
               ? 'failure'
               : 'success';
         return Response.json({
@@ -562,6 +603,7 @@ function registerRecoveryCase(group, testCase) {
         });
       }
       if (path === '/check-runs/45/annotations') {
+        if (manualCi) manualDiagnosticRead = true;
         const ui = scenario === 'pre-review-ui-failure';
         return Response.json([
           {
@@ -802,6 +844,87 @@ function registerRecoveryCase(group, testCase) {
     )
       await assert.rejects(import(runner + '?first'));
     else await import(runner + '?first');
+    if (manualCi) {
+      const preReview = scenario === 'manual-ci-pre-review';
+      const checkpoint = saved();
+      checkpoint.status = 'needs_human';
+      checkpoint.reason = preReview
+        ? '리뷰 전 자동 수정 한도(1회)에 도달했습니다.'
+        : 'CI 자동 수정 한도(1회)에 도달했습니다.';
+      checkpoint.recovery[preReview ? 'preReviewRepairs' : 'ciRepairs'] = 1;
+      if (preReview) {
+        checkpoint.failureCode = 'pre_review_ci_repair_limit';
+        delete checkpoint.reviews;
+      }
+      function restore(record) {
+        last = last.replace(
+          /agentopia-ai-state:[^ ]+/,
+          'agentopia-ai-state:' +
+            Buffer.from(JSON.stringify(record)).toString('base64'),
+        );
+      }
+      restore(checkpoint);
+      const run = (id) => (process.env.GITHUB_RUN_ID = id);
+      run('2');
+      resumed = true;
+      if (scenario === 'manual-ci-base-shift') advance();
+      if (scenario === 'manual-ci-stop') blocked = true;
+      if (scenario === 'manual-ci-closed-pr')
+        pr.merged_at = '2026-01-01T00:00:00Z';
+      if (scenario === 'manual-ci-manual-head') {
+        git(remote, 'switch', branch);
+        git(remote, 'commit', '--allow-empty', '-m', 'human change');
+        git(remote, 'switch', 'dev');
+      }
+      writeFileSync(
+        event,
+        JSON.stringify({
+          repository: { full_name: repository },
+          sender: { login: 'tester' },
+          inputs: {
+            manual_ci_attempt:
+              scenario === 'manual-ci-stale-attempt' ? '1/2' : '1/1',
+            development_note: '재현 조건',
+          },
+        }),
+      );
+      await import(runner + '?manual-ci');
+      if (scenario !== 'manual-ci-success' && !preReview) {
+        assert.equal(developmentCalls, 1);
+        assert.equal(commits, 1);
+        assert.deepEqual(saved(), checkpoint);
+        return;
+      }
+      assert.equal(saved().status, 'ready');
+      assert.equal(saved().reviews[0].head, head);
+      assert.notEqual(head, checkpoint.head);
+      assert.equal(reviewCalls, 2);
+      assert.equal(developmentCalls, 2);
+      assert.equal(commits, 2);
+      const reservation = {
+        sourceHead: checkpoint.head,
+        ciAttempt: '1/1',
+        runId: 2,
+      };
+      assert.deepEqual(saved().recovery.manualCiRepair, reservation);
+      assert.equal(
+        saved().recovery[preReview ? 'preReviewRepairs' : 'ciRepairs'],
+        1,
+      );
+      const stoppedAgain = {
+        ...saved(),
+        status: 'needs_human',
+        reason: checkpoint.reason,
+      };
+      restore(stoppedAgain);
+      await import(runner + '?duplicate-manual-ci');
+      run('3');
+      await import(runner + '?manual-ci-exhausted');
+      assert.deepEqual(saved(), stoppedAgain);
+      assert.equal(developmentCalls, 2);
+      assert.equal(commits, 2);
+      return;
+    }
     if (scenario === 'pre-review-cancelled') {
       assert.equal(saved().status, 'waiting_ci');
       assert.equal(reviewCalls, 0);
