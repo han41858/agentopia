@@ -112,6 +112,8 @@ function registerRecoveryCase(group, testCase) {
     const delayedPull = testCase === 'review-revision-delayed-pr';
     const scenario = delayedPull ? 'review-revision' : testCase;
     const manualCi = scenario.startsWith('manual-ci-');
+    const manualCiBaseShift = scenario === 'manual-ci-base-shift';
+    const manualCiRun = manualCiBaseShift ? 51 : 1;
     const root = mkdtempSync(join(tmpdir(), 'agentopia-smoke-'));
     const cwd = process.cwd();
     t.after(() => {
@@ -174,8 +176,11 @@ function registerRecoveryCase(group, testCase) {
     );
     const stepOutput = join(root, 'step-output');
     writeFileSync(stepOutput, '');
+    const stepSummary = join(root, 'step-summary');
+    writeFileSync(stepSummary, '');
     Object.assign(process.env, {
       GITHUB_OUTPUT: stepOutput,
+      GITHUB_STEP_SUMMARY: stepSummary,
       GITHUB_EVENT_PATH: event,
       GITHUB_REPOSITORY: repository,
       GITHUB_REF: 'refs/heads/dev',
@@ -338,7 +343,10 @@ function registerRecoveryCase(group, testCase) {
           assert.match(context.failedCI, /src\/main.tsx:42 Property/);
           assert.equal(context.developmentNote, '재현 조건');
           assert.equal(saved().recovery.pending, 'development');
-          assert.equal(saved().recovery.manualCiRepair.ciAttempt, '1/1');
+          assert.equal(
+            saved().recovery.manualCiRepair.ciAttempt,
+            `${manualCiRun}/1`,
+          );
           edits.push({
             path: 'README.md',
             before: 'Updated',
@@ -569,7 +577,10 @@ function registerRecoveryCase(group, testCase) {
         return Response.json({
           workflow_runs: [
             {
-              id: commits,
+              id:
+                manualCiBaseShift && resumed && commits === 1
+                  ? manualCiRun
+                  : commits,
               run_attempt: 1,
               head_sha: head,
               pull_requests: [{ number: pr.number }],
@@ -579,7 +590,7 @@ function registerRecoveryCase(group, testCase) {
           ],
         });
       }
-      if (/^\/actions\/runs\/[12]\/attempts\/1\/jobs$/.test(path)) {
+      if (/^\/actions\/runs\/(?:1|2|51)\/attempts\/1\/jobs$/.test(path)) {
         return Response.json({
           jobs: [
             {
@@ -845,7 +856,8 @@ function registerRecoveryCase(group, testCase) {
       await assert.rejects(import(runner + '?first'));
     else await import(runner + '?first');
     if (manualCi) {
-      const preReview = scenario === 'manual-ci-pre-review';
+      const preReview =
+        scenario === 'manual-ci-pre-review' || manualCiBaseShift;
       const checkpoint = saved();
       checkpoint.status = 'needs_human';
       checkpoint.reason = preReview
@@ -876,25 +888,51 @@ function registerRecoveryCase(group, testCase) {
         git(remote, 'commit', '--allow-empty', '-m', 'human change');
         git(remote, 'switch', 'dev');
       }
-      writeFileSync(
-        event,
-        JSON.stringify({
-          repository: { full_name: repository },
-          sender: { login: 'tester' },
-          inputs: {
-            manual_ci_attempt:
-              scenario === 'manual-ci-stale-attempt' ? '1/2' : '1/1',
-            development_note: '재현 조건',
-          },
-        }),
-      );
-      await import(runner + '?manual-ci');
-      if (scenario !== 'manual-ci-success' && !preReview) {
+      const dispatch = (inputs) =>
+        writeFileSync(
+          event,
+          JSON.stringify({
+            repository: { full_name: repository },
+            sender: { login: 'tester' },
+            inputs,
+          }),
+        );
+      const manualInputs = {
+        manual_ci_attempt:
+          scenario === 'manual-ci-stale-attempt' ? '1/2' : '1/1',
+        development_note: '재현 조건',
+      };
+      dispatch(manualInputs);
+      if (
+        scenario !== 'manual-ci-success' &&
+        scenario !== 'manual-ci-pre-review'
+      ) {
+        await assert.rejects(import(runner + '?manual-ci'), (error) => {
+          const summary = readFileSync(stepSummary, 'utf8');
+          assert.match(summary, /운영자 CI 재개 거부/);
+          assert.ok(summary.includes(error.message));
+          if (manualCiBaseShift) assert.match(summary, /일반 수동 재개/);
+          return true;
+        });
         assert.equal(developmentCalls, 1);
         assert.equal(commits, 1);
         assert.deepEqual(saved(), checkpoint);
-        return;
+        if (!manualCiBaseShift) return;
+
+        run('3');
+        dispatch({});
+        await import(runner + '?manual-ci-refresh-base');
+        assert.equal(saved().status, 'needs_human');
+        assert.equal(saved().failureCode, 'pre_review_ci_repair_limit');
+        assert.equal(saved().base, base);
+        assert.notEqual(saved().head, checkpoint.head);
+        assert.equal(saved().recovery.manualCiRepair, undefined);
+        assert.equal(developmentCalls, 1);
+        checkpoint.head = saved().head;
+        run('4');
+        dispatch({ ...manualInputs, manual_ci_attempt: `${manualCiRun}/1` });
       }
+      await import(runner + '?accepted-manual-ci');
       assert.equal(saved().status, 'ready');
       assert.equal(saved().reviews[0].head, head);
       assert.notEqual(head, checkpoint.head);
@@ -903,8 +941,8 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(commits, 2);
       const reservation = {
         sourceHead: checkpoint.head,
-        ciAttempt: '1/1',
-        runId: 2,
+        ciAttempt: `${manualCiRun}/1`,
+        runId: manualCiBaseShift ? 4 : 2,
       };
       assert.deepEqual(saved().recovery.manualCiRepair, reservation);
       assert.equal(
@@ -917,9 +955,15 @@ function registerRecoveryCase(group, testCase) {
         reason: checkpoint.reason,
       };
       restore(stoppedAgain);
-      await import(runner + '?duplicate-manual-ci');
-      run('3');
-      await import(runner + '?manual-ci-exhausted');
+      await assert.rejects(
+        import(runner + '?duplicate-manual-ci'),
+        /이미 처리한/,
+      );
+      run(manualCiBaseShift ? '5' : '3');
+      await assert.rejects(
+        import(runner + '?manual-ci-exhausted'),
+        /이미 예약했습니다/,
+      );
       assert.deepEqual(saved(), stoppedAgain);
       assert.equal(developmentCalls, 2);
       assert.equal(commits, 2);

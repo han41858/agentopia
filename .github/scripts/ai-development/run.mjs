@@ -317,6 +317,21 @@ async function publishChanges(head, title, changes) {
   return sha;
 }
 
+function rejectManualCI(reason) {
+  if (env.GITHUB_STEP_SUMMARY) {
+    const safeReason = reason
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replace(/\s+/g, ' ');
+    appendFileSync(
+      env.GITHUB_STEP_SUMMARY,
+      `## 운영자 CI 재개 거부\n\n<p>${safeReason}</p>\n`,
+    );
+  }
+  throw new Error(reason);
+}
+
 async function main() {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   if (
@@ -354,8 +369,8 @@ async function main() {
       event.inputs?.ci_attempt ||
       event.inputs?.ci_blocker)
   )
-    throw new Error(
-      '수동 CI 재개는 운영자가 실행/시도 번호만 지정해야 합니다.',
+    rejectManualCI(
+      '쓰기 권한이 있는 운영자가 실행/시도 번호를 입력해야 합니다. 완료 단계용 복구 입력은 비워 두세요.',
     );
   const botRecovery =
     env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
@@ -367,7 +382,9 @@ async function main() {
         missing: true,
       });
   if (!['admin', 'maintain', 'write'].includes(access?.permission)) {
-    console.log('저장소 쓰기 권한이 있는 요청자만 실행할 수 있습니다.');
+    const reason = '저장소 쓰기 권한이 있는 요청자만 실행할 수 있습니다.';
+    if (manualCiAttempt) rejectManualCI(reason);
+    console.log(reason);
     return;
   }
 
@@ -441,15 +458,20 @@ async function main() {
     (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       (previous.data.runId === state.runId &&
         previous.data.attempt === state.attempt))
-  )
+  ) {
+    if (manualCiAttempt) rejectManualCI('이미 처리한 실행과 시도입니다.');
     return;
+  }
   if (
     previous?.data.status === 'merged' ||
     previous?.data.runId > state.runId ||
     (previous?.data.runId === state.runId &&
       previous.data.attempt > state.attempt)
-  )
+  ) {
+    if (manualCiAttempt)
+      rejectManualCI('이미 머지됐거나 더 최신인 실행 기록이 있습니다.');
     return;
+  }
   if (previous) {
     comment = previous.entry;
     const { runId, attempt, ...saved } = previous.data;
@@ -891,7 +913,7 @@ async function main() {
           (baseSha !== manualRepair.base || recovery.head !== manualRepair.head)
         )
           throw new Stop(
-            '운영자가 지정한 검사 이후 PR HEAD 또는 dev 기준이 변경되었습니다.',
+            'PR HEAD 또는 dev 기준이 변경되었습니다. 일반 수동 재개 절차에 따라 현재 PR을 확인하세요.',
           );
         if (
           ciBlocker &&
@@ -1400,15 +1422,16 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
       }
     }
   } catch (error) {
+    if (manualCiAttempt && !manualRepairStarted) {
+      if (error instanceof Stop) rejectManualCI(error.message);
+      if (error instanceof BaseChanged)
+        rejectManualCI(
+          'dev 기준이 변경되었습니다. CI 실행/시도 번호를 비워 일반 수동 재개로 최신 기준부터 반영하세요.',
+        );
+      throw error;
+    }
     if (error instanceof JournalWriteError || (!previous && !recovery.issue))
       throw error;
-    if (manualCiAttempt && !manualRepairStarted) {
-      if (!(error instanceof Stop || error instanceof BaseChanged)) throw error;
-      console.log(
-        error.message || '운영자가 지정한 검사 이후 dev 기준이 변경되었습니다.',
-      );
-      return;
-    }
     if (error instanceof Stop) {
       await save('needs_human', error.message, error.code);
       return;
