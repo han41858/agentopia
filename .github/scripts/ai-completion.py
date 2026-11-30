@@ -37,6 +37,24 @@ def fingerprint(*parts):
     return hashlib.sha256("\0".join(str(part or "") for part in parts).encode()).hexdigest()
 
 
+def playwright_eval_location(job, annotation):
+    if job.get("name") != "UI test" or not annotation["path"].startswith("eval at evaluate ("):
+        return None
+    repository = re.escape(REPO.rsplit("/", 1)[-1])
+    workspace = rf"/home/runner/work/{repository}/{repository}/"
+    # Playwright reports the browser eval location as the annotation path.
+    # Recover only a repository Playwright spec from a Node stack frame.
+    location = re.compile(
+        rf"(?:{workspace})?(e2e/(?:[\w-]+/)*[\w.-]+\.spec\.ts):([1-9]\d*):\d+"
+    )
+    for frame in re.findall(r"^ +at (.+)$", annotation["message"], re.MULTILINE):
+        if frame.endswith(")") and " (" in frame:
+            frame = frame.rsplit(" (", 1)[1][:-1]
+        if match := location.fullmatch(frame):
+            return match.groups()
+    return None
+
+
 def ci_feedback(ci):
     jobs = repo(f"actions/runs/{ci['id']}/attempts/{ci['run_attempt']}/jobs?per_page=100")["jobs"]
     failures = [job for job in jobs if job["conclusion"] == "failure"]
@@ -50,8 +68,15 @@ def ci_feedback(ci):
             continue
         annotations = repo(f"check-runs/{job['id']}/annotations?per_page=100")
         for item in annotations:
-            if item["annotation_level"] == "failure" and item["path"].startswith(("e2e/", "src/", "server/", "api/")):
-                diagnostics.append(f"{item['path'][:250]}:{item['start_line']} {item['message'][:1200]}")
+            if item["annotation_level"] != "failure":
+                continue
+            if item["path"].startswith(("e2e/", "src/", "server/", "api/")):
+                location = item["path"], item["start_line"]
+            else:
+                location = playwright_eval_location(job, item)
+            if location:
+                path, line = location
+                diagnostics.append(f"{path[:250]}:{line} {item['message'][:1200]}")
     feedback = "\n".join(diagnostics).replace("\x00", "")[:4000]
     if feedback:
         return feedback, None
