@@ -1689,6 +1689,121 @@ for (const width of [1280, 390, 320]) {
       }
     });
 
+    test('유산은 개별 크기로 배치되고 모드를 바꿔도 같은 자리를 유지한다', async ({
+      page,
+    }) => {
+      let counts: Record<string, number> = {
+        mergedPulls: 1,
+        resolvedIssues: 0,
+        comments: 1,
+      };
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (!params.has('heritage') || params.get('repo') !== alpha) {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({
+          json: Object.fromEntries(
+            Object.entries(counts).map(([metric, count]) => [
+              metric,
+              { count },
+            ]),
+          ),
+        });
+      });
+
+      const area = page.locator('.kingdom-area:has(.heritage-slot)');
+      const slots = area.locator('.heritage-slot');
+      function measure() {
+        return area.evaluate((node) => {
+          function rect(element: Element | null) {
+            if (!element) throw new Error('측정할 지도 요소가 없습니다.');
+            const { x, y, width, height } = element.getBoundingClientRect();
+            return {
+              x: x + window.scrollX,
+              y: y + window.scrollY,
+              width,
+              height,
+            };
+          }
+
+          return {
+            map: rect(node.closest('.map-viewport')),
+            palace: rect(node.querySelector('.kingdom')),
+            arc: rect(node.querySelector('.heritage-arc')),
+            slots: Array.from(
+              node.querySelectorAll<HTMLElement>('.heritage-slot'),
+              (slot) => ({ metric: slot.dataset.metric, ...rect(slot) }),
+            ),
+          };
+        });
+      }
+
+      async function checkSlots(label: string, count: number) {
+        await expect(slots).toHaveCount(count);
+        await expect
+          .poll(() => outsideWall(page, '.heritage-slot'))
+          .toEqual([]);
+        const layout = await measure();
+        await test.info().attach(label, {
+          body: JSON.stringify(layout),
+          contentType: 'application/json',
+        });
+        expect(overlappingPairs([...layout.slots, layout.palace])).toEqual([]);
+        if (touch) {
+          for (const slot of layout.slots) {
+            expect(slot.width).toBeGreaterThanOrEqual(touchTarget - 0.1);
+            expect(slot.height).toBeGreaterThanOrEqual(touchTarget - 0.1);
+          }
+        }
+        return layout;
+      }
+
+      await page.reload();
+      const omitted = await checkSlots('일부 지표 생략', 2);
+      expect(omitted.slots.map(({ metric }) => metric).sort()).toEqual([
+        'comments',
+        'mergedPulls',
+      ]);
+
+      counts = { ...counts, resolvedIssues: 1, reviews: 1 };
+      await page.reload();
+      const small = await checkSlots('모두 작은 유산', 4);
+      expect(small.arc.width).toBeGreaterThan(omitted.arc.width);
+
+      counts = { ...counts, comments: 100_000 };
+      await page.reload();
+      await expect(slots.locator('xpath=self::*[@data-tier="5"]')).toHaveCount(
+        1,
+      );
+      const mixed = await checkSlots('혼합 등급 · 월드 모드', 4);
+      expect(mixed.arc.height).toBeGreaterThan(small.arc.height);
+      expect(mixed.slots.map(({ metric }) => metric)).toEqual(
+        small.slots.map(({ metric }) => metric),
+      );
+      for (const [index, before] of small.slots.entries()) {
+        const after = mixed.slots[index];
+        if (before.metric === 'comments') {
+          expect(after.width).toBeGreaterThan(before.width);
+          expect(after.height).toBeGreaterThan(before.height);
+        } else {
+          expect(after.width).toBeCloseTo(before.width, 1);
+          expect(after.height).toBeCloseTo(before.height, 1);
+        }
+      }
+
+      await switchToSimple(page, touch);
+      const simple = await checkSlots('혼합 등급 · 간단 모드', 4);
+      expect(simple).toEqual(mixed);
+      const building = slots
+        .filter({ hasText: '' })
+        .and(area.getByRole('button', { name: '기록 보관소' }));
+      if (touch) await building.tap();
+      else await building.click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+    });
+
     test('최대 등급 유산 네 채가 성벽과 왕궁 그림을 침범하지 않는다', async ({
       page,
     }) => {
@@ -1724,12 +1839,15 @@ for (const width of [1280, 390, 320]) {
         expect(gaps.below).toBeGreaterThan(1);
 
         const slotBoxes = await boxes(slots);
-        expect(
-          overlappingPairs([
-            ...slotBoxes,
-            ...(await boxes(area.locator('.kingdom'))),
-          ]),
-        ).toEqual([]);
+        const palaceBoxes = await boxes(area.locator('.kingdom'));
+        await test.info().attach(`최대 등급 네 채 · ${mode}`, {
+          body: JSON.stringify({ gaps, slotBoxes, palaceBoxes }),
+          contentType: 'application/json',
+        });
+        await expect
+          .poll(() => outsideWall(page, '.heritage-slot'))
+          .toEqual([]);
+        expect(overlappingPairs([...slotBoxes, ...palaceBoxes])).toEqual([]);
         const overflow = await page.evaluate(
           () =>
             document.documentElement.scrollWidth -

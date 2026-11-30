@@ -1,4 +1,4 @@
-import { heritageSize, objectSizes } from './object-sizes.ts';
+import { heritageSize } from './object-sizes.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { heritageKeys } from '../server/heritage.ts';
@@ -38,7 +38,6 @@ export const heritageBuildings = {
 >;
 
 const historyInterval = 30 * 60_000;
-const maxHeritageSize = Math.max(...objectSizes.heritage);
 
 export function HeritageArc({
   slug,
@@ -128,25 +127,20 @@ export function HeritageArc({
   }, [slug, token, load, onLoad]);
 
   const data = snapshot?.token === token ? snapshot.data : undefined;
-  const visible = heritageKeys.flatMap((metric, index) => {
+  const visible = heritageKeys.flatMap((metric) => {
     const record = data?.[metric];
-    return record && record.count > 0 ? [{ metric, index, record }] : [];
+    return record && record.count > 0 ? [{ metric, record }] : [];
   });
   return (
     <div
       ref={element}
       className={simple ? 'heritage-arc heritage-arc--simple' : 'heritage-arc'}
-      style={
-        { '--heritage-column-size': `${maxHeritageSize}px` } as CSSProperties
-      }
       role={visible.length ? 'group' : undefined}
       aria-label={visible.length ? `${name}의 유산` : undefined}
     >
-      {visible.map(({ metric, index, record }) => {
+      {visible.map(({ metric, record }) => {
         const tier = heritageTier(metric, record.count);
         const { title, sprite } = heritageBuildings[metric];
-        const offset =
-          index === 0 || index === heritageKeys.length - 1 ? 12 : 0;
         return (
           <button
             key={metric}
@@ -158,9 +152,7 @@ export function HeritageArc({
             aria-label={title}
             style={
               {
-                gridColumn: index + 1,
-                '--arc-drop': `${offset}px`,
-                '--heritage-art-width': `${(heritageSize(tier) / maxHeritageSize) * 100}%`,
+                '--heritage-art-size': `${heritageSize(tier)}px`,
               } as CSSProperties
             }
             onClick={() => open(metric, record)}
