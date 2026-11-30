@@ -64,7 +64,8 @@
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: start;
-  min-width: min(100%, 285px);
+  /* Size the map item from its contents without imposing a fixed floor. */
+  min-width: 0;
   max-width: min(100%, 720px);
 }
 .kingdom-fields {
@@ -251,15 +252,11 @@
 .kingdom-area:has(.kingdom-workshops) {
   padding-bottom: 12px;
 }
-.kingdom-region:has(.heritage-slot),
-.kingdom-area:has(.heritage-slot) {
-  min-width: min(100%, 261px);
-}
 .kingdom-area:has(.heritage-slot) {
   /* Flatten the arch so the outer monuments still clear the wall. */
   --kingdom-arch-depth: 56;
   padding-top: 38px;
-  padding-inline: 28px;
+  padding-inline: 24px;
 }
 .heritage-arc {
   display: flex;

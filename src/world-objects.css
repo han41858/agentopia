@@ -23,10 +23,10 @@
   --stone: color-mix(in srgb, var(--land) 67%, #5f6a71);
   position: relative;
   isolation: isolate;
+  /* Let the widest content row size the courtyard, up to the map width. */
   width: max-content;
-  min-width: min(100%, 162px);
   max-width: min(100%, 720px);
-  padding: 25px clamp(22px, 5vw, 44px) 34px;
+  padding: 25px clamp(22px, 5vw, 24px) 34px;
 }
 .kingdom-wall {
   position: absolute;

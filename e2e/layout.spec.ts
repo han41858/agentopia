@@ -206,17 +206,23 @@ test.describe('모바일 하위 이슈 배치', () => {
   }
 });
 
-function heritageArtGaps(area: Locator) {
-  return area.evaluate(async (node) => {
+function heritageArtGaps(area: Locator, expectHeritage = true) {
+  return area.evaluate(async (node, expectHeritage) => {
     const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
     const shape = wall?.querySelector<SVGPathElement>('defs path');
     const palace = node.querySelector<HTMLImageElement>('.kingdom-crest');
     const heritage = [
       ...node.querySelectorAll<HTMLImageElement>('.heritage-slot img'),
     ];
-    if (!wall || !shape || !palace || !heritage.length)
+    const bridge = node.querySelector<HTMLImageElement>('.branch-bridge');
+    const plaza = node.querySelector<HTMLImageElement>(
+      '[data-road-role="plaza"] img',
+    );
+    if (!wall || !shape || !palace || (expectHeritage && !heritage.length))
       throw new Error('성벽, 유산 또는 왕궁 그림을 찾지 못했습니다.');
-    await Promise.all([palace, ...heritage].map((image) => image.decode()));
+    const images = [palace, ...heritage];
+    if (bridge && plaza) images.push(bridge, plaza);
+    await Promise.all(images.map((image) => image.decode()));
     // 스타일 변경 뒤 ResizeObserver가 성벽 경로를 갱신할 때까지 기다립니다.
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -297,10 +303,73 @@ function heritageArtGaps(area: Locator) {
       );
       below = (palaceTop - heritageBottom) / matrix.d;
     }
-    if (!Number.isFinite(above) || !Number.isFinite(below))
+    if (heritage.length && (!Number.isFinite(above) || !Number.isFinite(below)))
       throw new Error('유산 그림 위아래의 간격을 측정하지 못했습니다.');
-    return { above, below };
-  });
+
+    const label = node.querySelector('.kingdom-label strong');
+    if (!label) throw new Error('왕궁 이름을 찾지 못했습니다.');
+    const labelBox = label.getBoundingClientRect();
+    const halfColumn = palaceArt.rect.width / palaceArt.columns.length / 2;
+    const palaceInside =
+      palaceArt.columns.some(Boolean) &&
+      palaceArt.columns.every(
+        (column) =>
+          !column ||
+          insideMasonry(
+            column.x - halfColumn,
+            column.top,
+            column.x + halfColumn,
+            column.bottom,
+          ),
+      ) &&
+      insideMasonry(
+        labelBox.left,
+        labelBox.top,
+        labelBox.right,
+        labelBox.bottom,
+      );
+
+    function insideMasonry(
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+    ) {
+      return [left, right].every((x) =>
+        [top, bottom].every((y) => {
+          const point = new DOMPoint(x, y).matrixTransform(inverse);
+          // 6px 성벽 선에서 0.01px 더 안쪽을 검사합니다.
+          return [-3.01, 3.01].every((dx) =>
+            [-3.01, 3.01].every((dy) =>
+              shape!.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
+            ),
+          );
+        }),
+      );
+    }
+
+    function verticalPaint(image: HTMLImageElement) {
+      const columns = paintedColumns(image).columns.flatMap((column) =>
+        column ? [column] : [],
+      );
+      if (!columns.length) throw new Error('그림의 보이는 영역이 없습니다.');
+      return {
+        top: Math.min(...columns.map(({ top }) => top)),
+        bottom: Math.max(...columns.map(({ bottom }) => bottom)),
+      };
+    }
+
+    let bridgeGaps = null;
+    if (bridge && plaza) {
+      // 다리와 버튼의 투명한 여백은 겹칠 수 있으므로 그림끼리 비교합니다.
+      const bridgeArt = verticalPaint(bridge);
+      bridgeGaps = {
+        palace: bridgeArt.top - labelBox.bottom,
+        plaza: verticalPaint(plaza).top - bridgeArt.bottom,
+      };
+    }
+    return { above, below, palaceInside, bridgeGaps };
+  }, expectHeritage);
 }
 
 async function switchToSimple(page: Page, touch: boolean) {
@@ -320,6 +389,325 @@ async function switchToSimple(page: Page, touch: boolean) {
 
 // 터치 화면에서 누르는 요소의 최소 크기(src/styles.css의 --map-hit-size).
 const touchTarget = 44;
+
+function courtyardLayout(area: Locator) {
+  return area.evaluate((node) => {
+    const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+    const shape = wall?.querySelector<SVGPathElement>('defs path');
+    const inverse = wall?.getScreenCTM()?.inverse();
+    const map = node.closest('.map-viewport');
+    const region = node.closest('.kingdom-region');
+    if (!wall || !shape || !inverse || !map || !region)
+      throw new Error('성벽 도형, 왕국 영역 또는 지도를 찾지 못했습니다.');
+    const bounds = wall.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const round = (value: number) => Math.round(value * 10) / 10;
+    const outside: string[] = [];
+    const boxes = Array.from(
+      node.querySelectorAll(
+        '.kingdom, .heritage-slot, .branch-bridge, .facility-marker, .branch-roads button',
+      ),
+      (element) => {
+        const rect = element.getBoundingClientRect();
+        const palace = element.matches('.kingdom');
+        const bridge = element.matches('.branch-bridge');
+        // 왕궁 버튼 위쪽에는 투명한 그림 여백이 있어 실제 그림과 이름을 따로 검사합니다.
+        const inside = [rect.left, rect.right].every((x) =>
+          [rect.top, rect.bottom].every((y) => {
+            const point = new DOMPoint(x, y).matrixTransform(inverse);
+            return [-3.01, 3.01].every((dx) =>
+              [-3.01, 3.01].every((dy) =>
+                shape.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
+              ),
+            );
+          }),
+        );
+        if (!inside && !palace)
+          outside.push(element.getAttribute('aria-label') ?? element.className);
+        return {
+          palace,
+          bridge,
+          x: round(rect.left - bounds.left),
+          y: round(rect.top - bounds.top),
+          width: rect.width,
+          height: rect.height,
+        };
+      },
+    );
+    return {
+      wallWidth: bounds.width,
+      regionWidth: region.getBoundingClientRect().width,
+      padding: [style.paddingLeft, style.paddingRight],
+      boxes,
+      outside,
+      mapOverflow: map.scrollWidth - map.clientWidth,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    };
+  });
+}
+
+function expectClearCourtyard(
+  layout: Awaited<ReturnType<typeof courtyardLayout>>,
+) {
+  expect(layout.outside).toEqual([]);
+  expect(layout.mapOverflow).toBeLessThanOrEqual(0);
+  expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+  expect(
+    overlappingPairs(layout.boxes.filter(({ bridge }) => !bridge)),
+  ).toEqual([]);
+  const palace = layout.boxes.find((box) => box.palace)!;
+  expect(palace.width).toBeGreaterThanOrEqual(touchTarget - 0.1);
+  expect(palace.height).toBeGreaterThanOrEqual(touchTarget - 0.1);
+}
+
+const legacyCourtyardSizing = `
+  .kingdom-region { min-width: min(100%, 285px); }
+  .kingdom-area {
+    min-width: min(100%, 162px);
+    padding-inline: clamp(22px, 5vw, 44px);
+  }
+  .kingdom-region:has(.heritage-slot),
+  .kingdom-area:has(.heritage-slot) { min-width: min(100%, 261px); }
+  .kingdom-area:has(.heritage-slot) { padding-inline: 28px; }
+`;
+
+test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+
+  test('작은 왕국 다섯 개가 데스크톱에서 한 줄에 놓인다', async ({
+    page,
+  }, testInfo) => {
+    const repositories = [1, 2, 3, 4, 5].map(
+      (index) => `${owner}/realm-${index}`,
+    );
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const index = repositories.indexOf(params.get('repo') ?? '');
+      if (
+        index === -1 ||
+        ['owner', 'summary', 'activity', 'repository'].some((key) =>
+          params.has(key),
+        )
+      ) {
+        await route.fallback();
+        return;
+      }
+      if (params.has('heritage')) {
+        await route.fulfill({
+          json:
+            index % 2 === 0
+              ? { mergedPulls: { count: 1, source: 'github' } }
+              : {},
+        });
+        return;
+      }
+      await route.fulfill({ json: emptyReport });
+    });
+    await seedSettings(page, repositories, 'world');
+    await page.goto('/');
+    await settled(page);
+    const regions = page.locator('.kingdoms > .kingdom-region');
+    await expect(regions).toHaveCount(repositories.length);
+    await expect(regions.locator('.heritage-slot')).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const measure = async () => {
+      const bounds = await boxes(regions);
+      return {
+        regions: bounds,
+        firstRowCount: bounds.filter(({ y }) => Math.abs(y - bounds[0].y) < 1)
+          .length,
+      };
+    };
+    const after = await measure();
+    const legacy = await page.addStyleTag({ content: legacyCourtyardSizing });
+    const before = await measure();
+    await legacy.evaluate((node) => {
+      node.parentNode?.removeChild(node);
+    });
+    await testInfo.attach('변경 전후 데스크톱 왕국 배치', {
+      body: JSON.stringify({ before, after }, null, 2),
+      contentType: 'application/json',
+    });
+    expect(before.firstRowCount).toBeLessThan(repositories.length);
+    expect(after.firstRowCount).toBe(repositories.length);
+    expect(overlappingPairs(after.regions)).toEqual([]);
+  });
+
+  for (const [slots, bridge] of [
+    [0, false],
+    [1, false],
+    [1, true],
+  ] as const) {
+    test(`유산 ${slots}개 · 다리 ${bridge ? '있음' : '없음'}`, async ({
+      page,
+    }, testInfo) => {
+      await openWorld(page, [empty], 'world');
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('repo') === empty && params.has('heritage')) {
+          await route.fulfill({
+            json: slots ? { mergedPulls: { count: 1, source: 'github' } } : {},
+          });
+        } else if (
+          bridge &&
+          params.get('repo') === empty &&
+          !['owner', 'summary', 'activity', 'repository'].some((key) =>
+            params.has(key),
+          )
+        ) {
+          await route.fulfill({
+            json: {
+              ...alphaReport,
+              quests: [],
+              forges: [],
+              branchInventory: {
+                defaultBranch: 'dev',
+                names: ['main', 'dev'],
+                partial: false,
+              },
+              branchPulls: [],
+              tags: [],
+              releases: [],
+            },
+          });
+        } else {
+          await route.fallback();
+        }
+      });
+      await page.reload();
+      const area = page
+        .getByRole('region', { name: 'empty', exact: true })
+        .locator('.kingdom-area');
+      await expect(area.locator('.kingdom')).toBeVisible();
+      await expect(area.locator('.heritage-slot')).toHaveCount(slots);
+      await expect(area.locator('.branch-bridge')).toHaveCount(bridge ? 1 : 0);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const art = await heritageArtGaps(area, slots > 0);
+      const after = await courtyardLayout(area);
+      const legacy = await page.addStyleTag({ content: legacyCourtyardSizing });
+      const before = await courtyardLayout(area);
+      await legacy.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
+      await testInfo.attach(
+        '변경 전후 성벽·왕국 영역 폭, 좌우 여백과 그림 간격',
+        {
+          body: JSON.stringify({ before, after, art }, null, 2),
+          contentType: 'application/json',
+        },
+      );
+      expect(before.padding).toEqual(
+        slots ? ['28px', '28px'] : ['44px', '44px'],
+      );
+      expect(after.padding).toEqual(['24px', '24px']);
+      expect(after.wallWidth).toBeLessThan(before.wallWidth);
+      expect(after.regionWidth).toBeLessThan(before.regionWidth);
+      const sizeOfPalace = (layout: typeof after) => {
+        const { width, height } = layout.boxes.find(({ palace }) => palace)!;
+        return { width, height };
+      };
+      expect(sizeOfPalace(after)).toEqual(sizeOfPalace(before));
+      expectClearCourtyard(after);
+      expect(art.palaceInside).toBe(true);
+      if (slots) {
+        expect(art.above).toBeGreaterThan(0);
+        expect(art.below).toBeGreaterThan(0);
+      }
+      if (bridge) {
+        expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
+        // The existing world sprites leave a 4px painted gap.
+        expect(art.bridgeGaps?.plaza).toBeCloseTo(4, 0);
+      }
+    });
+  }
+});
+
+for (const width of [320, 390, 1280]) {
+  const touch = width <= 640;
+  test.describe(`${width}px의 넓은 왕국 배치`, () => {
+    test.use({
+      viewport: { width, height: 900 },
+      hasTouch: touch,
+      reducedMotion: 'reduce',
+    });
+
+    test('유산 4개와 여러 PR의 배치가 모드를 전환해도 유지된다', async ({
+      page,
+    }, testInfo) => {
+      await openWorld(page, [alpha], 'world');
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('repo') !== alpha || !params.has('heritage')) {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({
+          json: {
+            mergedPulls: { count: 100_000, source: 'github' },
+            resolvedIssues: { count: 10, source: 'github' },
+            reviews: { count: 100, source: 'github' },
+            comments: { count: 1, source: 'github' },
+          },
+        });
+      });
+      await page.reload();
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const area = kingdom.locator('.kingdom-area');
+      const roads = kingdom.getByRole('group', { name: '브랜치 도로망' });
+      await expect(area.locator('.heritage-slot')).toHaveCount(4);
+      await expect(area.locator('.facility-marker')).toHaveCount(3);
+      await expect(roads.locator('.branch-bridge')).toBeVisible();
+      const roadNames = [
+        '개발 광장 · dev',
+        '브랜치 feature/facility',
+        '브랜치 fix/road',
+        '브랜치 docs/guide',
+      ];
+      await expect(roads.getByRole('button')).toHaveCount(roadNames.length);
+      for (const name of roadNames) {
+        await expect(
+          roads.getByRole('button', { name, exact: true }),
+        ).toHaveCount(1);
+      }
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const layouts = [];
+      for (const mode of ['world', 'simple']) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        const art = await heritageArtGaps(area);
+        const layout = await courtyardLayout(area);
+        await testInfo.attach(`${width}px ${mode}: 성벽 안쪽 간격과 배치`, {
+          body: JSON.stringify({ art, layout }, null, 2),
+          contentType: 'application/json',
+        });
+        await testInfo.attach(`${width}px ${mode}: 성벽과 도로 연결`, {
+          body: await kingdom.screenshot({ animations: 'disabled' }),
+          contentType: 'image/png',
+        });
+        expectClearCourtyard(layout);
+        expect(art.palaceInside).toBe(true);
+        expect(art.above).toBeGreaterThan(0);
+        expect(art.below).toBeGreaterThan(0);
+        expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
+        // The world sprites have a small gap, while the simple connectors meet.
+        const scale = await area.evaluate((node) =>
+          Number(getComputedStyle(node).getPropertyValue('--map-scale')),
+        );
+        expect(art.bridgeGaps!.plaza / scale).toBeCloseTo(
+          mode === 'world' ? 4 : -2,
+          0,
+        );
+        layouts.push(layout);
+      }
+      expect(layouts[1]).toEqual(layouts[0]);
+    });
+  });
+}
 
 test.describe('높은 데스크톱의 왕국 하나', () => {
   test.use({
