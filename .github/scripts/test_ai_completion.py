@@ -155,11 +155,26 @@ class CompletionTest(unittest.TestCase):
         self.assertIsNone(blocker)
         self.assertTrue(feedback.startswith("e2e/layout.spec.ts:210 Error:"))
 
-        annotation["message"] = "    at test (/tmp/other/e2e/layout.spec.ts:210:15)"
+        annotation["message"] = (
+            "Error: locator.evaluate: 유산 그림의 간격을 측정하지 못했습니다.\n"
+            "    at /home/runner/work/agentopia/agentopia/e2e/layout.spec.ts:1711:28"
+        )
         with patch.object(completion, "repo", side_effect=[jobs, [annotation]]):
             feedback, blocker = completion.ci_feedback({"id": 7, "run_attempt": 2})
-        self.assertIsNone(feedback)
-        self.assertIn("자동 수정할 위치를 확인할 수 없습니다", blocker)
+        self.assertIsNone(blocker)
+        self.assertTrue(feedback.startswith("e2e/layout.spec.ts:1711 Error:"))
+
+        for frame in (
+            "    at test (/tmp/other/e2e/layout.spec.ts:210:15)",
+            "    at /tmp/other/e2e/layout.spec.ts:1711:28",
+            "    at e2e/../layout.spec.ts:1711:28",
+        ):
+            with self.subTest(frame=frame):
+                annotation["message"] = frame
+                with patch.object(completion, "repo", side_effect=[jobs, [annotation]]):
+                    feedback, blocker = completion.ci_feedback({"id": 7, "run_attempt": 2})
+                self.assertIsNone(feedback)
+                self.assertIn("자동 수정할 위치를 확인할 수 없습니다", blocker)
 
     def test_format_only_failure_with_no_file_annotations(self):
         job = {"id": 17, "name": "Test and build", "conclusion": "failure",

@@ -44,12 +44,15 @@ def playwright_eval_location(job, annotation):
     workspace = rf"/home/runner/work/{repository}/{repository}/"
     # Playwright reports the browser eval location as the annotation path.
     # Recover only a repository Playwright spec from a Node stack frame.
-    match = re.search(
-        rf"^ +at .*?\((?:{workspace})?(e2e/(?:[\w-]+/)*[\w.-]+\.spec\.ts):([1-9]\d*):\d+\)$",
-        annotation["message"],
-        re.MULTILINE,
+    location = re.compile(
+        rf"(?:{workspace})?(e2e/(?:[\w-]+/)*[\w.-]+\.spec\.ts):([1-9]\d*):\d+"
     )
-    return match.groups() if match else None
+    for frame in re.findall(r"^ +at (.+)$", annotation["message"], re.MULTILINE):
+        if frame.endswith(")") and " (" in frame:
+            frame = frame.rsplit(" (", 1)[1][:-1]
+        if match := location.fullmatch(frame):
+            return match.groups()
+    return None
 
 
 def ci_feedback(ci):
