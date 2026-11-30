@@ -10,6 +10,7 @@ import {
 import { progressBody } from './journal.mjs';
 import { createModels } from './models.mjs';
 import { replayLine } from './merge-base.mjs';
+import { reviewCIFeedback, waitForReviewCI } from './review-ci.mjs';
 import { formatChanges, resolveEdits, snapshot } from './workspace.mjs';
 
 const repository = 'han41858/agentopia';
@@ -64,7 +65,13 @@ async function checkpoint() {
 
 async function request(
   path,
-  { method = 'GET', body, publish = false, missing = false } = {},
+  {
+    method = 'GET',
+    body,
+    publish = false,
+    missing = false,
+    timeout = 30_000,
+  } = {},
 ) {
   const response = await fetch(api + path, {
     method,
@@ -75,7 +82,7 @@ async function request(
       'content-type': 'application/json',
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (missing && response.status === 404) return undefined;
   if (!response.ok) {
@@ -375,7 +382,7 @@ async function main() {
       !comment ||
       state.status !== lastStatus ||
       reason === '개발 커밋을 게시했습니다.' ||
-      ['needs_human', 'failed', 'ready'].includes(status) ||
+      ['needs_human', 'failed', 'ready', 'waiting_ci'].includes(status) ||
       reviewId ||
       state.pullNumber !== lastPullNumber;
     const body = progressBody({
@@ -794,6 +801,7 @@ async function main() {
       (await ref(base)) === state.base
     )
       return;
+    let preReviewFailure;
     for (;;) {
       try {
         let pull = await verifyArtifacts();
@@ -861,6 +869,8 @@ async function main() {
         }
         state.base = baseSha;
         state.head = head;
+        const repairingBeforeReview =
+          preReviewFailure?.head === head && preReviewFailure?.base === baseSha;
         const repairingCI = Boolean(
           ciFeedback &&
           previous.data.head === head &&
@@ -904,6 +914,11 @@ async function main() {
           priorReview: requested?.feedback ?? priorReview?.body.slice(0, 6000),
           priorReviewHead: requested || priorReview ? head : undefined,
         };
+        const failedCI = repairingBeforeReview
+          ? preReviewFailure.feedback
+          : repairingCI
+            ? ciFeedback
+            : undefined;
         const context = JSON.stringify({
           ...taskContext,
           previousDevelopmentBlocker:
@@ -913,7 +928,7 @@ async function main() {
           developmentNote: manualResume
             ? event.inputs?.development_note?.slice(0, 1500)
             : undefined,
-          failedCI: repairingCI ? ciFeedback : undefined,
+          failedCI,
         });
         if (context.length > 26_000)
           throw new Stop('이슈 설명이 너무 깁니다. 작업 범위를 줄여 주세요.');
@@ -927,11 +942,11 @@ async function main() {
           (!pull && !recovery.draft) ||
           requested ||
           priorReview ||
-          repairingCI
+          repairingCI ||
+          repairingBeforeReview
         ) {
           await checkBase(baseSha);
-          const formattingOnly =
-            repairingCI && ciFeedback === 'npm run format:check';
+          const formattingOnly = failedCI === 'npm run format:check';
           if (formattingOnly) {
             if (recovery.formatRepair)
               throw new Stop('포맷 자동 수정 한도(1회)에 도달했습니다.');
@@ -940,6 +955,10 @@ async function main() {
             if ((recovery.ciRepairs ?? 0) >= maxCiRepairs)
               throw new Stop('CI 자동 수정 한도(1회)에 도달했습니다.');
             recovery.ciRepairs = (recovery.ciRepairs ?? 0) + 1;
+          }
+          if (repairingBeforeReview) {
+            if (!formattingOnly) recovery.preReviewRepairs = 1;
+            preReviewFailure = undefined;
           }
           if (repairingCI) {
             // Tie this reservation to its failed HEAD. Review revisions also use pending=development.
@@ -954,7 +973,7 @@ async function main() {
           }
           if (requested && recovery.ciReviewHead === head) {
             delete recovery.ciReviewHead;
-          } else if (requested || priorReview) {
+          } else if (!repairingBeforeReview && (requested || priorReview)) {
             if ((recovery.reviewRevisions ?? 0) >= maxReviewRevisions)
               throw new Stop(
                 `PR #${pull.number} 리뷰 수정 한도(${maxReviewRevisions}회)에 도달했습니다.`,
@@ -1005,7 +1024,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
             ? await formatChanges(plan.changes, work)
             : plan.changes;
           phase = '개발 변경 적용';
-          if (!changes.length && repairingCI)
+          if (!changes.length && (repairingCI || repairingBeforeReview))
             throw new Stop('CI 실패에 적용할 변경이 없습니다.');
           if (!changes.length && (requested || priorReview))
             throw new Stop(
@@ -1115,6 +1134,50 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
           delete recovery.draft;
           delete recovery.publication;
           await confirmed('developing', '초안 PR을 확인했습니다.');
+        }
+
+        await checkBase(baseSha);
+        phase = '리뷰 전 CI';
+        const checks = `https://github.com/${repository}/pull/${pull.number}/checks`;
+        await save('waiting_ci', `리뷰 전 검사 대기 · ${checks}`);
+        const ci = await waitForReviewCI({
+          repo,
+          verify: () => checkBase(baseSha),
+          head,
+          branch,
+          number: pull.number,
+        });
+        const ciLink = ci.html_url ?? checks;
+        if (
+          ci.status !== 'completed' ||
+          ['cancelled', 'timed_out', 'stale'].includes(ci.conclusion)
+        ) {
+          await save(
+            'waiting_ci',
+            `리뷰 전 검사 ${ci.conclusion ?? '10분 대기 종료'} · 검사 결과 확인 후 AI development에서 재개하세요. ${ciLink}`,
+          );
+          return;
+        }
+        if (ci.conclusion !== 'success') {
+          if (ci.conclusion !== 'failure')
+            throw new Stop(`리뷰 전 검사를 통과하지 못했습니다. ${ciLink}`);
+          const [feedback, blocker] = await reviewCIFeedback(repo, ci);
+          await checkBase(baseSha);
+          if (!feedback) throw new Stop(blocker);
+          if (
+            feedback !== 'npm run format:check' &&
+            recovery.preReviewRepairs
+          ) {
+            throw new Stop(
+              `리뷰 전 자동 수정 한도(1회)에 도달했습니다. ${ciLink}`,
+            );
+          }
+          await save(
+            'waiting_ci',
+            `리뷰 전 검사 실패 · 자동 수정 예정 · ${ciLink}`,
+          );
+          preReviewFailure = { head, base: baseSha, feedback };
+          continue;
         }
 
         await checkBase(baseSha);
