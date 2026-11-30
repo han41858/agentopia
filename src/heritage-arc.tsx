@@ -1,4 +1,4 @@
-import { simpleHeritageHeights } from './simple-art.ts';
+import { heritageSize, objectSizes } from './object-sizes.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { heritageKeys } from '../server/heritage.ts';
@@ -38,6 +38,7 @@ export const heritageBuildings = {
 >;
 
 const historyInterval = 30 * 60_000;
+const maxHeritageSize = Math.max(...objectSizes.heritage);
 
 export function HeritageArc({
   slug,
@@ -136,11 +137,7 @@ export function HeritageArc({
       ref={element}
       className={simple ? 'heritage-arc heritage-arc--simple' : 'heritage-arc'}
       style={
-        simple
-          ? ({
-              '--heritage-bar-max': `${Math.max(...simpleHeritageHeights)}px`,
-            } as CSSProperties)
-          : undefined
+        { '--heritage-column-size': `${maxHeritageSize}px` } as CSSProperties
       }
       role={visible.length ? 'group' : undefined}
       aria-label={visible.length ? `${name}의 유산` : undefined}
@@ -163,6 +160,7 @@ export function HeritageArc({
               {
                 gridColumn: index + 1,
                 '--arc-drop': `${offset}px`,
+                '--heritage-art-width': `${(heritageSize(tier) / maxHeritageSize) * 100}%`,
               } as CSSProperties
             }
             onClick={() => open(metric, record)}

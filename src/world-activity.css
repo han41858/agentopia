@@ -264,7 +264,8 @@
 .heritage-arc {
   display: grid;
   grid-template-columns: repeat(4, minmax(var(--map-hit-size), 1fr));
-  width: max-content;
+  /* Keep the four positions independent of the artwork and growth tier. */
+  width: calc(4 * var(--heritage-column-size) + 12px);
   max-width: 100%;
   column-gap: 4px;
   margin: 0 auto;
@@ -287,7 +288,8 @@
   place-items: end center;
   position: relative;
   align-self: start;
-  min-height: var(--map-hit-size);
+  /* Reserve the same baseline and palace clearance in both modes. */
+  min-height: max(var(--map-hit-size), calc(var(--heritage-column-size) + 2px));
   width: 100%;
   min-width: var(--map-hit-size);
   margin-top: var(--arc-drop);
@@ -296,10 +298,6 @@
   border-radius: 5px;
   background: transparent;
   color: #e4dbad;
-}
-.heritage-arc--simple .heritage-slot {
-  /* Reserve the tallest bar's height so growth never moves the baseline. */
-  min-height: max(var(--map-hit-size), calc(var(--heritage-bar-max) + 2px));
 }
 .heritage-slot:focus-visible {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -315,9 +313,16 @@
     width 250ms ease,
     height 250ms ease;
 }
+.heritage-arc:not(.heritage-arc--simple) .heritage-building {
+  width: 100%;
+  max-width: var(--heritage-column-size);
+}
 .heritage-arc:not(.heritage-arc--simple) .facility-sprite {
-  max-width: 100%;
+  /* Scale every tier with the available column, rather than clipping large tiers to one size. */
+  width: var(--heritage-art-width);
   height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
 }
 .heritage-total dd {
   margin: 4px 0 0;
