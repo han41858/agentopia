@@ -976,7 +976,6 @@ for (const width of [1280, 390, 320]) {
               const rect = image.getBoundingClientRect();
               const button = buttons[index];
               const hit = button.getBoundingClientRect();
-              const style = getComputedStyle(button);
               return {
                 src: image.getAttribute('src'),
                 width: rect.width / scale,
@@ -984,43 +983,23 @@ for (const width of [1280, 390, 320]) {
                 left: (rect.left - origin.left) / scale,
                 right: (rect.right - origin.left) / scale,
                 baseline: (rect.bottom - origin.top) / scale,
+                hitLeft: (hit.left - origin.left) / scale,
+                hitRight: (hit.right - origin.left) / scale,
+                hitTop: (hit.top - origin.top) / scale,
+                hitBottom: (hit.bottom - origin.top) / scale,
                 hitWidth: hit.width / scale,
                 hitHeight: hit.height / scale,
                 screenHitWidth: hit.width,
                 screenHitHeight: hit.height,
-                minHitWidth: Number.parseFloat(style.minWidth),
-                minHitHeight: Number.parseFloat(style.minHeight),
               };
             });
           });
 
         await load([1, 3, 2, 5]);
         const mixed = await measure();
-        const [small, medium, outer, large] = mixed;
+        const [small, medium, , large] = mixed;
         expect(medium.height - small.height).toBeGreaterThan(10);
         expect(large.height - medium.height).toBeGreaterThan(10);
-        expect(small.hitWidth + 0.5).toBeGreaterThanOrEqual(small.minHitWidth);
-        expect(small.hitHeight + 0.5).toBeGreaterThanOrEqual(
-          small.minHitHeight,
-        );
-        if (touch) {
-          expect(small.screenHitWidth).toBeGreaterThanOrEqual(
-            touchTarget - 0.1,
-          );
-          expect(small.screenHitHeight).toBeGreaterThanOrEqual(
-            touchTarget - 0.1,
-          );
-        }
-        if (mode === 'simple') {
-          for (const bar of mixed) expect(bar.width).toBeCloseTo(18, 0);
-          expect(small.baseline).toBeCloseTo(large.baseline, 0);
-          expect(medium.baseline).toBeCloseTo(outer.baseline, 0);
-        } else {
-          const largestWidth = touch ? Math.min(large.hitWidth, 88) : 88;
-          expect(small.width).toBeCloseTo((36 / 88) * largestWidth, 0);
-          expect(medium.width).toBeCloseTo((62 / 88) * largestWidth, 0);
-          expect(large.width).toBeCloseTo(largestWidth, 0);
-        }
 
         const monument = arc.getByRole('button', { name: '완공 기념비' });
         if (touch) await monument.tap();
@@ -1039,17 +1018,49 @@ for (const width of [1280, 390, 320]) {
         const gaps = await heritageArtGaps(area);
         expect(gaps.above).toBeGreaterThan(0);
         expect(gaps.below).toBeGreaterThan(0);
-        for (const [index, building] of maximum.entries()) {
-          if (index)
-            expect(building.left).toBeGreaterThan(maximum[index - 1].right);
-          if (mode === 'simple') {
-            expect(building.height).toBeCloseTo(68, 0);
-            expect(building.width).toBeCloseTo(mixed[index].width, 0);
-            expect(building.left).toBeCloseTo(mixed[index].left, 0);
-            expect(building.baseline).toBeCloseTo(mixed[index].baseline, 0);
-          } else {
-            expect(building.src).toBe(mixed[index].src);
-            if (!touch) expect(building.width).toBeCloseTo(88, 0);
+        const layouts = [
+          { buildings: mixed, artSizes: [36, 62, 49, 88] },
+          { buildings: maximum, artSizes: [88, 88, 88, 88] },
+        ];
+        for (const { buildings, artSizes } of layouts) {
+          for (const [index, building] of buildings.entries()) {
+            const artSize = artSizes[index];
+            expect(building.hitWidth + 0.5).toBeGreaterThanOrEqual(artSize);
+            expect(building.hitHeight + 0.5).toBeGreaterThanOrEqual(
+              artSize + 2,
+            );
+            if (touch) {
+              expect(building.screenHitWidth).toBeGreaterThanOrEqual(
+                touchTarget - 0.1,
+              );
+              expect(building.screenHitHeight).toBeGreaterThanOrEqual(
+                touchTarget - 0.1,
+              );
+            }
+            expect((building.left + building.right) / 2).toBeCloseTo(
+              (building.hitLeft + building.hitRight) / 2,
+              0,
+            );
+            expect(building.baseline).toBeCloseTo(building.hitBottom - 2, 0);
+
+            if (mode === 'simple') {
+              expect(building.width).toBeCloseTo(18, 0);
+              if (artSize === 88) expect(building.height).toBeCloseTo(68, 0);
+            } else {
+              expect(building.width).toBeCloseTo(artSize, 0);
+              expect(building.height).toBeCloseTo(artSize, 0);
+              expect(building.src).toBe(mixed[index].src);
+            }
+
+            if (index === 0) continue;
+            const previous = buildings[index - 1];
+            // 같은 행은 바닥선을 맞추고, 줄바꿈한 칸은 앞 행 아래에 놓입니다.
+            if (Math.abs(building.hitBottom - previous.hitBottom) < 0.5) {
+              expect(building.hitLeft).toBeGreaterThan(previous.hitRight);
+              expect(building.baseline).toBeCloseTo(previous.baseline, 0);
+            } else {
+              expect(building.hitTop).toBeGreaterThan(previous.hitBottom);
+            }
           }
         }
         if (mode === 'simple') {
@@ -1707,7 +1718,7 @@ for (const width of [1280, 390, 320]) {
           json: Object.fromEntries(
             Object.entries(counts).map(([metric, count]) => [
               metric,
-              { count },
+              { count, source: 'github' },
             ]),
           ),
         });
@@ -1762,22 +1773,29 @@ for (const width of [1280, 390, 320]) {
 
       await page.reload();
       const omitted = await checkSlots('일부 지표 생략', 2);
-      expect(omitted.slots.map(({ metric }) => metric).sort()).toEqual([
-        'comments',
+      expect(omitted.slots.map(({ metric }) => metric)).toEqual([
         'mergedPulls',
+        'comments',
       ]);
 
       counts = { ...counts, resolvedIssues: 1, reviews: 1 };
       await page.reload();
       const small = await checkSlots('모두 작은 유산', 4);
+      expect(small.slots.map(({ metric }) => metric)).toEqual([
+        'mergedPulls',
+        'resolvedIssues',
+        'comments',
+        'reviews',
+      ]);
       expect(small.arc.width).toBeGreaterThan(omitted.arc.width);
 
       counts = { ...counts, comments: 100_000 };
       await page.reload();
-      await expect(slots.locator('xpath=self::*[@data-tier="5"]')).toHaveCount(
+      await expect(area.locator('.heritage-slot[data-tier="5"]')).toHaveCount(
         1,
       );
       const mixed = await checkSlots('혼합 등급 · 월드 모드', 4);
+      expect(mixed.arc.width).toBeGreaterThanOrEqual(small.arc.width);
       expect(mixed.arc.height).toBeGreaterThan(small.arc.height);
       expect(mixed.slots.map(({ metric }) => metric)).toEqual(
         small.slots.map(({ metric }) => metric),
@@ -1794,11 +1812,16 @@ for (const width of [1280, 390, 320]) {
       }
 
       await switchToSimple(page, touch);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        'simple',
+      );
       const simple = await checkSlots('혼합 등급 · 간단 모드', 4);
       expect(simple).toEqual(mixed);
-      const building = slots
-        .filter({ hasText: '' })
-        .and(area.getByRole('button', { name: '기록 보관소' }));
+      const building = area.getByRole('button', {
+        name: '기록 보관소',
+        exact: true,
+      });
       if (touch) await building.tap();
       else await building.click();
       await expect(page.getByRole('dialog')).toBeVisible();
