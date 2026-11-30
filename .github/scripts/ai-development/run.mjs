@@ -463,13 +463,15 @@ async function main() {
     return;
   }
   if (
-    previous?.data.status === 'merged' ||
+    ['merged', 'reopened'].includes(previous?.data.status) ||
     previous?.data.runId > state.runId ||
     (previous?.data.runId === state.runId &&
       previous.data.attempt > state.attempt)
   ) {
     if (manualCiAttempt)
-      rejectManualCI('이미 머지됐거나 더 최신인 실행 기록이 있습니다.');
+      rejectManualCI(
+        '이미 머지됐거나 재오픈됐거나 더 최신인 실행 기록이 있습니다.',
+      );
     return;
   }
   if (previous) {

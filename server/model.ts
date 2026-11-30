@@ -281,6 +281,7 @@ const automationStages: Record<string, Stage> = {
   ready: 'ci',
   merging: 'merging',
   merged: 'complete',
+  reopened: 'idle',
   needs_human: 'attention',
   failed: 'failed',
 };
@@ -1008,6 +1009,7 @@ export function makeQuests(
       !(outcome === 'failed' && approvedForCompletion) &&
       (outcome === 'failed' || outcome === 'attention') &&
       state?.status !== 'needs_human' &&
+      state?.status !== 'reopened' &&
       stage !== 'complete'
     ) {
       stage = outcome;
@@ -1040,7 +1042,8 @@ export function makeQuests(
       }
     }
     const victory =
-      issuePulls.some((item) => item.merged_at) || state?.status === 'merged';
+      state?.status !== 'reopened' &&
+      (issuePulls.some((item) => item.merged_at) || state?.status === 'merged');
     const reviewedPullMerged =
       state?.status === 'ready' &&
       issuePulls.some((item) => item.merged_at && item.head.sha === state.head);

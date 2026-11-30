@@ -1,15 +1,48 @@
-name: 계획 없음으로 종료된 이슈 기록
+name: 이슈 종료·재오픈 기록
 on:
   issues:
-    types: [closed, edited]
+    types: [closed, reopened, edited]
+  # Read PR metadata only. The checkout is the trusted base ref.
+  pull_request_target:
+    types: [closed]
+    branches: [dev]
 permissions: {}
 jobs:
-  journal:
+  target:
     if: >-
       github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/dev' &&
-      github.event.issue.state_reason == 'not_planned'
+      ((github.event_name == 'issues' &&
+        (github.event.action != 'edited' || github.event.issue.state_reason == 'not_planned')) ||
+        (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      issue: ${{ steps.issue.outputs.issue || steps.pull.outputs.issue }}
+    steps:
+      - if: github.event_name == 'issues'
+        id: issue
+        run: printf 'issue=%s\n' "$AI_ISSUE" >> "$GITHUB_OUTPUT"
+        env:
+          AI_ISSUE: ${{ github.event.issue.number }}
+      - if: github.event_name == 'pull_request_target'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - if: github.event_name == 'pull_request_target'
+        id: pull
+        run: python3 .github/scripts/progress-sync.py --resolve-merge-issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_PULL: ${{ github.event.pull_request.number }}
+  journal:
+    needs: target
+    if: needs.target.outputs.issue != ''
     concurrency:
-      group: ai-development-issue-${{ github.event.issue.number }}
+      group: ai-development-issue-${{ needs.target.outputs.issue }}
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
@@ -20,9 +53,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: python3 .github/scripts/progress-sync.py
         env:
           GH_TOKEN: ${{ github.token }}
-          AI_ISSUE: ${{ github.event.issue.number }}
+          AI_ISSUE: ${{ needs.target.outputs.issue }}
+          AI_PULL: ${{ github.event.pull_request.number }}
           AI_CLOSURE: '1'

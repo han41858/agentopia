@@ -1,4 +1,6 @@
+import base64
 import json
+import re
 import subprocess
 import importlib.util
 from pathlib import Path
@@ -70,9 +72,135 @@ class ProgressSyncTest(unittest.TestCase):
             with self.subTest(text=text, reason=reason), patch.object(progress.journal, "checkpoint", return_value=({}, state)), patch.object(
                 progress, "repo", side_effect=lambda path: source if path == "issues/7" else {}
             ), patch.object(progress.journal, "record_event") as write:
-                progress.sync(7, closure=True)
+                progress.sync(7, lifecycle=True)
                 self.assertEqual(write.called, reason == "not_planned")
                 if write.called and not recorded:
                     self.assertNotIn("후속", write.call_args.args[-1])
                 if recorded:
                     self.assertIn("후속 #8", write.call_args.args[-1])
+
+
+    def test_completed_lifecycle_syncs_in_both_event_orders(self):
+        for order in ("merge-first", "close-first"):
+            with self.subTest(order=order):
+                self.exercise_completed_lifecycle(order)
+
+    def exercise_completed_lifecycle(self, order):
+        state = {"issue": 7, "pullNumber": 9, "runId": 12, "attempt": 1,
+                 "status": "needs_human", "reason": "수동 수정 요청",
+                 "failureCode": "human_review_required", "head": "a" * 40}
+        renderer = Path(__file__).parent / "ai-development" / "journal.mjs"
+        payload = {"repository": progress.journal.REPO, "state": state,
+                   "event": {"key": "stop", "text": state["reason"]}}
+        rendered = subprocess.run(["node", str(renderer)], input=json.dumps(payload),
+                                  text=True, capture_output=True, check=True).stdout
+        issue_comment = {"id": 17, "body": rendered, "user": {"login": progress.BOT}}
+        issue = {"state": "open", "updated_at": "2026-11-30T10:05:00Z"}
+        pull = {"merged_at": None, "head": {"sha": "b" * 40},
+                "base": {"ref": "dev", "repo": {"full_name": progress.journal.REPO}}}
+        pr_comments = []
+        writes = []
+        fail_mirror = False
+
+        def api(path, *, method="GET", body=None, **_):
+            if method != "GET":
+                if path == "issues/comments/19" and fail_mirror:
+                    raise RuntimeError("PR mirror unavailable")
+                writes.append(path)
+                if path == "issues/comments/17":
+                    issue_comment["body"] = body
+                elif path == "issues/9/comments":
+                    pr_comments.append({"id": 19, "body": body, "user": {"login": progress.BOT}})
+                elif path == "issues/comments/19":
+                    pr_comments[0]["body"] = body
+                else:
+                    self.fail(path)
+                return
+            return {"issues/7": issue, "pulls/9": pull,
+                    "issues/7/comments?per_page=100": [issue_comment],
+                    "issues/9/comments?per_page=100": pr_comments}[path]
+
+        def closed():
+            issue.update(state="closed", state_reason="completed", closed_at="2026-11-30T10:06:00Z")
+
+        def merged():
+            pull["merged_at"] = "2026-11-30T10:06:00Z"
+
+        def run_event(number=None):
+            progress.sync(7, lifecycle=True, merged_pull=number)
+
+        with patch.object(progress, "repo", api), patch.object(progress.journal, "repo", api):
+            if order == "merge-first":
+                merged()
+                run_event(9)
+                self.assertEqual(writes, [])
+                closed()
+                run_event()
+            else:
+                closed()
+                run_event()
+                self.assertEqual(writes, [])
+                merged()
+                run_event(10)
+                self.assertEqual(writes, [])
+                run_event(9)
+
+            self.assertEqual(writes, ["issues/comments/17", "issues/9/comments"])
+            body = issue_comment["body"]
+            checkpoint = json.loads(base64.b64decode(re.search(r"agentopia-ai-state:([^ ]+)", body)[1]))
+            self.assertEqual(checkpoint["status"], "merged")
+            self.assertNotIn("failureCode", checkpoint)
+            self.assertIn("수동 수정 요청", body)
+            self.assertIn("수동 머지", body)
+            self.assertIn("b" * 40, body)
+            self.assertIn("해결 완료", pr_comments[0]["body"])
+            run_event(9)
+            run_event()
+            self.assertEqual(len(writes), 2)
+
+            issue.update(state="open", state_reason="reopened", closed_at=None,
+                         updated_at="2026-11-30T10:10:00Z")
+            fail_mirror = True
+            with self.assertRaisesRegex(RuntimeError, "PR mirror unavailable"):
+                run_event()
+            fail_mirror = False
+            run_event(9)
+            run_event()
+            body = issue_comment["body"]
+            checkpoint = json.loads(base64.b64decode(re.search(r"agentopia-ai-state:([^ ]+)", body)[1]))
+            self.assertEqual(checkpoint["status"], "reopened")
+            self.assertIn("다시 열림", body.split("**진행 기록**")[0])
+            self.assertIn("수동 머지", body.split("**진행 기록**")[1])
+            self.assertIn("다시 열림", pr_comments[0]["body"])
+            self.assertEqual(writes[-2:], ["issues/comments/17", "issues/comments/19"])
+            self.assertEqual(len(writes), 4)
+
+    def test_preserves_automatic_completion_and_checks_latest_issue_state(self):
+        source = {"state": "closed", "state_reason": "completed", "closed_at": "time"}
+        reopened = {"state": "open", "state_reason": "reopened"}
+        pull = {"merged_at": "time", "head": {"sha": "b" * 40},
+                "base": {"ref": "dev", "repo": {"full_name": progress.journal.REPO}}}
+        ready = {"issue": 7, "pullNumber": 9, "status": "ready"}
+        with patch.object(progress.journal, "record_event") as write:
+            with patch.object(progress, "repo", return_value=source) as read:
+                self.assertTrue(progress.reconcile_lifecycle(7, dict(ready, status="merged"), 9))
+                read.assert_called_once_with("issues/7")
+            with patch.object(progress, "repo", side_effect=[source, pull, reopened]):
+                self.assertFalse(progress.reconcile_lifecycle(7, ready, 9))
+            with patch.object(progress, "repo", return_value=source):
+                self.assertFalse(progress.reconcile_lifecycle(7, {"issue": 7}, None))
+            with patch.object(progress, "repo", side_effect=[source, dict(pull, base={"ref": "main"})]):
+                self.assertFalse(progress.reconcile_lifecycle(7, ready, 9))
+            write.assert_not_called()
+
+    def test_resolves_pr_issue_from_marker_or_trusted_comment(self):
+        for body, comments, expected in [
+            ("<!-- agentopia-ai-issue:7 -->", [], 7),
+            ("<!-- agentopia-ai-issue:7 -->\n<!-- agentopia-ai-issue:8 -->", [], None),
+            ("", [{"user": {"login": progress.BOT}, "body": "<!-- agentopia-pr-progress:7 -->"}], 7),
+            ("", [{"user": {"login": "owner"}, "body": "<!-- agentopia-pr-progress:7 -->"}], None),
+        ]:
+            with self.subTest(body=body, comments=comments), patch.object(
+                progress, "repo", side_effect=lambda path, **_: {"body": body} if path == "pulls/9" else comments
+            ):
+                self.assertEqual(progress.resolve_merge_issue(9), expected)

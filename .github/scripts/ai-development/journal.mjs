@@ -16,6 +16,7 @@ const labels = {
   failed: '실패',
   needs_human: '사람 확인 필요',
   merged: '완료',
+  reopened: '다시 열림',
   closed_unplanned: '종료',
   superseded: '요구사항 변경으로 종료',
 };
