@@ -529,7 +529,9 @@ test.describe('작은 왕국의 성벽 너비', () => {
         `,
       });
       const before = await courtyardLayout(area);
-      await legacy.evaluate((element) => element.remove());
+      await legacy.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
       await testInfo.attach('변경 전후 성벽 폭·좌우 여백과 그림 간격', {
         body: JSON.stringify({ before, after, art }, null, 2),
         contentType: 'application/json',
@@ -593,12 +595,18 @@ for (const width of [320, 390, 1280]) {
       await expect(area.locator('.heritage-slot')).toHaveCount(4);
       await expect(area.locator('.facility-marker')).toHaveCount(3);
       await expect(roads.locator('.branch-bridge')).toBeVisible();
-      await expect(roads.getByRole('button')).toHaveAccessibleName([
+      const roadNames = [
         '개발 광장 · dev',
         '브랜치 feature/facility',
         '브랜치 fix/road',
         '브랜치 docs/guide',
-      ]);
+      ];
+      await expect(roads.getByRole('button')).toHaveCount(roadNames.length);
+      for (const name of roadNames) {
+        await expect(
+          roads.getByRole('button', { name, exact: true }),
+        ).toHaveCount(1);
+      }
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
       const layouts = [];
