@@ -879,10 +879,26 @@ test.describe('상세 창', () => {
     return undefined;
   }
 
+  const three = child(3, 'closed', 'completed');
+  const seven = child(7, 'open');
+  const twelve = child(12, 'open');
+  const twenty = child(20, 'open');
+  const initialUpdate = { ...twelve, title: '초기 갱신 #12' };
+  const updatedTwelve = {
+    ...child(12, 'closed', 'completed'),
+    title: '갱신된 하위 작업 12',
+  };
+  const otherTwelve = {
+    ...twelve,
+    title: '다른 저장소의 하위 작업 12',
+    url: `https://github.com/${alpha}-other/issues/12`,
+  };
+
   const subIssueCases: {
     name: string;
     initial: SubIssueList;
     remaining?: SubIssueList;
+    expectedItems?: SubIssue[];
     heading?: string;
     statuses: string[];
     mobile?: boolean;
@@ -922,6 +938,25 @@ test.describe('상세 창', () => {
       heading: '서브 이슈',
       statuses: ['완료', '열림'],
     },
+    ...(['world', 'simple'] as const).flatMap((mode) => [
+      {
+        name: `초기 목록에서 URL 중복을 제거하고 번호순으로 정렬한다: ${mode}`,
+        mode,
+        initial: { items: [twelve, three, twenty, initialUpdate] },
+        expectedItems: [three, initialUpdate, twenty],
+        heading: '서브 이슈 · 1/3 완료',
+        statuses: ['완료', '열림', '열림'],
+      },
+      {
+        name: `추가 조회 내용을 반영하고 번호와 URL순으로 재정렬한다: ${mode}`,
+        mode,
+        initial: { items: [twelve, three, twenty], nextPage: 2 },
+        remaining: { items: [seven, updatedTwelve, otherTwelve] },
+        expectedItems: [three, seven, otherTwelve, updatedTwelve, twenty],
+        heading: '서브 이슈 · 2/5 완료',
+        statuses: ['완료', '열림', '열림', '완료', '열림'],
+      },
+    ]),
   ];
 
   for (const fixture of subIssueCases) {
@@ -931,7 +966,7 @@ test.describe('상세 창', () => {
       await seedSettings(page, [alpha], mode);
       const report = structuredClone(alphaReport);
       const parent = report.quests.find(({ number }) => number === 1)!;
-      const items = [
+      const items = fixture.expectedItems ?? [
         ...fixture.initial.items,
         ...(fixture.remaining?.items ?? []),
       ];
@@ -983,11 +1018,13 @@ test.describe('상세 창', () => {
           await expect(section.getByRole('status')).toHaveText(
             '서브 이슈를 일부만 확인했습니다.',
           );
-        await expect(section.getByRole('link')).toHaveCount(items.length);
+        const links = section.getByRole('link');
+        await expect(links).toHaveCount(items.length);
         for (const [index, item] of items.entries()) {
-          const link = section.getByRole('link', {
-            name: new RegExp(`#${item.number} · ${item.title}$`),
-          });
+          const link = links.nth(index);
+          await expect(link).toHaveAccessibleName(
+            new RegExp(`#${item.number} · ${item.title}$`),
+          );
           await expect(link).toHaveAttribute('href', item.url);
           await expect(
             link.getByRole('img', {
