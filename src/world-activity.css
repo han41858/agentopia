@@ -171,11 +171,17 @@
   color: #f4dbff;
   background: #553563;
 }
-:is(.monster-recovery, .facility-recovery)[data-status='failed'] {
-  color: #ffaea9;
-  background: #722c2c;
-  fill: currentColor;
-  padding: 2px;
+.marker-running {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  color: #bde4eb;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marker-running[data-animated] {
+    display: none;
+  }
 }
 .facility-core > .aura-opinion {
   position: absolute;
@@ -191,9 +197,6 @@
 }
 .facility-marker[data-stage='reviewing'] .facility-tool {
   animation: read-scroll 1.8s ease-in-out infinite;
-}
-.facility-marker.blocked .facility-result {
-  color: #ffb3a6;
 }
 @keyframes forge-hammer {
   45% {

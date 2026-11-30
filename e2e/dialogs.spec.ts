@@ -1437,7 +1437,12 @@ test.describe('상세 창', () => {
       html_url: `${issueUrl}#issuecomment-${id}`,
       updated_at: at,
     });
-    const failure = checkpoint(1, { status: 'failed', run: failed.id, reason });
+    const failure = checkpoint(1, {
+      status: 'failed',
+      run: failed.id,
+      failureCode: 'execution_failed',
+      reason,
+    });
     const recovery = checkpoint(2, { status: 'developing', runId: retry.id });
     let resumed = false;
     await mockGitHub(page);
@@ -1464,7 +1469,11 @@ test.describe('상세 창', () => {
     const marker = page.getByRole('button', { name: /^이슈 #78 / });
     await expect(marker).toBeVisible();
     await expect(marker).toHaveAccessibleName(/실행 실패/);
-    await expect(marker).toHaveClass(/(?:^|\s)blocked(?:\s|$)/);
+    await expect(marker).toHaveAttribute('title', /사람 확인 필요/);
+    await expect(marker.locator('.monster-recovery')).toHaveAttribute(
+      'data-status',
+      'stopped',
+    );
     await marker.click();
     const dialog = page.getByRole('dialog', { name: '이슈 #78' });
     await expect(dialog.getByRole('img', { name: '실행 실패' })).toHaveCount(0);
@@ -1488,7 +1497,7 @@ test.describe('상세 창', () => {
     await settled(page);
     await expect(marker).toHaveAccessibleName(/개발 중/);
     await expect(marker).not.toHaveAccessibleName(/실행 실패/);
-    await expect(marker).not.toHaveClass(/(?:^|\s)blocked(?:\s|$)/);
+    await expect(marker.locator('.monster-recovery')).toHaveCount(0);
     await marker.click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('img', { name: '실행 실패' })).toHaveCount(0);
