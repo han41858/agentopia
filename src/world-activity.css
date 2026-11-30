@@ -626,14 +626,13 @@
   flex-shrink: 0;
   opacity: 1;
 }
-[data-display-mode='simple'] .map-viewport *,
+[data-display-mode='simple'] .map-viewport *:not(.party-pulse),
 [data-display-mode='simple'] .expedition-legend * {
   animation: none !important;
   transition: none !important;
 }
 [data-display-mode='simple'] .kingdom-wall-crenels,
 [data-display-mode='simple'] .kingdom-wall-edge,
-[data-display-mode='simple'] .party-pulse,
 [data-display-mode='simple'] .aura-runes {
   visibility: hidden;
 }
@@ -650,14 +649,9 @@
   stroke: #d3eaf6;
   stroke-width: 2.5px;
 }
-[data-display-mode='simple'] .expedition[data-working='true'],
 [data-display-mode='simple'] .adventurer-glyph.active,
 [data-display-mode='simple'] .working-party-leader {
   box-shadow: inset 0 0 0 2px #a9d7d6;
-  border-radius: 5px;
-}
-[data-display-mode='simple'] .adventurer-glyph.active,
-[data-display-mode='simple'] .working-party-leader {
   border-radius: 50%;
 }
 [data-display-mode='simple'] .facility-sprite {

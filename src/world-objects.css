@@ -116,14 +116,45 @@
   background: transparent;
 }
 .party-pulse {
+  --party-highlight-duration: 1500ms;
   position: absolute;
-  inset: 1px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 27%, transparent);
+  inset: 3px;
+  border-radius: 5px;
+  /* Keep change feedback inside the status border and interaction outline. */
+  border: 2px dotted #d0bbff;
   opacity: 0;
   pointer-events: none;
-  animation: party-pulse 750ms ease-out 2;
+}
+.map-viewport .party-pulse {
+  /* Keep this discrete timer running even when decorative motion is disabled. */
+  animation: party-highlight-window var(--party-highlight-duration) step-end
+    forwards !important;
+}
+@keyframes party-highlight-window {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-display-mode='world'] .party-pulse {
+    border: 0;
+  }
+  .party-pulse::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--accent);
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--accent) 27%, transparent);
+    opacity: 0;
+    animation: party-pulse calc(var(--party-highlight-duration) / 2) ease-out 2;
+  }
+  [data-display-mode='simple'] .party-pulse::before {
+    visibility: hidden;
+  }
 }
 @keyframes party-pulse {
   35% {
