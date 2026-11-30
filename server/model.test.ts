@@ -470,6 +470,22 @@ test('a failed completion job preserves approval only for the same attempt and P
   assert.equal(stage('in_progress', null, sha, 2), 'failed');
 });
 
+test('a reopened issue ignores prior completion and failed runs', () => {
+  const [quest] = makeQuests(
+    commitTrail,
+    [{ ...issue(2), state_reason: 'reopened' }],
+    [{ ...pull, state: 'closed', merged_at: stamp }],
+    [run(2, { status: 'completed', conclusion: 'failure' })],
+    [comment(2, 'reopened', { pullNumber: pull.number })],
+    new Map(),
+    [],
+  );
+  assert.equal(quest.state, 'open');
+  assert.equal(quest.stage, 'idle');
+  assert.equal(quest.victory, false);
+  assert.equal(quest.evidence?.status, 'reopened');
+});
+
 test('completed development keeps an issue leader before a PR exists', () => {
   const [completed, unrelated] = makeQuests(
     commitTrail,
@@ -796,6 +812,7 @@ test('intervention preserves the bot reason and a stopped issue is explicit', ()
   assert.equal(quest.stage, 'attention');
   assert.equal(quest.reason, 'human review required');
   assert.equal(stopped.evidence?.status, 'ai:stop');
+  assert.equal(stopped.issueRecoveryBadge?.kind, 'stopped');
 });
 
 test('API rejects mutations and unknown repositories before contacting GitHub', async (context) => {
@@ -1520,6 +1537,7 @@ test('parallel cancellations stay in history without hiding development or its r
   const checkpoint = comment(1, 'developing', {
     runId: undefined,
     run: current.id,
+    reason: '개발 커밋을 게시했습니다.',
   });
   const userComment = {
     ...comment(1, 'failed', { runId: 103 }),
@@ -1555,7 +1573,32 @@ test('parallel cancellations stay in history without hiding development or its r
     const interrupted = quest({ ...current, status: 'completed', conclusion });
     assert.equal(interrupted.stage, expected);
     assert.equal(interrupted.evidence?.url, current.html_url);
+    if (conclusion === 'failure')
+      assert.equal(
+        interrupted.issueRecoveryBadge?.reason,
+        'AI development · failure',
+      );
+    assert.equal(
+      interrupted.issueRecoveryBadge?.kind,
+      conclusion === 'action_required'
+        ? 'stopped'
+        : conclusion === 'failure'
+          ? 'failed'
+          : undefined,
+    );
   }
+  assert.equal(
+    makeQuests(
+      commitTrail,
+      [issue(1)],
+      [],
+      [{ ...current, status: 'waiting' }],
+      [],
+      new Map(),
+      [],
+    )[0].issueRecoveryBadge?.kind,
+    'pending',
+  );
   const human = comment(1, 'needs_human', {
     runId: undefined,
     run: String(current.id),
@@ -1563,6 +1606,16 @@ test('parallel cancellations stay in history without hiding development or its r
   });
   assert.equal(quest(current, human).stage, 'attention');
   assert.equal(quest(current, human).reason, '사람 확인 요청');
+  const lostCheckpoint = makeQuests(
+    commitTrail,
+    [issue(1)],
+    [],
+    [{ ...current, status: 'completed', conclusion: 'failure' }],
+    [],
+    new Map(),
+    [],
+  )[0];
+  assert.equal(lostCheckpoint.issueRecoveryBadge?.kind, 'failed');
 
   const retry = quest({ ...current, run_attempt: 2 }, human);
   assert.equal(retry.stage, 'developing');
@@ -2129,10 +2182,13 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
   );
   assert.equal(
     observe([], [previous], [comment(2, 'failed', { reason })]).quest
-      .issueRecoveryBadge,
-    undefined,
+      .issueRecoveryBadge?.kind,
+    'failed',
   );
-  assert.equal(observe([], [previous], []).quest.issueRecoveryBadge, undefined);
+  assert.equal(
+    observe([], [previous], []).quest.issueRecoveryBadge?.kind,
+    'failed',
+  );
   assert.equal(
     observe(
       [],
@@ -2349,10 +2405,16 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
   );
   assert.equal(retryFailure.recoveryBadge, undefined);
   assert.equal(retryFailure.stage, 'failed');
-  assert.deepEqual(forge('failed', { reason: '실행 종료' }).recoveryBadge, {
-    kind: 'failed',
-    reason: '실행 종료',
-  });
+  assert.deepEqual(
+    forge('failed', {
+      reason: '실행 종료',
+      recovery: {},
+    }).recoveryBadge,
+    {
+      kind: 'failed',
+      reason: '실행 종료',
+    },
+  );
   assert.deepEqual(
     forge('needs_human', { reason: '자동 수정 한도 도달' }).recoveryBadge,
     { kind: 'stopped', reason: '자동 수정 한도 도달' },

@@ -1,6 +1,7 @@
 """Finalize a trusted AI development result without executing PR code."""
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -37,8 +38,32 @@ def fingerprint(*parts):
     return hashlib.sha256("\0".join(str(part or "") for part in parts).encode()).hexdigest()
 
 
+def playwright_eval_location(job, annotation):
+    if job.get("name") != "UI test" or not annotation["path"].startswith("eval at evaluate ("):
+        return None
+    repository = re.escape(REPO.rsplit("/", 1)[-1])
+    workspace = rf"/home/runner/work/{repository}/{repository}/"
+    # Playwright reports the browser eval location as the annotation path.
+    # Recover only a repository Playwright spec from a Node stack frame.
+    location = re.compile(
+        rf"(?:{workspace})?(e2e/(?:[\w-]+/)*[\w.-]+\.spec\.ts):([1-9]\d*):\d+"
+    )
+    for frame in re.findall(r"^ +at (.+)$", annotation["message"], re.MULTILINE):
+        if frame.endswith(")") and " (" in frame:
+            frame = frame.rsplit(" (", 1)[1][:-1]
+        if match := location.fullmatch(frame):
+            return match.groups()
+    return None
+
+
 def ci_feedback(ci):
     jobs = repo(f"actions/runs/{ci['id']}/attempts/{ci['run_attempt']}/jobs?per_page=100")["jobs"]
+    return format_ci_feedback(
+        ci, jobs, lambda job: repo(f"check-runs/{job['id']}/annotations?per_page=100")
+    )
+
+
+def format_ci_feedback(ci, jobs, read_annotations):
     failures = [job for job in jobs if job["conclusion"] == "failure"]
     if len(failures) == 1 and failures[0].get("name") == "Test and build" and [
         step["name"] for step in failures[0]["steps"] if step["conclusion"] == "failure"
@@ -48,10 +73,16 @@ def ci_feedback(ci):
     for job in jobs:
         if job["conclusion"] != "failure":
             continue
-        annotations = repo(f"check-runs/{job['id']}/annotations?per_page=100")
-        for item in annotations:
-            if item["annotation_level"] == "failure" and item["path"].startswith(("e2e/", "src/", "server/", "api/")):
-                diagnostics.append(f"{item['path'][:250]}:{item['start_line']} {item['message'][:1200]}")
+        for item in read_annotations(job):
+            if item["annotation_level"] != "failure":
+                continue
+            if item["path"].startswith(("e2e/", "src/", "server/", "api/")):
+                location = item["path"], item["start_line"]
+            else:
+                location = playwright_eval_location(job, item)
+            if location:
+                path, line = location
+                diagnostics.append(f"{path[:250]}:{line} {item['message'][:1200]}")
     feedback = "\n".join(diagnostics).replace("\x00", "")[:4000]
     if feedback:
         return feedback, None
@@ -268,6 +299,12 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--report-interruption"]:
             report_interruption(int(os.environ["AI_ISSUE"]), int(os.environ["GITHUB_RUN_ID"]))
+        elif sys.argv[1:] == ["--format-ci-feedback"]:
+            data = json.load(sys.stdin)
+            print(json.dumps(format_ci_feedback(
+                data["ci"], data["jobs"],
+                lambda job: data["annotations"].get(str(job["id"]), []),
+            )))
         else:
             main()
     except RuntimeError as error:

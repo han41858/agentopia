@@ -116,6 +116,7 @@ export type Quest = {
   victory?: boolean;
   adventurers?: Adventurer[];
   issueLeader?: 'active' | 'resting';
+  workActive?: boolean;
   automationPulls?: number[];
   issueCIStatus?: 'waiting' | 'running' | 'passed' | 'finished';
   activities?: ActivityCounts;
@@ -156,6 +157,7 @@ export type PullQuest = Source & {
   ciQueued?: boolean;
   ciParticipated?: boolean;
   automationParticipated?: boolean;
+  workActive?: boolean;
   reason?: string;
   activity?: ActivityProfile;
   activities?: ActivityCounts;
@@ -279,6 +281,7 @@ const automationStages: Record<string, Stage> = {
   ready: 'ci',
   merging: 'merging',
   merged: 'complete',
+  reopened: 'idle',
   needs_human: 'attention',
   failed: 'failed',
 };
@@ -503,11 +506,7 @@ export function selectIssueAutomation(
 }
 
 export function runStage(run: Pick<Run, 'status' | 'conclusion'>): Stage {
-  if (
-    run.status === 'waiting' ||
-    run.status === 'action_required' ||
-    run.conclusion === 'action_required'
-  )
+  if (run.status === 'action_required' || run.conclusion === 'action_required')
     return 'attention';
   if (run.status !== 'completed')
     return run.status === 'in_progress' ? 'developing' : 'queued';
@@ -562,6 +561,35 @@ const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
   stopped: 'attention',
 };
 
+function confirmedIntervention(
+  state: AutomationState | undefined,
+  developmentFailed: boolean,
+  failureReason?: string,
+): RecoveryBadge | undefined {
+  const reason = typeof state?.reason === 'string' ? state.reason : undefined;
+  if (state?.status === 'needs_human') return { kind: 'stopped', reason };
+  if (
+    !state?.recovery?.pending &&
+    (state?.status === 'failed' || developmentFailed)
+  )
+    return {
+      kind: 'failed',
+      reason:
+        state?.status === 'failed' ? (reason ?? failureReason) : failureReason,
+    };
+}
+
+function approvalRequired(run?: Run): RecoveryBadge | undefined {
+  if (
+    run?.status === 'action_required' ||
+    run?.conclusion === 'action_required'
+  )
+    return {
+      kind: 'stopped',
+      reason: 'GitHub Actions에서 조치를 요청했습니다.',
+    };
+}
+
 function pullRecoveryBadge(
   state: AutomationState | undefined,
   pull: Pull,
@@ -579,13 +607,6 @@ function pullRecoveryBadge(
   const recovery = state.recovery;
   const repair = recovery?.ciRepair;
   const revisedHead = recovery?.ciReviewHead === pull.head.sha;
-  if (state.status === 'needs_human')
-    return {
-      kind: 'stopped',
-      reason: typeof state.reason === 'string' ? state.reason : undefined,
-    };
-  if (state.status === 'failed')
-    return { kind: 'failed', reason: state.reason };
   if (!ci || ci.conclusion === 'success') return;
   const counts =
     repair &&
@@ -657,9 +678,11 @@ export function makeForges(
       const cancelled = pull.state === 'closed' && !pull.merged_at;
       const relatedWork =
         pull.merged_at || cancelled ? [] : (work.get(pull.number) ?? []);
-      const recoveryBadge = relatedWork.find(
-        (quest) => quest.recoveryBadge,
-      )?.recoveryBadge;
+      const recoveryBadge =
+        cancelled || pull.merged_at
+          ? undefined
+          : (relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
+            approvalRequired(ci));
       const workers = new Map<Agent, Adventurer>();
       for (const quest of relatedWork) {
         for (const member of quest.adventurers ?? []) {
@@ -738,6 +761,7 @@ export function makeForges(
               (ci && `CI · ${ci.conclusion ?? ci.status}`))
             : undefined,
         recoveryBadge,
+        workActive: relatedWork.some((quest) => quest.workActive) || undefined,
         ciQueued:
           (quality === 'ci' || recoveryBadge?.kind === 'checking') &&
           ci?.status !== 'in_progress',
@@ -970,10 +994,6 @@ export function makeQuests(
     if (state?.status === 'needs_human' && !/[\p{L}\p{N}]/u.test(reason ?? ''))
       reason =
         '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.';
-    const issueStop: RecoveryBadge | undefined =
-      issue.state === 'open' && state?.status === 'needs_human'
-        ? { kind: 'stopped', reason }
-        : undefined;
     let detail = state?.detail;
     const outcome = run && runStage(run);
     const review = state?.reviews?.findLast(
@@ -989,6 +1009,7 @@ export function makeQuests(
       !(outcome === 'failed' && approvedForCompletion) &&
       (outcome === 'failed' || outcome === 'attention') &&
       state?.status !== 'needs_human' &&
+      state?.status !== 'reopened' &&
       stage !== 'complete'
     ) {
       stage = outcome;
@@ -1021,7 +1042,8 @@ export function makeQuests(
       }
     }
     const victory =
-      issuePulls.some((item) => item.merged_at) || state?.status === 'merged';
+      state?.status !== 'reopened' &&
+      (issuePulls.some((item) => item.merged_at) || state?.status === 'merged');
     const reviewedPullMerged =
       state?.status === 'ready' &&
       issuePulls.some((item) => item.merged_at && item.head.sha === state.head);
@@ -1042,10 +1064,10 @@ export function makeQuests(
       stage = 'returned';
       evidence = runSource(run);
     }
-    if (
-      issue.labels.some(({ name }) => name === 'ai:stop') &&
-      issue.state === 'open'
-    ) {
+    const manuallyStopped =
+      issue.state === 'open' &&
+      issue.labels.some(({ name }) => name === 'ai:stop');
+    if (manuallyStopped) {
       stage = 'attention';
       evidence = {
         title: 'Issue 라벨',
@@ -1056,6 +1078,21 @@ export function makeQuests(
       detail = undefined;
     }
 
+    const issueStop =
+      issue.state !== 'open'
+        ? undefined
+        : manuallyStopped
+          ? { kind: 'stopped' as const, reason }
+          : (confirmedIntervention(
+              state,
+              outcome === 'failed' &&
+                stage === 'failed' &&
+                !approvedForCompletion,
+              reason,
+            ) ??
+            (stage === 'attention'
+              ? (approvalRequired(run) ?? approvalRequired(ci))
+              : undefined));
     const queuedBadge: RecoveryBadge | undefined =
       stage === 'queued' && issue.state === 'open'
         ? {
@@ -1073,7 +1110,9 @@ export function makeQuests(
         : undefined;
     const recoveryBadge =
       recordedPull && issue.state === 'open'
-        ? (pullRecoveryBadge(state, recordedPull, ci, run) ?? queuedBadge)
+        ? (issueStop ??
+          pullRecoveryBadge(state, recordedPull, ci, run) ??
+          queuedBadge)
         : workPull
           ? queuedBadge
           : undefined;
@@ -1236,7 +1275,13 @@ export function makeQuests(
           ? workPull?.number
           : undefined,
       recoveryBadge,
-      issueRecoveryBadge: issueStop ?? recoveryBadge ?? queuedBadge,
+      issueRecoveryBadge: issueStop
+        ? { ...issueStop, reason: issueStop.reason || reason }
+        : (recoveryBadge ?? queuedBadge),
+      workActive:
+        (automationRunning &&
+          ['developing', 'reviewing', 'revising', 'merging'].includes(stage)) ||
+        undefined,
       issueLeader,
       automationPulls: automationPulls.length ? automationPulls : undefined,
       issueCIStatus,

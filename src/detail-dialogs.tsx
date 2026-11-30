@@ -1,4 +1,3 @@
-import { heritageSize } from './object-sizes.ts';
 import { heritageTier } from './heritage-scale.ts';
 import { WorldArt } from './world-art.tsx';
 import { useState } from 'react';
@@ -15,7 +14,7 @@ import { heritageBuildings } from './heritage-arc.tsx';
 import type { HeritageMetric, HeritageRecord } from '../server/heritage.ts';
 import type { Snapshot } from './snapshot.ts';
 import { alerts } from './snapshot.ts';
-import { pullStatus, Badge } from './map-markers.tsx';
+import { pullMarkerBadge, pullStatus, Badge } from './map-markers.tsx';
 import { releaseTime, OutLink, ResultLink, Dialog } from './dialog.tsx';
 import {
   useActivityBrowser,
@@ -209,6 +208,9 @@ export function PullDetail({
 }) {
   const kind = facilityKind(pull.title);
   const iconLabel = facilities[kind].name + (pull.draft ? ' · 초안 PR' : '');
+  const badge = pullMarkerBadge(pull);
+  const intervention =
+    badge?.kind === 'stopped' || badge?.kind === 'failed' ? badge : undefined;
   const { activity, status } = useActivitySummary({
     region: region.slug,
     token,
@@ -252,6 +254,12 @@ export function PullDetail({
       close={close}
     >
       <h3>{pull.title}</h3>
+      {intervention && (
+        <div className="reason">
+          <p>사람 확인 필요</p>
+          {intervention.reason && <p>{intervention.reason}</p>}
+        </div>
+      )}
       {pull.review && (
         <p>
           AI 리뷰 결과 <strong>{pull.review}</strong>
@@ -586,7 +594,7 @@ export function HeritageDetail({
         <div className="facility-detail">
           <WorldArt
             sprite={sprite}
-            size={heritageSize(heritageTier(metric, record?.count))}
+            heritageTier={heritageTier(metric, record?.count)}
             className="facility-sprite"
           />
         </div>

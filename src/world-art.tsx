@@ -1,4 +1,5 @@
 import { useDisplayMode } from './display-mode.tsx';
+import { heritageSize } from './object-sizes.ts';
 import { simpleFacility, simpleHeritage, simpleSprites } from './simple-art.ts';
 import adventurerClaude from '../assets/characters/adventurer-claude.svg';
 import adventurerCodex from '../assets/characters/adventurer-codex.svg';
@@ -56,10 +57,10 @@ export type WorldSprite = keyof typeof images;
 
 const diagramImages: Partial<Record<WorldSprite, string>> = {
   ...simpleSprites,
-  legacyArchive: simpleHeritage,
-  legacyHallOfHeroes: simpleHeritage,
-  legacySageLibrary: simpleHeritage,
-  legacyMonument: simpleHeritage,
+  legacyArchive: simpleHeritage[2].src,
+  legacyHallOfHeroes: simpleHeritage[2].src,
+  legacySageLibrary: simpleHeritage[2].src,
+  legacyMonument: simpleHeritage[2].src,
 };
 
 export function spriteUrl(sprite: WorldSprite, mode: 'simple' | 'world') {
@@ -71,19 +72,28 @@ export function spriteUrl(sprite: WorldSprite, mode: 'simple' | 'world') {
 export function WorldArt({
   sprite,
   size,
+  heritageTier,
   className,
 }: {
   sprite: WorldSprite;
-  size: number;
   className?: string;
-}) {
+} & (
+  | { size: number; heritageTier?: never }
+  | { size?: never; heritageTier: number }
+)) {
   const mode = useDisplayMode();
+  const bar =
+    mode === 'simple' && heritageTier !== undefined
+      ? simpleHeritage[Math.max(1, heritageTier) - 1]
+      : undefined;
+  const spriteSize =
+    heritageTier === undefined ? size : heritageSize(heritageTier);
   return (
     <img
-      src={spriteUrl(sprite, mode)}
+      src={bar?.src ?? spriteUrl(sprite, mode)}
       data-sprite={sprite}
-      width={size}
-      height={size}
+      width={bar?.width ?? spriteSize}
+      height={bar?.height ?? spriteSize}
       className={className}
       alt=""
       draggable={false}

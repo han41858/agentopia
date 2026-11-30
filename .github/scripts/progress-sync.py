@@ -1,5 +1,7 @@
 """Publish PR-visible history from the current trusted issue checkpoint."""
 import os
+from pathlib import Path
+import sys
 import re
 import issue_journal as journal
 from issue_journal import repo
@@ -29,26 +31,78 @@ def pr_body(body, number, issue):
     return header.replace(link, f"[이슈 #{issue}]({ROOT}/issues/{issue})") + divider + "\n".join(lines) + "\n\n" + marker
 
 
-def sync(issue, *, closure=False):
+def resolve_merge_issue(number):
+    pull = repo(f"pulls/{number}")
+    markers = set(re.findall(r"(?m)^<!-- agentopia-ai-issue:([1-9][0-9]*) -->$", pull.get("body") or ""))
+    if not markers:
+        comments = repo(f"issues/{number}/comments?per_page=100", pages=True)
+        for comment in comments:
+            if comment["user"]["login"] == BOT:
+                match = re.search(r"<!-- agentopia-pr-progress:([1-9][0-9]*) -->$", comment["body"])
+                if match:
+                    markers.add(match[1])
+    return int(markers.pop()) if len(markers) == 1 else None
+
+
+def record_unplanned(issue, state, source):
+    # Only an explicit standalone reference in the source issue declares a successor.
+    successors = set(re.findall(r"(?im)^Superseded by #([1-9][0-9]*)[ \t]*\r?$", source.get("body") or ""))
+    status = "closed_unplanned"
+    reason = "계획 없음으로 종료"
+    key = status
+    if len(successors) == 1:
+        successor = int(successors.pop())
+        if successor != issue and "pull_request" not in repo(f"issues/{successor}"):
+            status = "superseded"
+            reason = f"요구사항 변경으로 종료 · 후속 #{successor}"
+            key = f"superseded:{successor}"
+    journal.record_event(issue, state, state.get("pullNumber"), key, reason, status=status)
+
+
+def reconcile_lifecycle(issue, state, merged_pull):
+    number = state.get("pullNumber")
+    if type(number) is not int or number <= 0:
+        number = None
+    if merged_pull is not None and merged_pull != number:
+        return False
+    source = repo(f"issues/{issue}")
+    if source["state"] == "open":
+        if state.get("status") == "reopened":
+            return True  # A retry can still finish synchronizing the PR mirror.
+        if state.get("status") != "merged":
+            return False
+        journal.record_event(issue, state, number, f"reopened:{source['updated_at']}",
+                             f"이슈 #{issue} 다시 열림", status="reopened")
+        return True
+    if merged_pull is None and source.get("state_reason") == "not_planned":
+        record_unplanned(issue, state, source)
+        return True
+    if source.get("state_reason") != "completed" or not number:
+        return False
+    if state.get("status") == "merged":
+        return True  # The automatic completion path already wrote the issue journal.
+    pull = repo(f"pulls/{number}")
+    base = pull["base"]
+    if (not pull.get("merged_at") or base.get("ref") != "dev"
+            or (base.get("repo") or {}).get("full_name") != journal.REPO):
+        return False
+    current = repo(f"issues/{issue}")
+    if (current["state"] != "closed" or current.get("state_reason") != "completed"
+            or not current.get("closed_at")):
+        return False
+    journal.record_event(issue, state, number, f"manual-completion:{number}:{current['closed_at']}",
+                         f"PR #{number} 수동 머지 · 이슈 #{issue} 해결 완료",
+                         status="merged", event_head=pull["head"]["sha"])
+    return True
+
+
+def sync(issue, *, lifecycle=False, merged_pull=None):
     comment, state = journal.checkpoint(issue)
     if not state or state.get("issue") != issue:
         return
-    if closure:
-        source = repo(f"issues/{issue}")
-        if source["state"] != "closed" or source.get("state_reason") != "not_planned":
+    if lifecycle:
+        if not reconcile_lifecycle(issue, state, merged_pull):
             return
-        # Only an explicit standalone reference in the source issue declares a successor.
-        successors = set(re.findall(r"(?im)^Superseded by #([1-9][0-9]*)[ \t]*\r?$", source.get("body") or ""))
-        status = "closed_unplanned"
-        reason = "계획 없음으로 종료"
-        key = status
-        if len(successors) == 1:
-            successor = int(successors.pop())
-            if successor != issue and "pull_request" not in repo(f"issues/{successor}"):
-                status = "superseded"
-                reason = f"요구사항 변경으로 종료 · 후속 #{successor}"
-                key = f"superseded:{successor}"
-        journal.record_event(issue, state, state.get("pullNumber"), key, reason, status=status)
         comment, state = journal.checkpoint(issue)
     number = state.get("pullNumber")
     if not number:
@@ -66,4 +120,11 @@ def sync(issue, *, closure=False):
 
 
 if __name__ == "__main__":
-    sync(int(os.environ["AI_ISSUE"]), closure=os.environ.get("AI_CLOSURE") == "1")
+    pull = int(os.environ["AI_PULL"]) if os.environ.get("AI_PULL") else None
+    if sys.argv[1:] == ["--resolve-merge-issue"]:
+        issue = resolve_merge_issue(pull)
+        if issue:
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf8") as output:
+                print(f"issue={issue}", file=output)
+    else:
+        sync(int(os.environ["AI_ISSUE"]), lifecycle=os.environ.get("AI_CLOSURE") == "1", merged_pull=pull)

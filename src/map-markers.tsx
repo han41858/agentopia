@@ -10,7 +10,7 @@ import {
   Trophy,
   Pause,
   CircleHelp,
-  Square,
+  Play,
 } from 'lucide-react';
 import { stages } from '../server/model.ts';
 import type {
@@ -31,7 +31,7 @@ import type { ActivityProfile } from '../server/activity.ts';
 import { ActivityAura, ReviewOpinionBadge } from './activity-effects.tsx';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind } from './facility-kind.ts';
-import { activeStages, alerts } from './snapshot.ts';
+import { alerts } from './snapshot.ts';
 
 export function kingdomHue(slug: string) {
   let hash = 2166136261;
@@ -92,7 +92,7 @@ function recoveryTooltip(title: string, badge?: RecoveryBadge) {
   const name = {
     pending: '실행 대기',
     waiting: '재시도 대기',
-    failed: '실행 실패',
+    failed: '사람 확인 필요',
     repairing: '자동 수정 중',
     checking: '수정 후 CI 재검사 중',
     stopped: '사람 확인 필요',
@@ -119,7 +119,7 @@ function RecoveryGlyph({
   const Icon = {
     pending: Pause,
     waiting: Pause,
-    failed: Square,
+    failed: CircleHelp,
     stopped: CircleHelp,
     repairing: null,
     checking: null,
@@ -128,7 +128,7 @@ function RecoveryGlyph({
     Icon && (
       <Icon
         className={className}
-        data-status={badge.kind}
+        data-status={badge.kind === 'failed' ? 'stopped' : badge.kind}
         size={14}
         aria-hidden="true"
       />
@@ -136,18 +136,21 @@ function RecoveryGlyph({
   );
 }
 
-function markerBadge(
-  stage: Stage,
-  recovery?: RecoveryBadge,
-  reason?: string,
-  ciQueued = false,
-): RecoveryBadge | undefined {
+function markerBadge(recovery?: RecoveryBadge, ciQueued = false) {
   if (ciQueued && (!recovery || recovery.kind === 'checking'))
-    return { kind: recovery ? 'waiting' : 'pending' };
-  if (recovery) return recovery;
-  if (stage === 'queued') return { kind: 'pending' };
-  if (stage === 'failed') return { kind: 'failed', reason };
-  if (stage === 'attention') return { kind: 'stopped', reason };
+    return { kind: recovery ? 'waiting' : 'pending' } as const;
+  return recovery;
+}
+
+function RunningGlyph({ animated }: { animated: boolean }) {
+  return (
+    <Play
+      className="marker-running"
+      data-animated={animated || undefined}
+      size={14}
+      aria-hidden="true"
+    />
+  );
 }
 
 const issueCILabels: Record<NonNullable<Quest['issueCIStatus']>, string> = {
@@ -181,17 +184,21 @@ export function MonsterMarker({
   const stage = runningCI && quest.stage === 'failed' ? 'ci' : quest.stage;
   const badge = !defeated
     ? markerBadge(
-        stage,
         runningCI && quest.issueRecoveryBadge?.kind === 'failed'
           ? undefined
           : quest.issueRecoveryBadge,
-        quest.reason,
         quest.issueCIStatus === 'waiting',
       )
     : undefined;
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="monster-recovery" />
   );
+  const hasActor =
+    runningCI || members.some((member) => member.active && !member.fallen);
+  const isRunning =
+    !defeated &&
+    (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
+    (hasActor || quest.workActive);
   const tooltip = recoveryTooltip(
     `이슈 #${quest.number} · ${quest.title}`,
     badge,
@@ -201,16 +208,14 @@ export function MonsterMarker({
     defeated ? '이슈 닫힘' : quest.reopened ? '이슈 다시 열림' : '이슈 열림',
     stage === 'ci'
       ? issueCILabels[quest.issueCIStatus ?? 'waiting']
-      : stage !== 'idle'
+      : stage !== 'idle' && (stage !== 'attention' || badge)
         ? markerStageLabels[stage]
         : undefined,
     quest.victory ? '연결된 PR 병합됨' : undefined,
-    quest.issueLeader
-      ? stage === 'ci'
-        ? '파티장'
-        : quest.issueLeader === 'active'
-          ? `${markerStageLabels.ci} · 파티장`
-          : 'GitHub Actions · 파티장'
+    quest.issueLeader && stage !== 'ci'
+      ? quest.issueLeader === 'active'
+        ? markerStageLabels.ci
+        : 'GitHub · 대기'
       : undefined,
     ...members.map(markerMemberLabel),
   ]
@@ -221,10 +226,7 @@ export function MonsterMarker({
     <button
       data-road-issue={quest.number}
       data-recovery={badge?.kind}
-      data-working={
-        (activeStages.has(stage) && stage !== 'queued') || undefined
-      }
-      className={`expedition monster-marker${boss ? ' boss-marker' : ''}${alerts.has(stage) ? ' blocked' : ''}${defeated ? ' closed-issue' : ''}`}
+      className={`expedition monster-marker${boss ? ' boss-marker' : ''}${defeated ? ' closed-issue' : ''}`}
       aria-label={`${label}${activityEffectsLabel(quest.activity)}`}
       title={tooltip}
       onClick={open}
@@ -241,6 +243,7 @@ export function MonsterMarker({
       {pulse !== undefined && (
         <span key={pulse} className="party-pulse" aria-hidden="true" />
       )}
+      {isRunning && <RunningGlyph animated={hasActor} />}
       <span className="monster-marker-art">
         <MonsterGlyph
           boss={boss}
@@ -318,6 +321,17 @@ export function partyLeaderState(pull: PullQuest) {
   if (pull.ciParticipated || pull.automationParticipated) return 'resting';
 }
 
+export function pullMarkerBadge(pull: PullQuest) {
+  const runningCI =
+    partyLeaderState(pull) === 'active' && pull.quality === 'ci';
+  return markerBadge(
+    runningCI && pull.recoveryBadge?.kind === 'failed'
+      ? undefined
+      : pull.recoveryBadge,
+    pull.stage === 'ci' && pull.ciQueued,
+  );
+}
+
 export type InspectionSource = 'pointer' | 'focus';
 
 type InspectMarker = (active: boolean, source: InspectionSource) => void;
@@ -348,23 +362,20 @@ export function FacilityMarker({
   const leader = partyLeaderState(pull);
   const runningCI = leader === 'active' && pull.quality === 'ci';
   const stage = runningCI && pull.stage === 'failed' ? 'ci' : pull.stage;
-  const badge = markerBadge(
-    stage,
-    runningCI && pull.recoveryBadge?.kind === 'failed'
-      ? undefined
-      : pull.recoveryBadge,
-    pull.reason,
-    stage === 'ci' && pull.ciQueued,
-  );
+  const badge = pullMarkerBadge(pull);
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="facility-recovery" />
   );
+  const hasActor = runningCI || activeMembers.length > 0;
+  const isRunning =
+    (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
+    (hasActor || pull.workActive);
   const tooltip = recoveryTooltip(`PR #${pull.number} · ${pull.title}`, badge);
   const label = [
     tooltip,
     pullActivity(pull),
     pull.cancelled ? 'PR 닫힘' : pull.draft ? '초안' : 'PR 열림',
-    !pull.cancelled && stage !== 'idle'
+    !pull.cancelled && stage !== 'idle' && (stage !== 'attention' || badge)
       ? stage === 'complete'
         ? 'PR 병합됨'
         : stage === 'ci' && pull.ciQueued
@@ -372,6 +383,7 @@ export function FacilityMarker({
           : markerStageLabels[stage]
       : undefined,
     leader === 'active' && stage !== 'ci' ? markerStageLabels.ci : undefined,
+    isRunning && stage === 'idle' ? '작업 실행 중' : undefined,
     leader === 'resting'
       ? pull.ciParticipated
         ? 'GitHub Actions · CI 실행 기록'
@@ -385,12 +397,9 @@ export function FacilityMarker({
 
   return (
     <button
-      className={`expedition pull-marker facility-marker${alerts.has(stage) ? ' blocked' : ''}`}
+      className="expedition pull-marker facility-marker"
       data-highlight={inspected ? 'selected' : related ? 'related' : undefined}
       data-stage={stage}
-      data-working={
-        (activeStages.has(stage) && stage !== 'queued') || undefined
-      }
       data-recovery={badge?.kind}
       data-facility={kind}
       title={tooltip}
@@ -408,6 +417,7 @@ export function FacilityMarker({
       {pulse !== undefined && (
         <span key={pulse} className="party-pulse" aria-hidden="true" />
       )}
+      {isRunning && <RunningGlyph animated={hasActor} />}
       <ActivityAura activity={pull.activity} facility>
         <span
           className="facility-core"

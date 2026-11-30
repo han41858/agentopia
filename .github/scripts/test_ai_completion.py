@@ -138,6 +138,44 @@ class CompletionTest(unittest.TestCase):
             self.assertEqual([c.args[0] for c in fetch.call_args_list],
                              ["actions/runs/7/attempts/2/jobs?per_page=100", "check-runs/9/annotations?per_page=100"])
 
+    def test_ci_feedback_recovers_playwright_eval_location_from_stack(self):
+        jobs = {"jobs": [{"id": 9, "name": "UI test", "conclusion": "failure", "steps": []}]}
+        annotation = {
+            "annotation_level": "failure",
+            "path": "eval at evaluate (:370:30), <anonymous>",
+            "start_line": 73,
+            "message": (
+                "Error: locator.evaluate: 유산 그림의 간격을 측정하지 못했습니다.\n"
+                "    at eval (eval at evaluate (:370:30), <anonymous>:73:67)\n"
+                "    at heritageArtGaps (/home/runner/work/agentopia/agentopia/e2e/layout.spec.ts:210:15)"
+            ),
+        }
+        with patch.object(completion, "repo", side_effect=[jobs, [annotation]]):
+            feedback, blocker = completion.ci_feedback({"id": 7, "run_attempt": 2})
+        self.assertIsNone(blocker)
+        self.assertTrue(feedback.startswith("e2e/layout.spec.ts:210 Error:"))
+
+        annotation["message"] = (
+            "Error: locator.evaluate: 유산 그림의 간격을 측정하지 못했습니다.\n"
+            "    at /home/runner/work/agentopia/agentopia/e2e/layout.spec.ts:1711:28"
+        )
+        with patch.object(completion, "repo", side_effect=[jobs, [annotation]]):
+            feedback, blocker = completion.ci_feedback({"id": 7, "run_attempt": 2})
+        self.assertIsNone(blocker)
+        self.assertTrue(feedback.startswith("e2e/layout.spec.ts:1711 Error:"))
+
+        for frame in (
+            "    at test (/tmp/other/e2e/layout.spec.ts:210:15)",
+            "    at /tmp/other/e2e/layout.spec.ts:1711:28",
+            "    at e2e/../layout.spec.ts:1711:28",
+        ):
+            with self.subTest(frame=frame):
+                annotation["message"] = frame
+                with patch.object(completion, "repo", side_effect=[jobs, [annotation]]):
+                    feedback, blocker = completion.ci_feedback({"id": 7, "run_attempt": 2})
+                self.assertIsNone(feedback)
+                self.assertIn("자동 수정할 위치를 확인할 수 없습니다", blocker)
+
     def test_format_only_failure_with_no_file_annotations(self):
         job = {"id": 17, "name": "Test and build", "conclusion": "failure",
                "steps": [{"name": "Run npm run format:check", "conclusion": "failure"}]}

@@ -206,17 +206,23 @@ test.describe('모바일 하위 이슈 배치', () => {
   }
 });
 
-function heritageArtGaps(area: Locator) {
-  return area.evaluate(async (node) => {
+function heritageArtGaps(area: Locator, expectHeritage = true) {
+  return area.evaluate(async (node, expectHeritage) => {
     const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
     const shape = wall?.querySelector<SVGPathElement>('defs path');
     const palace = node.querySelector<HTMLImageElement>('.kingdom-crest');
     const heritage = [
       ...node.querySelectorAll<HTMLImageElement>('.heritage-slot img'),
     ];
-    if (!wall || !shape || !palace || !heritage.length)
+    const bridge = node.querySelector<HTMLImageElement>('.branch-bridge');
+    const plaza = node.querySelector<HTMLImageElement>(
+      '[data-road-role="plaza"] img',
+    );
+    if (!wall || !shape || !palace || (expectHeritage && !heritage.length))
       throw new Error('성벽, 유산 또는 왕궁 그림을 찾지 못했습니다.');
-    await Promise.all([palace, ...heritage].map((image) => image.decode()));
+    const images = [palace, ...heritage];
+    if (bridge && plaza) images.push(bridge, plaza);
+    await Promise.all(images.map((image) => image.decode()));
     // 스타일 변경 뒤 ResizeObserver가 성벽 경로를 갱신할 때까지 기다립니다.
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -256,9 +262,11 @@ function heritageArtGaps(area: Locator) {
     const palaceArt = paintedColumns(palace);
     let above = Infinity;
     let below = Infinity;
+    let heritageBottom = -Infinity;
     for (const image of heritage) {
       for (const column of paintedColumns(image).columns) {
         if (!column) continue;
+        heritageBottom = Math.max(heritageBottom, column.bottom);
         const point = new DOMPoint(column.x, column.top).matrixTransform(
           inverse,
         );
@@ -287,10 +295,81 @@ function heritageArtGaps(area: Locator) {
           );
       }
     }
-    if (!Number.isFinite(above) || !Number.isFinite(below))
+    if (Number.isFinite(heritageBottom) && below === Infinity) {
+      // Narrow bars may have no painted column in common with the palace.
+      // Measure the vertical gap between the painted bounds in that case.
+      const palaceTop = Math.min(
+        ...palaceArt.columns.flatMap((column) => (column ? [column.top] : [])),
+      );
+      below = (palaceTop - heritageBottom) / matrix.d;
+    }
+    if (heritage.length && (!Number.isFinite(above) || !Number.isFinite(below)))
       throw new Error('유산 그림 위아래의 간격을 측정하지 못했습니다.');
-    return { above, below };
-  });
+
+    const label = node.querySelector('.kingdom-label strong');
+    if (!label) throw new Error('왕궁 이름을 찾지 못했습니다.');
+    const labelBox = label.getBoundingClientRect();
+    const halfColumn = palaceArt.rect.width / palaceArt.columns.length / 2;
+    const palaceInside =
+      palaceArt.columns.some(Boolean) &&
+      palaceArt.columns.every(
+        (column) =>
+          !column ||
+          insideMasonry(
+            column.x - halfColumn,
+            column.top,
+            column.x + halfColumn,
+            column.bottom,
+          ),
+      ) &&
+      insideMasonry(
+        labelBox.left,
+        labelBox.top,
+        labelBox.right,
+        labelBox.bottom,
+      );
+
+    function insideMasonry(
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+    ) {
+      return [left, right].every((x) =>
+        [top, bottom].every((y) => {
+          const point = new DOMPoint(x, y).matrixTransform(inverse);
+          // 6px 성벽 선에서 0.01px 더 안쪽을 검사합니다.
+          return [-3.01, 3.01].every((dx) =>
+            [-3.01, 3.01].every((dy) =>
+              shape!.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
+            ),
+          );
+        }),
+      );
+    }
+
+    function verticalPaint(image: HTMLImageElement) {
+      const columns = paintedColumns(image).columns.flatMap((column) =>
+        column ? [column] : [],
+      );
+      if (!columns.length) throw new Error('그림의 보이는 영역이 없습니다.');
+      return {
+        top: Math.min(...columns.map(({ top }) => top)),
+        bottom: Math.max(...columns.map(({ bottom }) => bottom)),
+      };
+    }
+
+    let bridgeGaps = null;
+    if (bridge && plaza) {
+      // 다리와 버튼의 투명한 여백은 겹칠 수 있으므로 그림끼리 비교합니다.
+      const bridgeArt = verticalPaint(bridge);
+      bridgeGaps = {
+        palace: bridgeArt.top - labelBox.bottom,
+        plaza: verticalPaint(plaza).top - bridgeArt.bottom,
+      };
+    }
+    return { above, below, palaceInside, bridgeGaps };
+  }, expectHeritage);
 }
 
 async function switchToSimple(page: Page, touch: boolean) {
@@ -310,6 +389,325 @@ async function switchToSimple(page: Page, touch: boolean) {
 
 // 터치 화면에서 누르는 요소의 최소 크기(src/styles.css의 --map-hit-size).
 const touchTarget = 44;
+
+function courtyardLayout(area: Locator) {
+  return area.evaluate((node) => {
+    const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+    const shape = wall?.querySelector<SVGPathElement>('defs path');
+    const inverse = wall?.getScreenCTM()?.inverse();
+    const map = node.closest('.map-viewport');
+    const region = node.closest('.kingdom-region');
+    if (!wall || !shape || !inverse || !map || !region)
+      throw new Error('성벽 도형, 왕국 영역 또는 지도를 찾지 못했습니다.');
+    const bounds = wall.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const round = (value: number) => Math.round(value * 10) / 10;
+    const outside: string[] = [];
+    const boxes = Array.from(
+      node.querySelectorAll(
+        '.kingdom, .heritage-slot, .branch-bridge, .facility-marker, .branch-roads button',
+      ),
+      (element) => {
+        const rect = element.getBoundingClientRect();
+        const palace = element.matches('.kingdom');
+        const bridge = element.matches('.branch-bridge');
+        // 왕궁 버튼 위쪽에는 투명한 그림 여백이 있어 실제 그림과 이름을 따로 검사합니다.
+        const inside = [rect.left, rect.right].every((x) =>
+          [rect.top, rect.bottom].every((y) => {
+            const point = new DOMPoint(x, y).matrixTransform(inverse);
+            return [-3.01, 3.01].every((dx) =>
+              [-3.01, 3.01].every((dy) =>
+                shape.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
+              ),
+            );
+          }),
+        );
+        if (!inside && !palace)
+          outside.push(element.getAttribute('aria-label') ?? element.className);
+        return {
+          palace,
+          bridge,
+          x: round(rect.left - bounds.left),
+          y: round(rect.top - bounds.top),
+          width: rect.width,
+          height: rect.height,
+        };
+      },
+    );
+    return {
+      wallWidth: bounds.width,
+      regionWidth: region.getBoundingClientRect().width,
+      padding: [style.paddingLeft, style.paddingRight],
+      boxes,
+      outside,
+      mapOverflow: map.scrollWidth - map.clientWidth,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    };
+  });
+}
+
+function expectClearCourtyard(
+  layout: Awaited<ReturnType<typeof courtyardLayout>>,
+) {
+  expect(layout.outside).toEqual([]);
+  expect(layout.mapOverflow).toBeLessThanOrEqual(0);
+  expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+  expect(
+    overlappingPairs(layout.boxes.filter(({ bridge }) => !bridge)),
+  ).toEqual([]);
+  const palace = layout.boxes.find((box) => box.palace)!;
+  expect(palace.width).toBeGreaterThanOrEqual(touchTarget - 0.1);
+  expect(palace.height).toBeGreaterThanOrEqual(touchTarget - 0.1);
+}
+
+const legacyCourtyardSizing = `
+  .kingdom-region { min-width: min(100%, 285px); }
+  .kingdom-area {
+    min-width: min(100%, 162px);
+    padding-inline: clamp(22px, 5vw, 44px);
+  }
+  .kingdom-region:has(.heritage-slot),
+  .kingdom-area:has(.heritage-slot) { min-width: min(100%, 261px); }
+  .kingdom-area:has(.heritage-slot) { padding-inline: 28px; }
+`;
+
+test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+
+  test('작은 왕국 다섯 개가 데스크톱에서 한 줄에 놓인다', async ({
+    page,
+  }, testInfo) => {
+    const repositories = [1, 2, 3, 4, 5].map(
+      (index) => `${owner}/realm-${index}`,
+    );
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const index = repositories.indexOf(params.get('repo') ?? '');
+      if (
+        index === -1 ||
+        ['owner', 'summary', 'activity', 'repository'].some((key) =>
+          params.has(key),
+        )
+      ) {
+        await route.fallback();
+        return;
+      }
+      if (params.has('heritage')) {
+        await route.fulfill({
+          json:
+            index % 2 === 0
+              ? { mergedPulls: { count: 1, source: 'github' } }
+              : {},
+        });
+        return;
+      }
+      await route.fulfill({ json: emptyReport });
+    });
+    await seedSettings(page, repositories, 'world');
+    await page.goto('/');
+    await settled(page);
+    const regions = page.locator('.kingdoms > .kingdom-region');
+    await expect(regions).toHaveCount(repositories.length);
+    await expect(regions.locator('.heritage-slot')).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const measure = async () => {
+      const bounds = await boxes(regions);
+      return {
+        regions: bounds,
+        firstRowCount: bounds.filter(({ y }) => Math.abs(y - bounds[0].y) < 1)
+          .length,
+      };
+    };
+    const after = await measure();
+    const legacy = await page.addStyleTag({ content: legacyCourtyardSizing });
+    const before = await measure();
+    await legacy.evaluate((node) => {
+      node.parentNode?.removeChild(node);
+    });
+    await testInfo.attach('변경 전후 데스크톱 왕국 배치', {
+      body: JSON.stringify({ before, after }, null, 2),
+      contentType: 'application/json',
+    });
+    expect(before.firstRowCount).toBeLessThan(repositories.length);
+    expect(after.firstRowCount).toBe(repositories.length);
+    expect(overlappingPairs(after.regions)).toEqual([]);
+  });
+
+  for (const [slots, bridge] of [
+    [0, false],
+    [1, false],
+    [1, true],
+  ] as const) {
+    test(`유산 ${slots}개 · 다리 ${bridge ? '있음' : '없음'}`, async ({
+      page,
+    }, testInfo) => {
+      await openWorld(page, [empty], 'world');
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('repo') === empty && params.has('heritage')) {
+          await route.fulfill({
+            json: slots ? { mergedPulls: { count: 1, source: 'github' } } : {},
+          });
+        } else if (
+          bridge &&
+          params.get('repo') === empty &&
+          !['owner', 'summary', 'activity', 'repository'].some((key) =>
+            params.has(key),
+          )
+        ) {
+          await route.fulfill({
+            json: {
+              ...alphaReport,
+              quests: [],
+              forges: [],
+              branchInventory: {
+                defaultBranch: 'dev',
+                names: ['main', 'dev'],
+                partial: false,
+              },
+              branchPulls: [],
+              tags: [],
+              releases: [],
+            },
+          });
+        } else {
+          await route.fallback();
+        }
+      });
+      await page.reload();
+      const area = page
+        .getByRole('region', { name: 'empty', exact: true })
+        .locator('.kingdom-area');
+      await expect(area.locator('.kingdom')).toBeVisible();
+      await expect(area.locator('.heritage-slot')).toHaveCount(slots);
+      await expect(area.locator('.branch-bridge')).toHaveCount(bridge ? 1 : 0);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const art = await heritageArtGaps(area, slots > 0);
+      const after = await courtyardLayout(area);
+      const legacy = await page.addStyleTag({ content: legacyCourtyardSizing });
+      const before = await courtyardLayout(area);
+      await legacy.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
+      await testInfo.attach(
+        '변경 전후 성벽·왕국 영역 폭, 좌우 여백과 그림 간격',
+        {
+          body: JSON.stringify({ before, after, art }, null, 2),
+          contentType: 'application/json',
+        },
+      );
+      expect(before.padding).toEqual(
+        slots ? ['28px', '28px'] : ['44px', '44px'],
+      );
+      expect(after.padding).toEqual(['24px', '24px']);
+      expect(after.wallWidth).toBeLessThan(before.wallWidth);
+      expect(after.regionWidth).toBeLessThan(before.regionWidth);
+      const sizeOfPalace = (layout: typeof after) => {
+        const { width, height } = layout.boxes.find(({ palace }) => palace)!;
+        return { width, height };
+      };
+      expect(sizeOfPalace(after)).toEqual(sizeOfPalace(before));
+      expectClearCourtyard(after);
+      expect(art.palaceInside).toBe(true);
+      if (slots) {
+        expect(art.above).toBeGreaterThan(0);
+        expect(art.below).toBeGreaterThan(0);
+      }
+      if (bridge) {
+        expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
+        // The existing world sprites leave a 4px painted gap.
+        expect(art.bridgeGaps?.plaza).toBeCloseTo(4, 0);
+      }
+    });
+  }
+});
+
+for (const width of [320, 390, 1280]) {
+  const touch = width <= 640;
+  test.describe(`${width}px의 넓은 왕국 배치`, () => {
+    test.use({
+      viewport: { width, height: 900 },
+      hasTouch: touch,
+      reducedMotion: 'reduce',
+    });
+
+    test('유산 4개와 여러 PR의 배치가 모드를 전환해도 유지된다', async ({
+      page,
+    }, testInfo) => {
+      await openWorld(page, [alpha], 'world');
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('repo') !== alpha || !params.has('heritage')) {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({
+          json: {
+            mergedPulls: { count: 100_000, source: 'github' },
+            resolvedIssues: { count: 10, source: 'github' },
+            reviews: { count: 100, source: 'github' },
+            comments: { count: 1, source: 'github' },
+          },
+        });
+      });
+      await page.reload();
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const area = kingdom.locator('.kingdom-area');
+      const roads = kingdom.getByRole('group', { name: '브랜치 도로망' });
+      await expect(area.locator('.heritage-slot')).toHaveCount(4);
+      await expect(area.locator('.facility-marker')).toHaveCount(3);
+      await expect(roads.locator('.branch-bridge')).toBeVisible();
+      const roadNames = [
+        '개발 광장 · dev',
+        '브랜치 feature/facility',
+        '브랜치 fix/road',
+        '브랜치 docs/guide',
+      ];
+      await expect(roads.getByRole('button')).toHaveCount(roadNames.length);
+      for (const name of roadNames) {
+        await expect(
+          roads.getByRole('button', { name, exact: true }),
+        ).toHaveCount(1);
+      }
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const layouts = [];
+      for (const mode of ['world', 'simple']) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        const art = await heritageArtGaps(area);
+        const layout = await courtyardLayout(area);
+        await testInfo.attach(`${width}px ${mode}: 성벽 안쪽 간격과 배치`, {
+          body: JSON.stringify({ art, layout }, null, 2),
+          contentType: 'application/json',
+        });
+        await testInfo.attach(`${width}px ${mode}: 성벽과 도로 연결`, {
+          body: await kingdom.screenshot({ animations: 'disabled' }),
+          contentType: 'image/png',
+        });
+        expectClearCourtyard(layout);
+        expect(art.palaceInside).toBe(true);
+        expect(art.above).toBeGreaterThan(0);
+        expect(art.below).toBeGreaterThan(0);
+        expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
+        // The world sprites have a small gap, while the simple connectors meet.
+        const scale = await area.evaluate((node) =>
+          Number(getComputedStyle(node).getPropertyValue('--map-scale')),
+        );
+        expect(art.bridgeGaps!.plaza / scale).toBeCloseTo(
+          mode === 'world' ? 4 : -2,
+          0,
+        );
+        layouts.push(layout);
+      }
+      expect(layouts[1]).toEqual(layouts[0]);
+    });
+  });
+}
 
 test.describe('높은 데스크톱의 왕국 하나', () => {
   test.use({
@@ -505,6 +903,8 @@ test.describe('월드맵 배치 순서', () => {
         url: `https://github.com/${alpha}/pull/${number}`,
         draft: false,
         stage: number === 99 ? (failed ? 'failed' : 'ci') : 'idle',
+        recoveryBadge:
+          number === 99 && failed ? { kind: 'stopped' } : undefined,
         issues: number === 99 ? [9, 10] : number === 100 ? [9, 15] : [],
         runs: [],
       }));
@@ -515,6 +915,8 @@ test.describe('월드맵 배치 순서', () => {
         url: `https://github.com/${alpha}/issues/${number}`,
         state: 'open',
         stage: number === 10 && failed ? 'failed' : 'idle',
+        issueRecoveryBadge:
+          number === 10 && failed ? { kind: 'stopped' } : undefined,
         parent: [10, 2, 9].includes(number) ? 20 : undefined,
         subIssueCount: number === 20 ? 3 : undefined,
         workPull: undefined,
@@ -613,6 +1015,194 @@ test.describe('월드맵 배치 순서', () => {
     await checkPlacement();
   });
 });
+
+for (const width of [1280, 360]) {
+  const touch = width === 360;
+  test.describe(`왕국 하단 여백 (${width}px)`, () => {
+    test.use({
+      viewport: { width, height: 844 },
+      hasTouch: touch,
+      reducedMotion: 'reduce',
+    });
+
+    for (const scenario of ['plaza', 'branches', 'list', 'pull'] as const) {
+      test(`${scenario}: 두 모드에서 마지막 요소와 성벽 사이에 여유가 있다`, async ({
+        page,
+      }, testInfo) => {
+        await mockGitHub(page);
+        const hasPull = scenario === 'pull';
+        const hasBranch = scenario !== 'plaza';
+        const hasList = scenario === 'list';
+        const forge: PullQuest = {
+          number: 99,
+          title: '하단 여백 테스트 PR',
+          url: `https://github.com/${alpha}/pull/99`,
+          draft: false,
+          stage: 'idle',
+          runs: [],
+        };
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            params.get('repo') !== alpha ||
+            ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+              (key) => params.has(key),
+            )
+          ) {
+            await route.fallback();
+            return;
+          }
+          await route.fulfill({
+            json: {
+              ...alphaReport,
+              quests: [],
+              forges: hasPull ? [forge] : [],
+              branchInventory: {
+                defaultBranch: 'dev',
+                names: hasBranch ? ['main', 'dev', 'topic'] : ['main', 'dev'],
+                partial: hasList,
+              },
+              branchPulls: hasPull
+                ? [{ number: 99, base: 'dev', head: 'topic', merged: false }]
+                : [],
+            },
+          });
+        });
+        await seedSettings(page, [alpha]);
+        await page.goto('/');
+        await settled(page);
+
+        const area = page
+          .getByRole('region', { name: 'alpha', exact: true })
+          .locator('.kingdom-area');
+        const roads = area.locator('.branch-roads');
+        const plaza = roads.locator('[data-road-role="plaza"]');
+        const branch = roads.locator('[data-road-role="road"]');
+        const list = roads.getByRole('button', { name: '브랜치 목록' });
+        const facility = area.locator('.facility-marker');
+        const objects = '.branch-bridge, .branch-road-node, .facility-marker';
+        async function measure() {
+          // Wait for the wall's ResizeObserver after changing the bottom spacing.
+          await expect
+            .poll(() =>
+              area.evaluate((node) => {
+                if (!(node instanceof HTMLElement)) return false;
+                const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+                return wall?.viewBox.baseVal.height === node.offsetHeight;
+              }),
+            )
+            .toBe(true);
+          return area.evaluate((node, selector) => {
+            const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+            const shape = wall?.querySelector<SVGPathElement>('defs path');
+            const masonry = wall?.querySelector('.kingdom-wall-masonry');
+            const matrix = wall?.getScreenCTM()?.inverse();
+            if (!shape || !masonry || !matrix) {
+              throw new Error('성벽 도형을 찾지 못했습니다.');
+            }
+            const y = (value: number) =>
+              new DOMPoint(0, value).matrixTransform(matrix).y;
+            const outline = shape.getBBox();
+            const wallBottom = outline.y + outline.height;
+            const halfStroke =
+              Number.parseFloat(getComputedStyle(masonry).strokeWidth) / 2;
+            const rects = Array.from(node.querySelectorAll(selector), (item) =>
+              item.getBoundingClientRect(),
+            );
+            const facility = node.querySelector('.facility-marker');
+            const roadRects = facility ? rects.slice(0, -1) : rects;
+            const roadBottom = Math.max(
+              ...roadRects.map((rect) => rect.bottom),
+            );
+            const clearanceToCenterline = wallBottom - y(rects.at(-1)!.bottom);
+            return {
+              clearance: clearanceToCenterline - halfStroke,
+              clearanceToCenterline,
+              facilityGap: facility
+                ? y(facility.getBoundingClientRect().top) - y(roadBottom)
+                : null,
+              geometry: rects.map((rect) => [
+                rect.width * matrix.a,
+                rect.height * matrix.d,
+                y(rect.top) - y(rects[0].top),
+              ]),
+            };
+          }, objects);
+        }
+
+        function expectSameGeometry(
+          actual: Awaited<ReturnType<typeof measure>>['geometry'],
+          expected: Awaited<ReturnType<typeof measure>>['geometry'],
+        ) {
+          expect(actual).toHaveLength(expected.length);
+          for (const [index, row] of actual.entries()) {
+            for (const [column, value] of row.entries()) {
+              expect(value).toBeCloseTo(expected[index][column], 1);
+            }
+          }
+        }
+
+        let world: Awaited<ReturnType<typeof measure>> | undefined;
+        for (const mode of ['world', 'simple']) {
+          if (mode === 'simple') await switchToSimple(page, touch);
+          await expect(plaza).toBeVisible();
+          await expect(roads.locator('.branch-bridge')).toBeVisible();
+          await expect(branch).toHaveCount(hasBranch ? 1 : 0);
+          await expect(list).toHaveCount(hasList ? 1 : 0);
+          await expect(facility).toHaveCount(hasPull ? 1 : 0);
+          await expect(roads).toHaveCSS('margin-bottom', '0px');
+          const current = await measure();
+          expect(current.clearance).toBeGreaterThan(hasPull ? 0 : 5);
+          await expect.poll(() => outsideWall(page, objects)).toEqual([]);
+
+          let previous: Awaited<ReturnType<typeof measure>> | undefined;
+          if (hasPull) {
+            // One junction and one workshop keep their existing compact spacing.
+            await expect(roads).toHaveCSS('row-gap', '0px');
+            expect(current.facilityGap).not.toBeNull();
+            expect(current.facilityGap!).toBeGreaterThanOrEqual(-0.1);
+          } else {
+            // Restore only the old bottom rules, keeping the data and viewport fixed.
+            const baseline = await page.addStyleTag({
+              content: `
+                .kingdom-area:has(> .branch-roads > .branch-plaza):not(:has(> .kingdom-workshops)) {
+                  padding-bottom: 34px;
+                }
+                .kingdom-area:not(:has(> .kingdom-workshops)) > .branch-roads:has(> .branch-plaza) {
+                  margin-block-end: var(--branch-facility-gap, 11px);
+                }
+              `,
+            });
+            previous = await measure();
+            await baseline.evaluate((node) => {
+              node.parentNode?.removeChild(node);
+            });
+            expect(previous.clearance - current.clearance).toBeGreaterThan(12);
+            expectSameGeometry(current.geometry, previous.geometry);
+          }
+
+          if (world) {
+            // The two styles paint different stroke widths around the same wall path.
+            expect(current.clearanceToCenterline).toBeCloseTo(
+              world.clearanceToCenterline,
+              0,
+            );
+            expectSameGeometry(current.geometry, world.geometry);
+            if (current.facilityGap !== null && world.facilityGap !== null) {
+              expect(current.facilityGap).toBeCloseTo(world.facilityGap, 0);
+            }
+          } else {
+            world = current;
+          }
+          await testInfo.attach(`kingdom-bottom-${mode}`, {
+            body: JSON.stringify({ width, scenario, current, previous }),
+            contentType: 'application/json',
+          });
+        }
+      });
+    }
+  });
+}
 
 test.describe('창 너비에 따른 왕국 줄바꿈', () => {
   test.use({ reducedMotion: 'reduce' });
@@ -748,7 +1338,7 @@ for (const width of [1280, 390]) {
           await expect(footer).toHaveCSS('background-image', 'none');
           await expect(footer).toHaveCSS('opacity', '1');
           const rows = legendFor(currentMode).getByRole('listitem');
-          const names = [simple ? 'GitHub' : '파티장', 'Codex', 'Claude'];
+          const names = ['GitHub', 'Codex', 'Claude'];
           await expect(rows).toHaveText(names);
           for (const index of names.keys()) {
             const row = rows.nth(index);
@@ -888,6 +1478,192 @@ for (const width of [1280, 390, 320]) {
         await page.evaluate(() => matchMedia('(pointer: coarse)').matches),
       ).toBe(touch);
     });
+
+    for (const mode of ['world', 'simple'] as const) {
+      test(`${mode} 모드에서 유산의 성장 단계와 최대 크기 배치를 확인한다`, async ({
+        page,
+      }, testInfo) => {
+        const isAlphaHeritage = (url: URL) =>
+          url.searchParams.get('repo') === alpha &&
+          url.searchParams.has('heritage');
+        const loading = page.waitForResponse((response) =>
+          isAlphaHeritage(new URL(response.url())),
+        );
+        await page.reload();
+        const payload = await (await loading).json();
+        const records = payload.heritage ?? payload;
+        const metrics = [
+          'mergedPulls',
+          'resolvedIssues',
+          'comments',
+          'reviews',
+        ] as const;
+        let counts = [13, 235, 101, 45_001];
+        await page.route(isAlphaHeritage, (route) => {
+          const heritage = Object.fromEntries(
+            metrics.map((metric, index) => [
+              metric,
+              {
+                ...(records[metric] ?? records.mergedPulls),
+                count: counts[index],
+              },
+            ]),
+          );
+          return route.fulfill({
+            json: payload.heritage ? { ...payload, heritage } : heritage,
+          });
+        });
+
+        const kingdom = page.getByRole('region', {
+          name: 'alpha',
+          exact: true,
+        });
+        const area = kingdom.locator('.kingdom-area');
+        const arc = kingdom.getByRole('group', { name: 'alpha의 유산' });
+        const slots = arc.getByRole('button');
+        const load = async (tiers: number[]) => {
+          await page.reload();
+          const display = page.locator('[data-display-mode]');
+          if (
+            mode === 'simple' &&
+            (await display.getAttribute('data-display-mode')) === 'world'
+          ) {
+            await switchToSimple(page, touch);
+          }
+          await expect(display).toHaveAttribute('data-display-mode', mode);
+          await expect(slots).toHaveCount(4);
+          for (const [index, tier] of tiers.entries()) {
+            const slot = slots.nth(index);
+            await expect(slot).toHaveAttribute('data-metric', metrics[index]);
+            await expect(slot).toHaveAttribute('data-tier', String(tier));
+          }
+        };
+        const measure = () =>
+          arc.evaluate(async (node) => {
+            const buttons = [...node.querySelectorAll('button')];
+            const images = [...node.querySelectorAll('img')];
+            await Promise.all(images.map((image) => image.decode()));
+            await Promise.all(
+              images.flatMap((image) =>
+                image.getAnimations().map((animation) => animation.finished),
+              ),
+            );
+            const origin = node.getBoundingClientRect();
+            const scale = Number(
+              getComputedStyle(node).getPropertyValue('--map-scale'),
+            );
+            return images.map((image, index) => {
+              const rect = image.getBoundingClientRect();
+              const button = buttons[index];
+              const hit = button.getBoundingClientRect();
+              return {
+                src: image.getAttribute('src'),
+                width: rect.width / scale,
+                height: rect.height / scale,
+                left: (rect.left - origin.left) / scale,
+                right: (rect.right - origin.left) / scale,
+                baseline: (rect.bottom - origin.top) / scale,
+                hitLeft: (hit.left - origin.left) / scale,
+                hitRight: (hit.right - origin.left) / scale,
+                hitTop: (hit.top - origin.top) / scale,
+                hitBottom: (hit.bottom - origin.top) / scale,
+                hitWidth: hit.width / scale,
+                hitHeight: hit.height / scale,
+                screenHitWidth: hit.width,
+                screenHitHeight: hit.height,
+              };
+            });
+          });
+
+        await load([1, 3, 2, 5]);
+        const mixed = await measure();
+        const [small, medium, , large] = mixed;
+        expect(medium.height - small.height).toBeGreaterThan(10);
+        expect(large.height - medium.height).toBeGreaterThan(10);
+
+        const monument = arc.getByRole('button', { name: '완공 기념비' });
+        if (touch) await monument.tap();
+        else await monument.click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.locator('.heritage-total dd')).toHaveText('13');
+        await expect(dialog.locator('.facility-detail img')).toHaveAttribute(
+          'src',
+          small.src ?? '',
+        );
+        await dialog.getByRole('button', { name: '닫기' }).click();
+
+        counts = [20_001, 20_001, 100_001, 45_001];
+        await load([5, 5, 5, 5]);
+        const maximum = await measure();
+        const gaps = await heritageArtGaps(area);
+        expect(gaps.above).toBeGreaterThan(0);
+        expect(gaps.below).toBeGreaterThan(0);
+        const layouts = [
+          { buildings: mixed, artSizes: [36, 62, 49, 88] },
+          { buildings: maximum, artSizes: [88, 88, 88, 88] },
+        ];
+        for (const { buildings, artSizes } of layouts) {
+          for (const [index, building] of buildings.entries()) {
+            const artSize = artSizes[index];
+            expect(building.hitWidth + 0.5).toBeGreaterThanOrEqual(artSize);
+            expect(building.hitHeight + 0.5).toBeGreaterThanOrEqual(
+              artSize + 2,
+            );
+            if (touch) {
+              expect(building.screenHitWidth).toBeGreaterThanOrEqual(
+                touchTarget - 0.1,
+              );
+              expect(building.screenHitHeight).toBeGreaterThanOrEqual(
+                touchTarget - 0.1,
+              );
+            }
+            expect((building.left + building.right) / 2).toBeCloseTo(
+              (building.hitLeft + building.hitRight) / 2,
+              0,
+            );
+            expect(building.baseline).toBeCloseTo(building.hitBottom - 2, 0);
+
+            if (mode === 'simple') {
+              expect(building.width).toBeCloseTo(18, 0);
+              if (artSize === 88) expect(building.height).toBeCloseTo(68, 0);
+            } else {
+              expect(building.width).toBeCloseTo(artSize, 0);
+              expect(building.height).toBeCloseTo(artSize, 0);
+              expect(building.src).toBe(mixed[index].src);
+            }
+
+            if (index === 0) continue;
+            const previous = buildings[index - 1];
+            // 같은 행은 바닥선을 맞추고, 줄바꿈한 칸은 앞 행 아래에 놓입니다.
+            if (Math.abs(building.hitBottom - previous.hitBottom) < 0.5) {
+              expect(building.hitLeft).toBeGreaterThan(previous.hitRight);
+              expect(building.baseline).toBeCloseTo(previous.baseline, 0);
+            } else {
+              expect(building.hitTop).toBeGreaterThan(previous.hitBottom);
+            }
+          }
+        }
+        if (mode === 'simple') {
+          expect(small.height).toBeCloseTo(12, 0);
+          for (const bar of [...mixed, ...maximum]) {
+            const height = Math.round(bar.height);
+            const svg = decodeURIComponent(bar.src ?? '');
+            expect(svg).toContain(
+              `<rect x="4.8" y="1" width="8.4" height="${height - 3}" rx="0.7" fill="#6c97a0"/>`,
+            );
+            expect(svg).toContain(`<path d="M0.6 ${height - 1}h16.8"/>`);
+          }
+        }
+        await testInfo.attach(`heritage-growth-${mode}`, {
+          body: JSON.stringify(
+            { viewportWidth: width, mixed, maximum, gaps },
+            null,
+            2,
+          ),
+          contentType: 'application/json',
+        });
+      });
+    }
 
     test('두 모드에서 유산과 긴 저장소 이름 주변의 그림 여백을 줄인다', async ({
       page,
@@ -1071,7 +1847,15 @@ for (const width of [1280, 390, 320]) {
           const singleTier = page.locator(
             '.kingdom-area:has(.heritage-slot) .branch-road-row:only-child',
           );
-          const expectedReduction = (await singleTier.count()) ? 28 : 20;
+          const compact = page.locator(
+            '.kingdom-area:has(.heritage-slot):has(.kingdom-workshops > li:only-child) ' +
+              '.branch-roads:has(.branch-plaza) .branch-road-row:only-child > [data-road-role="road"]:only-child',
+          );
+          const expectedReduction = (await compact.count())
+            ? 33
+            : (await singleTier.count())
+              ? 28
+              : 20;
           expect(before.height - after.height).toBeCloseTo(
             expectedReduction,
             0,
@@ -1179,6 +1963,222 @@ for (const width of [1280, 390, 320]) {
       }
     });
 
+    test('단일 도로와 이슈 파티가 두 모드에서 콘텐츠에 맞게 배치된다', async ({
+      page,
+    }, testInfo) => {
+      const [member] = alphaReport.quests.flatMap(
+        (quest) => quest.adventurers ?? [],
+      );
+      if (!member) throw new Error('배치 테스트에 사용할 참여자가 없습니다.');
+      const party = Array.from({ length: 5 }, () => member);
+      let crowded = 2;
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+            (key) => params.has(key),
+          )
+        ) {
+          await route.fallback();
+          return;
+        }
+        const quests = [20, 9, 10, 2, 15].map((number): Quest => ({
+          ...alphaReport.quests[0],
+          number,
+          title: `너비 테스트 이슈 ${number}`,
+          url: `https://github.com/${alpha}/issues/${number}`,
+          state: 'open',
+          stage: 'idle',
+          parent: [9, 10, 2].includes(number) ? 20 : undefined,
+          subIssueCount: number === 20 ? 3 : undefined,
+          workPull: undefined,
+          pulls: [],
+          issueLeader: undefined,
+          issueCIStatus: undefined,
+          issueRecoveryBadge: undefined,
+          activity: undefined,
+          adventurers:
+            number === crowded ? party : number === 10 ? [member] : [],
+        }));
+        const forge: PullQuest = {
+          number: 99,
+          title: '단일 도로 테스트 PR',
+          url: `https://github.com/${alpha}/pull/99`,
+          draft: false,
+          stage: 'idle',
+          issues: [2],
+          runs: [],
+        };
+        await route.fulfill({
+          json: {
+            ...alphaReport,
+            quests,
+            forges: [forge],
+            branchInventory: {
+              defaultBranch: 'develop',
+              names: ['main', 'develop', 'topic'],
+              partial: false,
+            },
+            branchPulls: [
+              { number: 99, base: 'develop', head: 'topic', merged: false },
+            ],
+          },
+        });
+      });
+      await page.reload();
+      await settled(page);
+
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const issue = (number: number) =>
+        kingdom.locator(`[data-road-issue="${number}"]`);
+      const children = kingdom.getByRole('list', {
+        name: '이슈 #20의 하위 이슈',
+      });
+      const plaza = kingdom.locator('[data-road-role="plaza"]');
+      const branch = kingdom.locator('[data-road-role="road"]');
+      const facility = kingdom.locator('.facility-marker');
+      const measureRoad = async () => {
+        const [square, junction, pr] = await Promise.all(
+          [plaza, branch, facility].map(
+            async (marker) => (await boxes(marker))[0],
+          ),
+        );
+        const [art] = await boxes(facility.locator('.facility-sprite'));
+        return {
+          gap: art.y - square.y - square.height,
+          clearances: [
+            junction.y - square.y - square.height,
+            pr.y - junction.y - junction.height,
+          ],
+          sizes: [square, junction, pr, art].map(({ width, height }) => [
+            width,
+            height,
+          ]),
+        };
+      };
+      const linkedPaths = () =>
+        kingdom.evaluate((node) => {
+          const target = node
+            .querySelector('[data-road-issue="2"]')
+            ?.getBoundingClientRect();
+          if (!target) return [];
+          return Array.from(
+            node.querySelectorAll<SVGPathElement>('.branch-road-lines path'),
+          ).flatMap((path) => {
+            const matrix = path.getScreenCTM();
+            if (!matrix) return [];
+            const end = path.getPointAtLength(path.getTotalLength());
+            const { x, y } = end.matrixTransform(matrix);
+            return x >= target.left - 1 &&
+              x <= target.right + 1 &&
+              y >= target.top - 1 &&
+              y <= target.bottom + 1
+              ? [path.getAttribute('d')]
+              : [];
+          });
+        });
+
+      for (const mode of ['world', 'simple']) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        await expect(branch).toHaveCount(1);
+        await expect(facility).toHaveCount(1);
+        const current = await measureRoad();
+        const baseline = await page.addStyleTag({
+          content: `
+            .branch-roads:has(.branch-road-row:only-child) {
+              row-gap: 2px;
+              margin-block-end: 3px;
+            }
+          `,
+        });
+        const previous = await measureRoad();
+        await baseline.evaluate((node) => node.parentNode?.removeChild(node));
+        expect(current.gap).toBeLessThan(previous.gap);
+        expect(current.sizes).toEqual(previous.sizes);
+        for (const gap of current.clearances)
+          expect(gap).toBeGreaterThanOrEqual(-0.1);
+
+        const empty = crowded === 2 ? 9 : 2;
+        const [zero, one, many, normal, boss, group] = await Promise.all(
+          [
+            issue(empty),
+            issue(10),
+            issue(crowded),
+            issue(15),
+            issue(20),
+            children,
+          ].map(async (marker) => (await boxes(marker))[0]),
+        );
+        expect(zero.width).toBeCloseTo(44, 0);
+        expect(zero.height).toBeGreaterThanOrEqual(43.9);
+        expect(normal.width).toBeCloseTo(zero.width, 1);
+        expect(one.width).toBeGreaterThanOrEqual(zero.width);
+        expect(many.width).toBeGreaterThan(one.width);
+        expect(boss.x + boss.width / 2).toBeCloseTo(
+          group.x + group.width / 2,
+          0,
+        );
+        await expect(issue(crowded).locator('.adventurer')).toHaveCount(
+          party.length,
+        );
+        await expect(issue(crowded).locator('.adventurer-party')).toHaveCSS(
+          'flex-wrap',
+          'nowrap',
+        );
+
+        const wrap = await children.evaluate((list) => {
+          const buttons = Array.from(list.querySelectorAll('button'));
+          const max = Math.max(...buttons.map((button) => button.offsetWidth));
+          list.style.maxInlineSize = `${max + 1}px`;
+          const rows = new Set(
+            buttons.map((button) => button.getBoundingClientRect().top),
+          );
+          list.style.removeProperty('max-inline-size');
+          return rows.size;
+        });
+        expect(wrap).toBeGreaterThan(1);
+        await expect
+          .poll(async () => (await linkedPaths()).length)
+          .toBeGreaterThan(0);
+        const pathsBefore = await linkedPaths();
+
+        crowded = empty;
+        const refresh = page.locator('.refresh-button');
+        if (!(await refresh.isVisible()))
+          await page.locator('.header-bookmark').click();
+        await refresh.click();
+        if (touch)
+          await page.getByRole('button', { name: '상단 도구 접기' }).tap();
+        await expect(issue(crowded).locator('.adventurer')).toHaveCount(
+          party.length,
+        );
+        await expect.poll(linkedPaths).not.toEqual(pathsBefore);
+        await expect
+          .poll(async () => (await linkedPaths()).length)
+          .toBeGreaterThan(0);
+        const [newOne] = await boxes(issue(10));
+        expect(newOne.width).toBeCloseTo(one.width, 1);
+
+        await issue(2).focus();
+        await expect(issue(2)).toHaveAttribute('data-highlight', 'selected');
+        await issue(2).press('Enter');
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await testInfo.attach(`compact-markers-${mode}`, {
+          body: JSON.stringify({
+            viewportWidth: width,
+            previous,
+            current,
+            issueWidths: [zero.width, one.width, many.width],
+            wrappedRows: wrap,
+          }),
+          contentType: 'application/json',
+        });
+      }
+    });
+
     test('요소가 화면 밖으로 나가거나 서로 겹치지 않는다', async ({ page }) => {
       // 가로 스크롤이 생기지 않습니다.
       const overflow = await page.evaluate(
@@ -1280,6 +2280,133 @@ for (const width of [1280, 390, 320]) {
       }
     });
 
+    test('유산은 개별 크기로 배치되고 모드를 바꿔도 같은 자리를 유지한다', async ({
+      page,
+    }) => {
+      let counts: Record<string, number> = {
+        mergedPulls: 1,
+        resolvedIssues: 0,
+        comments: 1,
+      };
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (!params.has('heritage') || params.get('repo') !== alpha) {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({
+          json: Object.fromEntries(
+            Object.entries(counts).map(([metric, count]) => [
+              metric,
+              { count, source: 'github' },
+            ]),
+          ),
+        });
+      });
+
+      const area = page.locator('.kingdom-area:has(.heritage-slot)');
+      const slots = area.locator('.heritage-slot');
+      function measure() {
+        return area.evaluate((node) => {
+          function rect(element: Element | null) {
+            if (!element) throw new Error('측정할 지도 요소가 없습니다.');
+            const { x, y, width, height } = element.getBoundingClientRect();
+            return {
+              x: x + window.scrollX,
+              y: y + window.scrollY,
+              width,
+              height,
+            };
+          }
+
+          return {
+            map: rect(node.closest('.map-viewport')),
+            palace: rect(node.querySelector('.kingdom')),
+            arc: rect(node.querySelector('.heritage-arc')),
+            slots: Array.from(
+              node.querySelectorAll<HTMLElement>('.heritage-slot'),
+              (slot) => ({ metric: slot.dataset.metric, ...rect(slot) }),
+            ),
+          };
+        });
+      }
+
+      async function checkSlots(label: string, count: number) {
+        await expect(slots).toHaveCount(count);
+        await expect
+          .poll(() => outsideWall(page, '.heritage-slot'))
+          .toEqual([]);
+        const layout = await measure();
+        await test.info().attach(label, {
+          body: JSON.stringify(layout),
+          contentType: 'application/json',
+        });
+        expect(overlappingPairs([...layout.slots, layout.palace])).toEqual([]);
+        if (touch) {
+          for (const slot of layout.slots) {
+            expect(slot.width).toBeGreaterThanOrEqual(touchTarget - 0.1);
+            expect(slot.height).toBeGreaterThanOrEqual(touchTarget - 0.1);
+          }
+        }
+        return layout;
+      }
+
+      await page.reload();
+      const omitted = await checkSlots('일부 지표 생략', 2);
+      expect(omitted.slots.map(({ metric }) => metric)).toEqual([
+        'mergedPulls',
+        'comments',
+      ]);
+
+      counts = { ...counts, resolvedIssues: 1, reviews: 1 };
+      await page.reload();
+      const small = await checkSlots('모두 작은 유산', 4);
+      expect(small.slots.map(({ metric }) => metric)).toEqual([
+        'mergedPulls',
+        'resolvedIssues',
+        'comments',
+        'reviews',
+      ]);
+      expect(small.arc.width).toBeGreaterThan(omitted.arc.width);
+
+      counts = { ...counts, comments: 100_000 };
+      await page.reload();
+      await expect(area.locator('.heritage-slot[data-tier="5"]')).toHaveCount(
+        1,
+      );
+      const mixed = await checkSlots('혼합 등급 · 월드 모드', 4);
+      expect(mixed.arc.width).toBeGreaterThanOrEqual(small.arc.width);
+      expect(mixed.arc.height).toBeGreaterThan(small.arc.height);
+      expect(mixed.slots.map(({ metric }) => metric)).toEqual(
+        small.slots.map(({ metric }) => metric),
+      );
+      for (const [index, before] of small.slots.entries()) {
+        const after = mixed.slots[index];
+        if (before.metric === 'comments') {
+          expect(after.width).toBeGreaterThan(before.width);
+          expect(after.height).toBeGreaterThan(before.height);
+        } else {
+          expect(after.width).toBeCloseTo(before.width, 1);
+          expect(after.height).toBeCloseTo(before.height, 1);
+        }
+      }
+
+      await switchToSimple(page, touch);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        'simple',
+      );
+      const simple = await checkSlots('혼합 등급 · 간단 모드', 4);
+      expect(simple).toEqual(mixed);
+      const building = area.getByRole('button', {
+        name: '기록 보관소',
+        exact: true,
+      });
+      if (touch) await building.tap();
+      else await building.click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+    });
+
     test('최대 등급 유산 네 채가 성벽과 왕궁 그림을 침범하지 않는다', async ({
       page,
     }) => {
@@ -1315,12 +2442,15 @@ for (const width of [1280, 390, 320]) {
         expect(gaps.below).toBeGreaterThan(1);
 
         const slotBoxes = await boxes(slots);
-        expect(
-          overlappingPairs([
-            ...slotBoxes,
-            ...(await boxes(area.locator('.kingdom'))),
-          ]),
-        ).toEqual([]);
+        const palaceBoxes = await boxes(area.locator('.kingdom'));
+        await test.info().attach(`최대 등급 네 채 · ${mode}`, {
+          body: JSON.stringify({ gaps, slotBoxes, palaceBoxes }),
+          contentType: 'application/json',
+        });
+        await expect
+          .poll(() => outsideWall(page, '.heritage-slot'))
+          .toEqual([]);
+        expect(overlappingPairs([...slotBoxes, ...palaceBoxes])).toEqual([]);
         const overflow = await page.evaluate(
           () =>
             document.documentElement.scrollWidth -

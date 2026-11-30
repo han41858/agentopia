@@ -6,7 +6,7 @@ export const objectSizes = {
   facility: 48,
   adventurer: 28,
   officer: 32,
-  heritage: [40, 52, 64, 76, 88],
+  heritage: [36, 49, 62, 75, 88],
   monster: { min: 32, max: 56 },
   boss: { min: 64, max: 80 },
 } as const;

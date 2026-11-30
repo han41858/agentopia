@@ -7,6 +7,7 @@ import type {
   HeritageMetric,
   HeritageRecord,
 } from '../server/heritage.ts';
+import { useDisplayMode } from './display-mode.tsx';
 import { WorldArt, type WorldSprite } from './world-art.tsx';
 import { heritageTier } from './heritage-scale.ts';
 
@@ -53,6 +54,7 @@ export function HeritageArc({
   open: (metric: HeritageMetric, record?: HeritageRecord) => void;
   onLoad: (slug: string, data: Heritage) => void;
 }) {
+  const simple = useDisplayMode() === 'simple';
   const [snapshot, setSnapshot] = useState<{ token: string; data: Heritage }>();
   const element = useRef<HTMLDivElement>(null);
 
@@ -125,22 +127,20 @@ export function HeritageArc({
   }, [slug, token, load, onLoad]);
 
   const data = snapshot?.token === token ? snapshot.data : undefined;
-  const visible = heritageKeys.flatMap((metric, index) => {
+  const visible = heritageKeys.flatMap((metric) => {
     const record = data?.[metric];
-    return record && record.count > 0 ? [{ metric, index, record }] : [];
+    return record && record.count > 0 ? [{ metric, record }] : [];
   });
   return (
     <div
       ref={element}
-      className="heritage-arc"
+      className={simple ? 'heritage-arc heritage-arc--simple' : 'heritage-arc'}
       role={visible.length ? 'group' : undefined}
       aria-label={visible.length ? `${name}의 유산` : undefined}
     >
-      {visible.map(({ metric, index, record }) => {
+      {visible.map(({ metric, record }) => {
         const tier = heritageTier(metric, record.count);
         const { title, sprite } = heritageBuildings[metric];
-        const offset =
-          index === 0 || index === heritageKeys.length - 1 ? 12 : 0;
         return (
           <button
             key={metric}
@@ -152,8 +152,7 @@ export function HeritageArc({
             aria-label={title}
             style={
               {
-                gridColumn: index + 1,
-                '--arc-drop': `${offset}px`,
+                '--heritage-art-size': `${heritageSize(tier)}px`,
               } as CSSProperties
             }
             onClick={() => open(metric, record)}
@@ -161,7 +160,7 @@ export function HeritageArc({
             <span className="heritage-building" aria-hidden="true">
               <WorldArt
                 sprite={sprite}
-                size={heritageSize(tier)}
+                heritageTier={tier}
                 className="facility-sprite"
               />
             </span>

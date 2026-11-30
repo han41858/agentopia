@@ -64,7 +64,8 @@
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: start;
-  min-width: min(100%, 285px);
+  /* Size the map item from its contents without imposing a fixed floor. */
+  min-width: 0;
   max-width: min(100%, 720px);
 }
 .kingdom-fields {
@@ -147,6 +148,9 @@
 .monster-marker-art {
   position: relative;
   display: grid;
+}
+.monster-marker-art:has(> .monster-recovery) {
+  /* Leave space for the badge only when it is drawn beside the monster. */
   margin-inline: 16px;
 }
 .monster-marker-art > .monster-recovery {
@@ -167,11 +171,17 @@
   color: #f4dbff;
   background: #553563;
 }
-:is(.monster-recovery, .facility-recovery)[data-status='failed'] {
-  color: #ffaea9;
-  background: #722c2c;
-  fill: currentColor;
-  padding: 2px;
+.marker-running {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  color: #bde4eb;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marker-running[data-animated] {
+    display: none;
+  }
 }
 .facility-core > .aura-opinion {
   position: absolute;
@@ -187,9 +197,6 @@
 }
 .facility-marker[data-stage='reviewing'] .facility-tool {
   animation: read-scroll 1.8s ease-in-out infinite;
-}
-.facility-marker.blocked .facility-result {
-  color: #ffb3a6;
 }
 @keyframes forge-hammer {
   45% {
@@ -248,22 +255,23 @@
 .kingdom-area:has(.kingdom-workshops) {
   padding-bottom: 12px;
 }
-.kingdom-region:has(.heritage-slot),
-.kingdom-area:has(.heritage-slot) {
-  min-width: min(100%, 261px);
-}
 .kingdom-area:has(.heritage-slot) {
   /* Flatten the arch so the outer monuments still clear the wall. */
   --kingdom-arch-depth: 56;
   padding-top: 38px;
-  padding-inline: 28px;
+  padding-inline: 24px;
 }
 .heritage-arc {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: max-content;
-  column-gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  width: fit-content;
+  max-width: 100%;
+  gap: 4px;
   margin: 0 auto;
+  /* Clear the sides of the arch without staggering the baseline. */
+  padding-block-start: 12px;
 }
 .heritage-arc:empty {
   /* Keep a target for the lazy-load observer without reserving a row. */
@@ -273,6 +281,7 @@
   width: 1px;
   min-height: 1px;
   margin: 0;
+  padding: 0;
 }
 .heritage-arc:not(:empty) + .kingdom {
   /* Move the art up without shrinking the palace button. */
@@ -282,11 +291,11 @@
   display: grid;
   place-items: end center;
   position: relative;
-  align-self: start;
-  min-height: var(--map-hit-size);
-  width: 100%;
-  min-width: var(--map-hit-size);
-  margin-top: var(--arc-drop);
+  flex: none;
+  box-sizing: border-box;
+  /* The smaller simple bar uses the same tier-sized slot as the world art. */
+  width: max(var(--map-hit-size), var(--heritage-art-size));
+  height: max(var(--map-hit-size), calc(var(--heritage-art-size) + 2px));
   padding: 0 0 2px;
   border: 0;
   border-radius: 5px;
@@ -306,6 +315,12 @@
   transition:
     width 250ms ease,
     height 250ms ease;
+}
+.heritage-arc:not(.heritage-arc--simple) .facility-sprite {
+  width: var(--heritage-art-size);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
 }
 .heritage-total dd {
   margin: 4px 0 0;
@@ -373,6 +388,25 @@
   /* Keep the regular spacing when another tier or a branch list is present. */
   --branch-plaza-gap: 2px;
   --branch-facility-gap: 3px;
+}
+.kingdom-area:has(.kingdom-workshops > li:only-child)
+  .branch-roads:has(.branch-plaza):has(
+    .branch-road-row:only-child > [data-road-role='road']:only-child
+  ) {
+  /* The junction already has clear space around its dot inside the button. */
+  --branch-plaza-gap: 0px;
+  --branch-facility-gap: 0px;
+}
+.kingdom-area:has(> .branch-roads > .branch-plaza):not(
+    :has(> .kingdom-workshops)
+  ) {
+  /* Leave room inside the wall for the last branch or list button. */
+  padding-bottom: 22px;
+}
+.kingdom-area:not(:has(> .kingdom-workshops))
+  > .branch-roads:has(> .branch-plaza) {
+  /* The wall padding is enough when no workshop row follows the roads. */
+  margin-block-end: 0;
 }
 .branch-plaza,
 .branch-road-tiers {
@@ -601,14 +635,13 @@
   flex-shrink: 0;
   opacity: 1;
 }
-[data-display-mode='simple'] .map-viewport *,
+[data-display-mode='simple'] .map-viewport *:not(.party-pulse),
 [data-display-mode='simple'] .expedition-legend * {
   animation: none !important;
   transition: none !important;
 }
 [data-display-mode='simple'] .kingdom-wall-crenels,
 [data-display-mode='simple'] .kingdom-wall-edge,
-[data-display-mode='simple'] .party-pulse,
 [data-display-mode='simple'] .aura-runes {
   visibility: hidden;
 }
@@ -625,14 +658,9 @@
   stroke: #d3eaf6;
   stroke-width: 2.5px;
 }
-[data-display-mode='simple'] .expedition[data-working='true'],
 [data-display-mode='simple'] .adventurer-glyph.active,
 [data-display-mode='simple'] .working-party-leader {
   box-shadow: inset 0 0 0 2px #a9d7d6;
-  border-radius: 5px;
-}
-[data-display-mode='simple'] .adventurer-glyph.active,
-[data-display-mode='simple'] .working-party-leader {
   border-radius: 50%;
 }
 [data-display-mode='simple'] .facility-sprite {

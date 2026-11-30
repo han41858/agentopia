@@ -18,6 +18,10 @@ on:
         description: '수동 재개 시 리뷰어가 재확인할 오류와 재현 조건 (선택)'
         required: false
         type: string
+      manual_ci_attempt:
+        description: 'CI 수정 한도 후 재개할 최신 실패 실행/시도 번호 (예: 123456/1)'
+        required: false
+        type: string
       recovery_run:
         description: '완료 단계가 재개할 검토 실행 번호'
         required: false
@@ -56,7 +60,8 @@ jobs:
     environment: ai-development
     permissions:
       contents: read
-      actions: read # Verify the Environment deployment branch policy.
+      actions: read # Verify branch policy and read CI runs.
+      checks: read # Read pre-review CI source annotations.
       issues: write
       pull-requests: write # Post the review comment on the draft PR.
     outputs:

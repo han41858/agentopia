@@ -23,10 +23,10 @@
   --stone: color-mix(in srgb, var(--land) 67%, #5f6a71);
   position: relative;
   isolation: isolate;
+  /* Let the widest content row size the courtyard, up to the map width. */
   width: max-content;
-  min-width: min(100%, 162px);
   max-width: min(100%, 720px);
-  padding: 25px clamp(22px, 5vw, 44px) 34px;
+  padding: 25px clamp(22px, 5vw, 24px) 34px;
 }
 .kingdom-wall {
   position: absolute;
@@ -88,7 +88,6 @@
 .expeditions > li,
 .guild-parties > li {
   flex: 0 0 auto;
-  min-inline-size: 53px;
   max-width: 100%;
 }
 .expeditions > .guild-branch,
@@ -98,9 +97,6 @@
   align-items: center;
   gap: 3px;
 }
-.guild-branch > .expedition {
-  width: auto;
-}
 .guild-parties {
   margin: 0;
   justify-content: center;
@@ -108,7 +104,7 @@
 }
 .expedition {
   position: relative;
-  width: 100%;
+  width: max-content;
   display: grid;
   justify-items: center;
   align-content: start;
@@ -120,23 +116,50 @@
   background: transparent;
 }
 .party-pulse {
+  --party-highlight-duration: 1500ms;
   position: absolute;
-  inset: 1px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 27%, transparent);
+  inset: 3px;
+  border-radius: 5px;
+  /* Keep change feedback inside the status border and interaction outline. */
+  border: 2px dotted #d0bbff;
   opacity: 0;
   pointer-events: none;
-  animation: party-pulse 750ms ease-out 2;
+}
+.map-viewport .party-pulse {
+  /* Keep this discrete timer running even when decorative motion is disabled. */
+  animation: party-highlight-window var(--party-highlight-duration) step-end
+    forwards !important;
+}
+@keyframes party-highlight-window {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-display-mode='world'] .party-pulse {
+    border: 0;
+  }
+  .party-pulse::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--accent);
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--accent) 27%, transparent);
+    opacity: 0;
+    animation: party-pulse calc(var(--party-highlight-duration) / 2) ease-out 2;
+  }
+  [data-display-mode='simple'] .party-pulse::before {
+    visibility: hidden;
+  }
 }
 @keyframes party-pulse {
   35% {
     opacity: 1;
   }
-}
-.expedition.blocked {
-  --accent: #ffb4aa;
-  box-shadow: inset 0 0 0 1px #bd6c60;
 }
 .expedition.closed-issue {
   --accent: #bbc8d3;
@@ -156,11 +179,6 @@
 .monster-glyph.defeated {
   color: #b7c1ca;
   opacity: 0.58;
-}
-.monster-marker.boss-marker {
-  width: max-content;
-  min-width: min(53px, 100%);
-  max-width: 100%;
 }
 .adventurer-party,
 .adventurer {
