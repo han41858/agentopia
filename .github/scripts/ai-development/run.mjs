@@ -914,6 +914,11 @@ async function main() {
           priorReview: requested?.feedback ?? priorReview?.body.slice(0, 6000),
           priorReviewHead: requested || priorReview ? head : undefined,
         };
+        const failedCI = repairingBeforeReview
+          ? preReviewFailure.feedback
+          : repairingCI
+            ? ciFeedback
+            : undefined;
         const context = JSON.stringify({
           ...taskContext,
           previousDevelopmentBlocker:
@@ -923,11 +928,7 @@ async function main() {
           developmentNote: manualResume
             ? event.inputs?.development_note?.slice(0, 1500)
             : undefined,
-          failedCI: repairingBeforeReview
-            ? preReviewFailure.feedback
-            : repairingCI
-              ? ciFeedback
-              : undefined,
+          failedCI,
         });
         if (context.length > 26_000)
           throw new Stop('이슈 설명이 너무 깁니다. 작업 범위를 줄여 주세요.');
@@ -945,8 +946,7 @@ async function main() {
           repairingBeforeReview
         ) {
           await checkBase(baseSha);
-          const formattingOnly =
-            repairingCI && ciFeedback === 'npm run format:check';
+          const formattingOnly = failedCI === 'npm run format:check';
           if (formattingOnly) {
             if (recovery.formatRepair)
               throw new Stop('포맷 자동 수정 한도(1회)에 도달했습니다.');
@@ -957,7 +957,7 @@ async function main() {
             recovery.ciRepairs = (recovery.ciRepairs ?? 0) + 1;
           }
           if (repairingBeforeReview) {
-            recovery.preReviewRepairs = 1;
+            if (!formattingOnly) recovery.preReviewRepairs = 1;
             preReviewFailure = undefined;
           }
           if (repairingCI) {
@@ -1159,11 +1159,19 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
           return;
         }
         if (ci.conclusion !== 'success') {
-          if (ci.conclusion !== 'failure' || recovery.preReviewRepairs)
+          if (ci.conclusion !== 'failure')
             throw new Stop(`리뷰 전 검사를 통과하지 못했습니다. ${ciLink}`);
           const [feedback, blocker] = await reviewCIFeedback(repo, ci);
           await checkBase(baseSha);
           if (!feedback) throw new Stop(blocker);
+          if (
+            feedback !== 'npm run format:check' &&
+            recovery.preReviewRepairs
+          ) {
+            throw new Stop(
+              `리뷰 전 자동 수정 한도(1회)에 도달했습니다. ${ciLink}`,
+            );
+          }
           await save(
             'waiting_ci',
             `리뷰 전 검사 실패 · 자동 수정 예정 · ${ciLink}`,

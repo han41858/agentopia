@@ -53,6 +53,7 @@ const recoveryCases = {
   'review and CI': [
     'pre-review-build-failure',
     'pre-review-ui-failure',
+    'pre-review-format-repair',
     'pre-review-repair-limit',
     'pre-review-cancelled',
     'review-revision',
@@ -439,7 +440,10 @@ function registerRecoveryCase(group, testCase) {
           input.fileChanges.additions[0].contents,
           'base64',
         ).toString();
-        const legacyFormat = scenario === 'ci-format-repair';
+        const legacyFormat = [
+          'ci-format-repair',
+          'pre-review-format-repair',
+        ].includes(scenario);
         assert.equal(
           published,
           commits && !legacyFormat
@@ -534,7 +538,7 @@ function registerRecoveryCase(group, testCase) {
           ],
         });
       }
-      if (path === '/actions/runs/1/attempts/1/jobs') {
+      if (/^\/actions\/runs\/[12]\/attempts\/1\/jobs$/.test(path)) {
         return Response.json({
           jobs: [
             {
@@ -544,7 +548,15 @@ function registerRecoveryCase(group, testCase) {
                   ? 'UI test'
                   : 'Test and build',
               conclusion: 'failure',
-              steps: [],
+              steps:
+                scenario === 'pre-review-format-repair'
+                  ? [
+                      {
+                        name: 'Run npm run format:check',
+                        conclusion: 'failure',
+                      },
+                    ]
+                  : [],
             },
           ],
         });
@@ -802,6 +814,18 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(developmentCalls, 1);
       return;
     }
+    if (scenario === 'pre-review-format-repair') {
+      assert.equal(developmentCalls, 1);
+      assert.equal(commits, 2);
+      assert.equal(reviewCalls, 1);
+      assert.equal(saved().status, 'ready');
+      assert.equal(saved().reviews[0].head, head);
+      assert.equal(saved().recovery.formatRepair, true);
+      assert.equal(saved().recovery.preReviewRepairs, undefined);
+      assert.equal(saved().recovery.ciRepairs, undefined);
+      assert.equal(saved().recovery.modelSessions, 2);
+      return;
+    }
     if (scenario.startsWith('pre-review-')) {
       assert.equal(developmentCalls, 2);
       assert.equal(commits, 2);
@@ -810,6 +834,7 @@ function registerRecoveryCase(group, testCase) {
       if (scenario === 'pre-review-repair-limit') {
         assert.equal(reviewCalls, 0);
         assert.equal(saved().status, 'needs_human');
+        assert.match(saved().reason, /리뷰 전 자동 수정 한도/);
         await import(runner + '?duplicate-ci');
         assert.equal(developmentCalls, 2);
       } else {

@@ -88,3 +88,73 @@ test('a successful check does not authorize review after the base changes', asyn
     /dev changed/,
   );
 });
+
+test('review CI polls again after a server error and a request timeout', async () => {
+  let time = 0;
+  const responses = [
+    Object.assign(new Error('gateway error'), { status: 502 }),
+    new DOMException('timed out', 'TimeoutError'),
+    {
+      workflow_runs: [
+        {
+          head_sha: 'new',
+          status: 'completed',
+          conclusion: 'success',
+          pull_requests: [{ number: 1 }],
+        },
+      ],
+    },
+  ];
+  const result = await waitForReviewCI({
+    repo: async () => {
+      const response = responses.shift();
+      if (response instanceof Error) throw response;
+      return response;
+    },
+    verify: async () => {},
+    head: 'new',
+    branch: 'topic',
+    number: 1,
+    now: () => time,
+    pause: async (ms) => {
+      time += ms;
+    },
+  });
+  assert.equal(result.conclusion, 'success');
+  assert.equal(time, 20_000);
+});
+
+test('review CI preserves the wait deadline when server errors persist', async () => {
+  let time = 0;
+  const result = await waitForReviewCI({
+    repo: async () => {
+      throw Object.assign(new Error('service unavailable'), { status: 503 });
+    },
+    verify: async () => {},
+    head: 'new',
+    branch: 'topic',
+    number: 1,
+    now: () => time,
+    pause: async (ms) => {
+      time += ms;
+    },
+  });
+  assert.equal(time, 600_000);
+  assert.equal(result.status, undefined);
+});
+
+test('review CI does not retry permission errors', async () => {
+  await assert.rejects(
+    waitForReviewCI({
+      repo: async () => {
+        throw Object.assign(new Error('forbidden'), { status: 403 });
+      },
+      verify: async () => {},
+      head: 'new',
+      branch: 'topic',
+      number: 1,
+      pause: async () => assert.fail('permission errors are not retried'),
+    }),
+    { status: 403 },
+  );
+});

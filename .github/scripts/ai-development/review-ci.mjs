@@ -36,8 +36,11 @@ export async function waitForReviewCI({
           run.pull_requests.some((pull) => pull.number === number),
       );
     } catch (error) {
-      if (error.name !== 'TimeoutError' || now() < deadline) throw error;
-      break;
+      const temporary =
+        error.name === 'TimeoutError' ||
+        (error.status >= 500 && error.status < 600);
+      if (!temporary) throw error;
+      if (now() >= deadline) break;
     }
     if (ci?.status === 'completed' && now() <= deadline) {
       await verify();
