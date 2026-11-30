@@ -1052,9 +1052,10 @@ test.describe('상세 창', () => {
 
           await page.goto('/');
           await settled(page);
-          await expect(
-            page.getByRole('button', { name: '간단 모드' }),
-          ).toHaveAttribute('aria-pressed', String(mode === 'simple'));
+          await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+            'data-display-mode',
+            mode,
+          );
           await page.getByRole('button', { name: /^이슈 #122 / }).click();
           const dialog = page.getByRole('dialog', { name: '이슈 #122' });
           const section = dialog.getByRole('region', { name: '서브 이슈' });
