@@ -1071,7 +1071,15 @@ for (const width of [1280, 390, 320]) {
           const singleTier = page.locator(
             '.kingdom-area:has(.heritage-slot) .branch-road-row:only-child',
           );
-          const expectedReduction = (await singleTier.count()) ? 28 : 20;
+          const compact = page.locator(
+            '.kingdom-area:has(.heritage-slot):has(.kingdom-workshops > li:only-child) ' +
+              '.branch-roads:has(.branch-plaza) .branch-road-row:only-child > [data-road-role="road"]:only-child',
+          );
+          const expectedReduction = (await compact.count())
+            ? 33
+            : (await singleTier.count())
+              ? 28
+              : 20;
           expect(before.height - after.height).toBeCloseTo(
             expectedReduction,
             0,
@@ -1176,6 +1184,220 @@ for (const width of [1280, 390, 320]) {
             ),
           ),
         ).toEqual([]);
+      }
+    });
+
+    test('단일 도로와 이슈 파티가 두 모드에서 콘텐츠에 맞게 배치된다', async ({
+      page,
+    }, testInfo) => {
+      const [member] = alphaReport.quests.flatMap(
+        (quest) => quest.adventurers ?? [],
+      );
+      if (!member) throw new Error('배치 테스트에 사용할 참여자가 없습니다.');
+      const party = Array.from({ length: 5 }, () => member);
+      let crowded = 2;
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+            (key) => params.has(key),
+          )
+        ) {
+          await route.fallback();
+          return;
+        }
+        const quests = [20, 9, 10, 2, 15].map((number): Quest => ({
+          ...alphaReport.quests[0],
+          number,
+          title: `너비 테스트 이슈 ${number}`,
+          url: `https://github.com/${alpha}/issues/${number}`,
+          state: 'open',
+          stage: 'idle',
+          parent: [9, 10, 2].includes(number) ? 20 : undefined,
+          subIssueCount: number === 20 ? 3 : undefined,
+          workPull: undefined,
+          pulls: [],
+          issueLeader: undefined,
+          issueCIStatus: undefined,
+          issueRecoveryBadge: undefined,
+          activity: undefined,
+          adventurers:
+            number === crowded ? party : number === 10 ? [member] : [],
+        }));
+        const forge: PullQuest = {
+          number: 99,
+          title: '단일 도로 테스트 PR',
+          url: `https://github.com/${alpha}/pull/99`,
+          draft: false,
+          stage: 'idle',
+          issues: [2],
+          runs: [],
+        };
+        await route.fulfill({
+          json: {
+            ...alphaReport,
+            quests,
+            forges: [forge],
+            branchInventory: {
+              defaultBranch: 'develop',
+              names: ['main', 'develop', 'topic'],
+              partial: false,
+            },
+            branchPulls: [
+              { number: 99, base: 'develop', head: 'topic', merged: false },
+            ],
+          },
+        });
+      });
+      await page.reload();
+      await settled(page);
+
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const issue = (number: number) =>
+        kingdom.locator(`[data-road-issue="${number}"]`);
+      const children = kingdom.getByRole('list', {
+        name: '이슈 #20의 하위 이슈',
+      });
+      const plaza = kingdom.locator('[data-road-role="plaza"]');
+      const branch = kingdom.locator('[data-road-role="road"]');
+      const facility = kingdom.locator('.facility-marker');
+      const measureRoad = async () => {
+        const [square, junction, pr] = await Promise.all(
+          [plaza, branch, facility].map(
+            async (marker) => (await boxes(marker))[0],
+          ),
+        );
+        const [art] = await boxes(facility.locator('.facility-sprite'));
+        return {
+          gap: art.y - square.y - square.height,
+          clearances: [
+            junction.y - square.y - square.height,
+            pr.y - junction.y - junction.height,
+          ],
+          sizes: [square, junction, pr, art].map(({ width, height }) => [
+            width,
+            height,
+          ]),
+        };
+      };
+      const linkedPaths = () =>
+        kingdom.evaluate((node) => {
+          const target = node
+            .querySelector('[data-road-issue="2"]')
+            ?.getBoundingClientRect();
+          if (!target) return [];
+          return Array.from(
+            node.querySelectorAll<SVGPathElement>('.branch-road-lines path'),
+          ).flatMap((path) => {
+            const matrix = path.getScreenCTM();
+            if (!matrix) return [];
+            const end = path.getPointAtLength(path.getTotalLength());
+            const { x, y } = end.matrixTransform(matrix);
+            return x >= target.left - 1 &&
+              x <= target.right + 1 &&
+              y >= target.top - 1 &&
+              y <= target.bottom + 1
+              ? [path.getAttribute('d')]
+              : [];
+          });
+        });
+
+      for (const mode of ['world', 'simple']) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        await expect(branch).toHaveCount(1);
+        await expect(facility).toHaveCount(1);
+        const current = await measureRoad();
+        const baseline = await page.addStyleTag({
+          content: `
+            .branch-roads:has(.branch-road-row:only-child) {
+              row-gap: 2px;
+              margin-block-end: 3px;
+            }
+          `,
+        });
+        const previous = await measureRoad();
+        await baseline.evaluate((node) => node.remove());
+        expect(current.gap).toBeLessThan(previous.gap);
+        expect(current.sizes).toEqual(previous.sizes);
+        for (const gap of current.clearances)
+          expect(gap).toBeGreaterThanOrEqual(-0.1);
+
+        const empty = crowded === 2 ? 9 : 2;
+        const [zero, one, many, normal, boss, group] = await Promise.all(
+          [
+            issue(empty),
+            issue(10),
+            issue(crowded),
+            issue(15),
+            issue(20),
+            children,
+          ].map(async (marker) => (await boxes(marker))[0]),
+        );
+        expect(zero.width).toBeCloseTo(44, 0);
+        expect(zero.height).toBeGreaterThanOrEqual(43.9);
+        expect(normal.width).toBeCloseTo(zero.width, 1);
+        expect(one.width).toBeGreaterThanOrEqual(zero.width);
+        expect(many.width).toBeGreaterThan(one.width);
+        expect(boss.x + boss.width / 2).toBeCloseTo(
+          group.x + group.width / 2,
+          0,
+        );
+        await expect(issue(crowded).locator('.adventurer')).toHaveCount(
+          party.length,
+        );
+        await expect(issue(crowded).locator('.adventurer-party')).toHaveCSS(
+          'flex-wrap',
+          'nowrap',
+        );
+
+        const wrap = await children.evaluate((list) => {
+          const buttons = Array.from(list.querySelectorAll('button'));
+          const max = Math.max(...buttons.map((button) => button.offsetWidth));
+          list.style.maxInlineSize = `${max + 1}px`;
+          const rows = new Set(
+            buttons.map((button) => button.getBoundingClientRect().top),
+          );
+          list.style.removeProperty('max-inline-size');
+          return rows.size;
+        });
+        expect(wrap).toBeGreaterThan(1);
+        await expect
+          .poll(async () => (await linkedPaths()).length)
+          .toBeGreaterThan(0);
+        const pathsBefore = await linkedPaths();
+
+        crowded = empty;
+        const refresh = page.locator('.refresh-button');
+        if (!(await refresh.isVisible()))
+          await page.locator('.header-bookmark').click();
+        await refresh.click();
+        await expect(issue(crowded).locator('.adventurer')).toHaveCount(
+          party.length,
+        );
+        await expect.poll(linkedPaths).not.toEqual(pathsBefore);
+        await expect
+          .poll(async () => (await linkedPaths()).length)
+          .toBeGreaterThan(0);
+        const [newOne] = await boxes(issue(10));
+        expect(newOne.width).toBeCloseTo(one.width, 1);
+
+        await issue(2).focus();
+        await expect(issue(2)).toHaveAttribute('data-highlight', 'selected');
+        await issue(2).press('Enter');
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await testInfo.attach(`compact-markers-${mode}`, {
+          body: JSON.stringify({
+            viewportWidth: width,
+            previous,
+            current,
+            issueWidths: [zero.width, one.width, many.width],
+            wrappedRows: wrap,
+          }),
+          contentType: 'application/json',
+        });
       }
     });
 

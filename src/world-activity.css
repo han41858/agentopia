@@ -147,6 +147,9 @@
 .monster-marker-art {
   position: relative;
   display: grid;
+}
+.monster-marker-art:has(> .monster-recovery) {
+  /* Leave space for the badge only when it is drawn beside the monster. */
   margin-inline: 16px;
 }
 .monster-marker-art > .monster-recovery {
@@ -373,6 +376,14 @@
   /* Keep the regular spacing when another tier or a branch list is present. */
   --branch-plaza-gap: 2px;
   --branch-facility-gap: 3px;
+}
+.kingdom-area:has(.kingdom-workshops > li:only-child)
+  .branch-roads:has(.branch-plaza):has(
+    .branch-road-row:only-child > [data-road-role='road']:only-child
+  ) {
+  /* The junction already has clear space around its dot inside the button. */
+  --branch-plaza-gap: 0px;
+  --branch-facility-gap: 0px;
 }
 .branch-plaza,
 .branch-road-tiers {
