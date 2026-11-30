@@ -396,8 +396,9 @@ function courtyardLayout(area: Locator) {
     const shape = wall?.querySelector<SVGPathElement>('defs path');
     const inverse = wall?.getScreenCTM()?.inverse();
     const map = node.closest('.map-viewport');
-    if (!wall || !shape || !inverse || !map)
-      throw new Error('성벽 도형 또는 지도를 찾지 못했습니다.');
+    const region = node.closest('.kingdom-region');
+    if (!wall || !shape || !inverse || !map || !region)
+      throw new Error('성벽 도형, 왕국 영역 또는 지도를 찾지 못했습니다.');
     const bounds = wall.getBoundingClientRect();
     const style = getComputedStyle(node);
     const round = (value: number) => Math.round(value * 10) / 10;
@@ -435,6 +436,7 @@ function courtyardLayout(area: Locator) {
     );
     return {
       wallWidth: bounds.width,
+      regionWidth: region.getBoundingClientRect().width,
       padding: [style.paddingLeft, style.paddingRight],
       boxes,
       outside,
@@ -460,8 +462,80 @@ function expectClearCourtyard(
   expect(palace.height).toBeGreaterThanOrEqual(touchTarget - 0.1);
 }
 
-test.describe('작은 왕국의 성벽 너비', () => {
+const legacyCourtyardSizing = `
+  .kingdom-region { min-width: min(100%, 285px); }
+  .kingdom-area {
+    min-width: min(100%, 162px);
+    padding-inline: clamp(22px, 5vw, 44px);
+  }
+  .kingdom-region:has(.heritage-slot),
+  .kingdom-area:has(.heritage-slot) { min-width: min(100%, 261px); }
+  .kingdom-area:has(.heritage-slot) { padding-inline: 28px; }
+`;
+
+test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
   test.use({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+
+  test('작은 왕국 다섯 개가 데스크톱에서 한 줄에 놓인다', async ({
+    page,
+  }, testInfo) => {
+    const repositories = [1, 2, 3, 4, 5].map(
+      (index) => `${owner}/realm-${index}`,
+    );
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const index = repositories.indexOf(params.get('repo') ?? '');
+      if (
+        index === -1 ||
+        ['owner', 'summary', 'activity', 'repository'].some((key) =>
+          params.has(key),
+        )
+      ) {
+        await route.fallback();
+        return;
+      }
+      if (params.has('heritage')) {
+        await route.fulfill({
+          json:
+            index % 2 === 0
+              ? { mergedPulls: { count: 1, source: 'github' } }
+              : {},
+        });
+        return;
+      }
+      await route.fulfill({ json: emptyReport });
+    });
+    await seedSettings(page, repositories, 'world');
+    await page.goto('/');
+    await settled(page);
+    const regions = page.locator('.kingdoms > .kingdom-region');
+    await expect(regions).toHaveCount(repositories.length);
+    await expect(regions.locator('.heritage-slot')).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const measure = async () => {
+      const bounds = await boxes(regions);
+      return {
+        regions: bounds,
+        firstRowCount: bounds.filter(({ y }) => Math.abs(y - bounds[0].y) < 1)
+          .length,
+      };
+    };
+    const after = await measure();
+    const legacy = await page.addStyleTag({ content: legacyCourtyardSizing });
+    const before = await measure();
+    await legacy.evaluate((node) => {
+      node.parentNode?.removeChild(node);
+    });
+    await testInfo.attach('변경 전후 데스크톱 왕국 배치', {
+      body: JSON.stringify({ before, after }, null, 2),
+      contentType: 'application/json',
+    });
+    expect(before.firstRowCount).toBeLessThan(repositories.length);
+    expect(after.firstRowCount).toBe(repositories.length);
+    expect(overlappingPairs(after.regions)).toEqual([]);
+  });
 
   for (const [slots, bridge] of [
     [0, false],
@@ -515,32 +589,24 @@ test.describe('작은 왕국의 성벽 너비', () => {
 
       const art = await heritageArtGaps(area, slots > 0);
       const after = await courtyardLayout(area);
-      const legacy = await page.addStyleTag({
-        content: `
-          .kingdom-area {
-            min-width: min(100%, 162px);
-            padding-inline: clamp(22px, 5vw, 44px);
-          }
-          .kingdom-region:has(.heritage-slot),
-          .kingdom-area:has(.heritage-slot) {
-            min-width: min(100%, 261px);
-          }
-          .kingdom-area:has(.heritage-slot) { padding-inline: 28px; }
-        `,
-      });
+      const legacy = await page.addStyleTag({ content: legacyCourtyardSizing });
       const before = await courtyardLayout(area);
       await legacy.evaluate((node) => {
         node.parentNode?.removeChild(node);
       });
-      await testInfo.attach('변경 전후 성벽 폭·좌우 여백과 그림 간격', {
-        body: JSON.stringify({ before, after, art }, null, 2),
-        contentType: 'application/json',
-      });
+      await testInfo.attach(
+        '변경 전후 성벽·왕국 영역 폭, 좌우 여백과 그림 간격',
+        {
+          body: JSON.stringify({ before, after, art }, null, 2),
+          contentType: 'application/json',
+        },
+      );
       expect(before.padding).toEqual(
         slots ? ['28px', '28px'] : ['44px', '44px'],
       );
       expect(after.padding).toEqual(['24px', '24px']);
       expect(after.wallWidth).toBeLessThan(before.wallWidth);
+      expect(after.regionWidth).toBeLessThan(before.regionWidth);
       const sizeOfPalace = (layout: typeof after) => {
         const { width, height } = layout.boxes.find(({ palace }) => palace)!;
         return { width, height };
