@@ -8,7 +8,7 @@
 
 ## 이슈 팝업의 서브 이슈
 
-월드 모드와 간단 모드의 이슈 팝업은 지도에서 사라진 닫힌 자식도 포함해 GitHub에서 직접 연결한 서브 이슈의 상태와 링크를 보여 줍니다. 전체 목록을 확인했을 때만 완료 집계를 표시하며, 종료 사유가 `completed`인 항목만 완료로 셉니다. 목록이 비어 있다고 확인되면 섹션을 생략합니다. 기존 조회 결과를 우선 사용하며, 목록이 불완전하면 팝업을 열 때 나머지를 조회합니다. 조회가 일부만 성공해도 이미 확인한 링크는 남습니다.
+월드 모드와 간단 모드의 이슈 팝업은 지도에서 사라진 닫힌 자식도 포함해 GitHub에서 직접 연결한 서브 이슈의 상태와 링크를 보여 줍니다. 전체 목록을 확인했을 때만 완료 집계를 표시하며, 종료 사유가 `completed`인 항목만 완료로 셉니다. 목록이 비어 있다고 확인되면 섹션을 생략합니다. 기존 조회 결과를 우선 사용하며, 목록이 불완전하면 팝업을 열 때 나머지를 조회합니다. 조회가 일부만 성공해도 이미 확인한 링크는 남습니다. 초기 목록에 추가 페이지를 합칠 때 같은 URL은 최신 조회 내용으로 갱신합니다. 목록은 상태와 관계없이 이슈 번호의 숫자 오름차순으로 표시하며, 번호가 같으면 URL 문자열순으로 표시합니다.
 
 ## English
 
@@ -20,4 +20,4 @@ During review, only the reviewer is active and the developer remains visible at 
 
 ### Sub-issues in the issue dialog
 
-The issue dialog in World and Simple modes shows the status and GitHub link for each directly linked sub-issue, including closed children that no longer appear on the map. The completion count appears only when the whole list is known, and counts only issues closed as `completed`. A confirmed empty list is hidden. The dialog uses existing results first, fetches missing pages on open, and keeps known links visible if a lookup is incomplete.
+The issue dialog in World and Simple modes shows the status and GitHub link for each directly linked sub-issue, including closed children that no longer appear on the map. The completion count appears only when the whole list is known, and counts only issues closed as `completed`. A confirmed empty list is hidden. The dialog uses existing results first, fetches missing pages on open, and keeps known links visible if a lookup is incomplete. When merging additional pages, it keeps the latest entry for each URL. The list is sorted by issue number in ascending numeric order regardless of status, with ties broken by URL.

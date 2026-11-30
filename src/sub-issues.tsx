@@ -59,21 +59,28 @@ export function SubIssueSection({
   const complete = nextPage === undefined || (result && !result.nextPage);
   // A complete lookup from page 1 supersedes an older report snapshot.
   const seed = nextPage === 1 && complete ? [] : initial.items;
-  const items = new Map(seed.map((issue) => [issue.url, issue]));
-  for (const issue of result?.items ?? []) items.set(issue.url, issue);
-  if (complete && items.size === 0) return null;
+  const byUrl = new Map(seed.map((issue) => [issue.url, issue]));
+  for (const issue of result?.items ?? []) byUrl.set(issue.url, issue);
+  if (complete && byUrl.size === 0) return null;
 
-  const completed = [...items.values()].filter(
+  const items = [...byUrl.values()].sort((a, b) => {
+    if (a.number !== b.number) return a.number - b.number;
+    if (a.url < b.url) return -1;
+    return a.url > b.url ? 1 : 0;
+  });
+  const completed = items.filter(
     (issue) => issue.state === 'closed' && issue.stateReason === 'completed',
   ).length;
   return (
     <section className="sub-issues" aria-label="서브 이슈">
       <h4>
-        {complete ? `서브 이슈 · ${completed}/${items.size} 완료` : '서브 이슈'}
+        {complete
+          ? `서브 이슈 · ${completed}/${items.length} 완료`
+          : '서브 이슈'}
       </h4>
-      {items.size > 0 && (
+      {items.length > 0 && (
         <ul>
-          {[...items.values()].map((issue) => {
+          {items.map((issue) => {
             const { glyph, label } = issueStatus(issue);
             return (
               <li key={issue.url}>
