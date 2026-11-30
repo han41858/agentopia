@@ -470,6 +470,22 @@ test('a failed completion job preserves approval only for the same attempt and P
   assert.equal(stage('in_progress', null, sha, 2), 'failed');
 });
 
+test('a reopened issue ignores prior completion and failed runs', () => {
+  const [quest] = makeQuests(
+    commitTrail,
+    [{ ...issue(2), state_reason: 'reopened' }],
+    [{ ...pull, state: 'closed', merged_at: stamp }],
+    [run(2, { status: 'completed', conclusion: 'failure' })],
+    [comment(2, 'reopened', { pullNumber: pull.number })],
+    new Map(),
+    [],
+  );
+  assert.equal(quest.state, 'open');
+  assert.equal(quest.stage, 'idle');
+  assert.equal(quest.victory, false);
+  assert.equal(quest.evidence?.status, 'reopened');
+});
+
 test('completed development keeps an issue leader before a PR exists', () => {
   const [completed, unrelated] = makeQuests(
     commitTrail,

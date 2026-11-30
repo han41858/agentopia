@@ -45,15 +45,19 @@ def checkpoint(issue):
     return None, None
 
 
-def record_event(issue, reviewed, number, key, text, *, ci=None, status=None):
+def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, event_head=None):
     comment, latest = checkpoint(issue)
     if not latest:
         raise RuntimeError("Cannot find the trusted issue progress comment.")
     state = latest
     if status and latest == reviewed:
-        state = dict(latest, status=status, phase="완료" if status == "merged" else "완료 확인", reason=text)
+        phase = {"merged": "완료", "reopened": "재오픈"}.get(status, "완료 확인")
+        state = dict(latest, status=status, phase=phase, reason=text)
+        if status in {"merged", "reopened"}:
+            state.pop("failureCode", None)
+            state.pop("detail", None)
     payload = {"repository": REPO, "body": comment["body"], "previousAt": comment.get("updated_at"), "state": state,
-               "eventState": dict(reviewed, pullNumber=number),
+               "eventState": dict(reviewed, pullNumber=number, head=event_head or reviewed.get("head")),
                "event": {"key": key, "text": text, "ci": ci}}
     script = Path(__file__).with_name("ai-development") / "journal.mjs"
     body = subprocess.run(["node", str(script)], input=json.dumps(payload), text=True,
