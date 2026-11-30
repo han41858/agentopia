@@ -1317,7 +1317,9 @@ for (const width of [1280, 390, 320]) {
           `,
         });
         const previous = await measureRoad();
-        await baseline.evaluate((node) => node.remove());
+        await baseline.evaluate((node) => {
+          node.parentNode?.removeChild(node);
+        });
         expect(current.gap).toBeLessThan(previous.gap);
         expect(current.sizes).toEqual(previous.sizes);
         for (const gap of current.clearances)
