@@ -694,6 +694,7 @@ for (const width of [1280, 360]) {
           await expect
             .poll(() =>
               area.evaluate((node) => {
+                if (!(node instanceof HTMLElement)) return false;
                 const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
                 return wall?.viewBox.baseVal.height === node.offsetHeight;
               }),
@@ -768,7 +769,9 @@ for (const width of [1280, 360]) {
               `,
             });
             previous = await measure();
-            await baseline.evaluate((node) => node.remove());
+            await baseline.evaluate((node) => {
+              node.parentNode?.removeChild(node);
+            });
             expect(previous.clearance - current.clearance).toBeGreaterThan(12);
             expect(current.geometry).toEqual(previous.geometry);
           }
