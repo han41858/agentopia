@@ -1072,7 +1072,9 @@ test.describe('상세 창', () => {
 
           if (!touch) {
             const heights = await section.getByRole('list').evaluate((list) => {
-              const links = Array.from(list.querySelectorAll('li > a'));
+              const links = Array.from(
+                list.querySelectorAll<HTMLAnchorElement>('li > a'),
+              );
               const rowHeights = links.map(
                 (link) => link.getBoundingClientRect().height,
               );
