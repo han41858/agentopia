@@ -1,4 +1,4 @@
-import { heritageSize } from './object-sizes.ts';
+import { heritageSize, objectSizes } from './object-sizes.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { heritageKeys } from '../server/heritage.ts';
@@ -7,6 +7,7 @@ import type {
   HeritageMetric,
   HeritageRecord,
 } from '../server/heritage.ts';
+import { useDisplayMode } from './display-mode.tsx';
 import { WorldArt, type WorldSprite } from './world-art.tsx';
 import { heritageTier } from './heritage-scale.ts';
 
@@ -37,6 +38,7 @@ export const heritageBuildings = {
 >;
 
 const historyInterval = 30 * 60_000;
+const maxHeritageSize = Math.max(...objectSizes.heritage);
 
 export function HeritageArc({
   slug,
@@ -53,6 +55,7 @@ export function HeritageArc({
   open: (metric: HeritageMetric, record?: HeritageRecord) => void;
   onLoad: (slug: string, data: Heritage) => void;
 }) {
+  const simple = useDisplayMode() === 'simple';
   const [snapshot, setSnapshot] = useState<{ token: string; data: Heritage }>();
   const element = useRef<HTMLDivElement>(null);
 
@@ -132,7 +135,10 @@ export function HeritageArc({
   return (
     <div
       ref={element}
-      className="heritage-arc"
+      className={simple ? 'heritage-arc heritage-arc--simple' : 'heritage-arc'}
+      style={
+        { '--heritage-column-size': `${maxHeritageSize}px` } as CSSProperties
+      }
       role={visible.length ? 'group' : undefined}
       aria-label={visible.length ? `${name}의 유산` : undefined}
     >
@@ -154,6 +160,7 @@ export function HeritageArc({
               {
                 gridColumn: index + 1,
                 '--arc-drop': `${offset}px`,
+                '--heritage-art-width': `${(heritageSize(tier) / maxHeritageSize) * 100}%`,
               } as CSSProperties
             }
             onClick={() => open(metric, record)}
@@ -161,7 +168,7 @@ export function HeritageArc({
             <span className="heritage-building" aria-hidden="true">
               <WorldArt
                 sprite={sprite}
-                size={heritageSize(tier)}
+                heritageTier={tier}
                 className="facility-sprite"
               />
             </span>

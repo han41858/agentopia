@@ -256,9 +256,11 @@ function heritageArtGaps(area: Locator) {
     const palaceArt = paintedColumns(palace);
     let above = Infinity;
     let below = Infinity;
+    let heritageBottom = -Infinity;
     for (const image of heritage) {
       for (const column of paintedColumns(image).columns) {
         if (!column) continue;
+        heritageBottom = Math.max(heritageBottom, column.bottom);
         const point = new DOMPoint(column.x, column.top).matrixTransform(
           inverse,
         );
@@ -286,6 +288,14 @@ function heritageArtGaps(area: Locator) {
             (palaceColumn.top - column.bottom) / matrix.d,
           );
       }
+    }
+    if (Number.isFinite(heritageBottom) && below === Infinity) {
+      // Narrow bars may have no painted column in common with the palace.
+      // Measure the vertical gap between the painted bounds in that case.
+      const palaceTop = Math.min(
+        ...palaceArt.columns.flatMap((column) => (column ? [column.top] : [])),
+      );
+      below = (palaceTop - heritageBottom) / matrix.d;
     }
     if (!Number.isFinite(above) || !Number.isFinite(below))
       throw new Error('유산 그림 위아래의 간격을 측정하지 못했습니다.');
@@ -888,6 +898,181 @@ for (const width of [1280, 390, 320]) {
         await page.evaluate(() => matchMedia('(pointer: coarse)').matches),
       ).toBe(touch);
     });
+
+    for (const mode of ['world', 'simple'] as const) {
+      test(`${mode} 모드에서 유산의 성장 단계와 최대 크기 배치를 확인한다`, async ({
+        page,
+      }, testInfo) => {
+        const isAlphaHeritage = (url: URL) =>
+          url.searchParams.get('repo') === alpha &&
+          url.searchParams.has('heritage');
+        const loading = page.waitForResponse((response) =>
+          isAlphaHeritage(new URL(response.url())),
+        );
+        await page.reload();
+        const payload = await (await loading).json();
+        const records = payload.heritage ?? payload;
+        const metrics = [
+          'mergedPulls',
+          'resolvedIssues',
+          'comments',
+          'reviews',
+        ] as const;
+        let counts = [13, 235, 101, 45_001];
+        await page.route(isAlphaHeritage, (route) => {
+          const heritage = Object.fromEntries(
+            metrics.map((metric, index) => [
+              metric,
+              {
+                ...(records[metric] ?? records.mergedPulls),
+                count: counts[index],
+              },
+            ]),
+          );
+          return route.fulfill({
+            json: payload.heritage ? { ...payload, heritage } : heritage,
+          });
+        });
+
+        const kingdom = page.getByRole('region', {
+          name: 'alpha',
+          exact: true,
+        });
+        const area = kingdom.locator('.kingdom-area');
+        const arc = kingdom.getByRole('group', { name: 'alpha의 유산' });
+        const slots = arc.getByRole('button');
+        const load = async (tiers: number[]) => {
+          await page.reload();
+          const display = page.locator('[data-display-mode]');
+          if (
+            mode === 'simple' &&
+            (await display.getAttribute('data-display-mode')) === 'world'
+          ) {
+            await switchToSimple(page, touch);
+          }
+          await expect(display).toHaveAttribute('data-display-mode', mode);
+          await expect(slots).toHaveCount(4);
+          for (const [index, tier] of tiers.entries()) {
+            const slot = slots.nth(index);
+            await expect(slot).toHaveAttribute('data-metric', metrics[index]);
+            await expect(slot).toHaveAttribute('data-tier', String(tier));
+          }
+        };
+        const measure = () =>
+          arc.evaluate(async (node) => {
+            const buttons = [...node.querySelectorAll('button')];
+            const images = [...node.querySelectorAll('img')];
+            await Promise.all(images.map((image) => image.decode()));
+            await Promise.all(
+              images.flatMap((image) =>
+                image.getAnimations().map((animation) => animation.finished),
+              ),
+            );
+            const origin = node.getBoundingClientRect();
+            const scale = Number(
+              getComputedStyle(node).getPropertyValue('--map-scale'),
+            );
+            return images.map((image, index) => {
+              const rect = image.getBoundingClientRect();
+              const button = buttons[index];
+              const hit = button.getBoundingClientRect();
+              const style = getComputedStyle(button);
+              return {
+                src: image.getAttribute('src'),
+                width: rect.width / scale,
+                height: rect.height / scale,
+                left: (rect.left - origin.left) / scale,
+                right: (rect.right - origin.left) / scale,
+                baseline: (rect.bottom - origin.top) / scale,
+                hitWidth: hit.width / scale,
+                hitHeight: hit.height / scale,
+                screenHitWidth: hit.width,
+                screenHitHeight: hit.height,
+                minHitWidth: Number.parseFloat(style.minWidth),
+                minHitHeight: Number.parseFloat(style.minHeight),
+              };
+            });
+          });
+
+        await load([1, 3, 2, 5]);
+        const mixed = await measure();
+        const [small, medium, outer, large] = mixed;
+        expect(medium.height - small.height).toBeGreaterThan(10);
+        expect(large.height - medium.height).toBeGreaterThan(10);
+        expect(small.hitWidth + 0.5).toBeGreaterThanOrEqual(small.minHitWidth);
+        expect(small.hitHeight + 0.5).toBeGreaterThanOrEqual(
+          small.minHitHeight,
+        );
+        if (touch) {
+          expect(small.screenHitWidth).toBeGreaterThanOrEqual(
+            touchTarget - 0.1,
+          );
+          expect(small.screenHitHeight).toBeGreaterThanOrEqual(
+            touchTarget - 0.1,
+          );
+        }
+        if (mode === 'simple') {
+          for (const bar of mixed) expect(bar.width).toBeCloseTo(18, 0);
+          expect(small.baseline).toBeCloseTo(large.baseline, 0);
+          expect(medium.baseline).toBeCloseTo(outer.baseline, 0);
+        } else {
+          const largestWidth = touch ? Math.min(large.hitWidth, 88) : 88;
+          expect(small.width).toBeCloseTo((36 / 88) * largestWidth, 0);
+          expect(medium.width).toBeCloseTo((62 / 88) * largestWidth, 0);
+          expect(large.width).toBeCloseTo(largestWidth, 0);
+        }
+
+        const monument = arc.getByRole('button', { name: '완공 기념비' });
+        if (touch) await monument.tap();
+        else await monument.click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.locator('.heritage-total dd')).toHaveText('13');
+        await expect(dialog.locator('.facility-detail img')).toHaveAttribute(
+          'src',
+          small.src ?? '',
+        );
+        await dialog.getByRole('button', { name: '닫기' }).click();
+
+        counts = [20_001, 20_001, 100_001, 45_001];
+        await load([5, 5, 5, 5]);
+        const maximum = await measure();
+        const gaps = await heritageArtGaps(area);
+        expect(gaps.above).toBeGreaterThan(0);
+        expect(gaps.below).toBeGreaterThan(0);
+        for (const [index, building] of maximum.entries()) {
+          if (index)
+            expect(building.left).toBeGreaterThan(maximum[index - 1].right);
+          if (mode === 'simple') {
+            expect(building.height).toBeCloseTo(68, 0);
+            expect(building.width).toBeCloseTo(mixed[index].width, 0);
+            expect(building.left).toBeCloseTo(mixed[index].left, 0);
+            expect(building.baseline).toBeCloseTo(mixed[index].baseline, 0);
+          } else {
+            expect(building.src).toBe(mixed[index].src);
+            if (!touch) expect(building.width).toBeCloseTo(88, 0);
+          }
+        }
+        if (mode === 'simple') {
+          expect(small.height).toBeCloseTo(12, 0);
+          for (const bar of [...mixed, ...maximum]) {
+            const height = Math.round(bar.height);
+            const svg = decodeURIComponent(bar.src ?? '');
+            expect(svg).toContain(
+              `<rect x="4.8" y="1" width="8.4" height="${height - 3}" rx="0.7" fill="#6c97a0"/>`,
+            );
+            expect(svg).toContain(`<path d="M0.6 ${height - 1}h16.8"/>`);
+          }
+        }
+        await testInfo.attach(`heritage-growth-${mode}`, {
+          body: JSON.stringify(
+            { viewportWidth: width, mixed, maximum, gaps },
+            null,
+            2,
+          ),
+          contentType: 'application/json',
+        });
+      });
+    }
 
     test('두 모드에서 유산과 긴 저장소 이름 주변의 그림 여백을 줄인다', async ({
       page,
