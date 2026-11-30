@@ -263,8 +263,9 @@
 }
 .heritage-arc {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(var(--map-hit-size), 1fr));
   width: max-content;
+  max-width: 100%;
   column-gap: 4px;
   margin: 0 auto;
 }
@@ -296,6 +297,10 @@
   background: transparent;
   color: #e4dbad;
 }
+.heritage-arc--simple .heritage-slot {
+  /* Reserve the tallest bar's height so growth never moves the baseline. */
+  min-height: max(var(--map-hit-size), calc(var(--heritage-bar-max) + 2px));
+}
 .heritage-slot:focus-visible {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
@@ -309,6 +314,10 @@
   transition:
     width 250ms ease,
     height 250ms ease;
+}
+.heritage-arc:not(.heritage-arc--simple) .facility-sprite {
+  max-width: 100%;
+  height: auto;
 }
 .heritage-total dd {
   margin: 4px 0 0;
