@@ -172,7 +172,7 @@ test.describe('왕국 기본 표시', () => {
         adventurers: [],
       };
       await page.reload();
-      await expect(marker).toHaveAccessibleName(/GitHub Actions · 파티장/);
+      await expect(marker).toHaveAccessibleName(/GitHub · 대기/);
       await expect(leader).toBeVisible();
       await expect(party.locator('.adventurer-glyph')).toHaveCount(0);
 
@@ -193,7 +193,7 @@ test.describe('왕국 기본 표시', () => {
       forge = { ...forge, automationParticipated: true };
       await page.reload();
       await expect(marker).toHaveAccessibleName(/Codex · 대기/);
-      await expect(marker).toHaveAccessibleName(/GitHub Actions · 파티장/);
+      await expect(marker).toHaveAccessibleName(/GitHub · 대기/);
       await expect(leader).toBeVisible();
       await expect(moving).toHaveCount(0);
       await expect(facility).toHaveAccessibleName(
@@ -224,9 +224,7 @@ test.describe('왕국 기본 표시', () => {
         adventurers: [],
       };
       await page.reload();
-      await expect(marker).toHaveAccessibleName(
-        /GitHub Actions · CI 대기 중 · 파티장$/,
-      );
+      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 대기 중$/);
       await expect(leader).toBeVisible();
       await expect(moving).toHaveCount(0);
 
@@ -251,9 +249,7 @@ test.describe('왕국 기본 표시', () => {
       );
       await expect(facility).not.toHaveAccessibleName(/CI 실행 기록/);
       await expect(facilityActiveLeader).toBeVisible();
-      await expect(marker).toHaveAccessibleName(
-        /GitHub Actions · CI 실행 중 · 파티장$/,
-      );
+      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 실행 중$/);
       await expect(party).toBeVisible();
       await expect(activeLeader).toBeVisible();
       await expect(leader).toHaveCount(0);
@@ -272,7 +268,7 @@ test.describe('왕국 기본 표시', () => {
       await page.reload();
       await expect(marker).toHaveAccessibleName(/이슈 열림 · 리뷰 중/);
       await expect(marker).toHaveAccessibleName(
-        /GitHub Actions · CI 실행 중 · 파티장/,
+        /GitHub Actions · CI 실행 중 · Claude · 리뷰 중/,
       );
       await expect(activeLeader).toBeVisible();
       await expect(leader).toHaveCount(0);
@@ -304,9 +300,7 @@ test.describe('왕국 기본 표시', () => {
       await expect(facility).toHaveAccessibleName(/Claude · 대기/);
       await expect(facilityIdleLeader).toBeVisible();
       await expect(facilityActiveLeader).toHaveCount(0);
-      await expect(marker).toHaveAccessibleName(
-        /GitHub Actions · CI 성공 · 파티장$/,
-      );
+      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 성공$/);
       await expect(leader).toBeVisible();
       await expect(activeLeader).toHaveCount(0);
       await expect(moving).toHaveCount(0);
@@ -330,7 +324,7 @@ test.describe('왕국 기본 표시', () => {
     await openWorld(page);
     await expect(
       page.getByRole('list', { name: '기본 파티 구성' }).getByRole('listitem'),
-    ).toHaveText(['파티장', 'Codex', 'Claude']);
+    ).toHaveText(['GitHub', 'Codex', 'Claude']);
     const issue = page.getByRole('button', { name: /^이슈 #4 / });
     await expect(issue).toBeVisible();
     await expect(issue.locator('.adventurer-party')).toHaveCount(0);

@@ -83,7 +83,7 @@ export function partyLabel(member: Adventurer, resting: string) {
 }
 
 export function partyLeaderLabel(state: 'active' | 'resting') {
-  return `GitHub Actions · 파티장 · ${state === 'active' ? 'CI' : '대기'}`;
+  return `GitHub · ${state === 'active' ? 'CI' : '대기'}`;
 }
 
 export function AdventurerParty({

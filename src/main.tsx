@@ -415,7 +415,7 @@ function App() {
             aria-label={isSimple ? '활동 범례' : '기본 파티 구성'}
           >
             <li className="actions">
-              <PartyLeaderGlyph /> {isSimple ? 'GitHub' : '파티장'}
+              <PartyLeaderGlyph /> GitHub
             </li>
             <li className="codex">
               <AdventurerGlyph agent="codex" /> Codex

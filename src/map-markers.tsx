@@ -205,12 +205,10 @@ export function MonsterMarker({
         ? markerStageLabels[stage]
         : undefined,
     quest.victory ? '연결된 PR 병합됨' : undefined,
-    quest.issueLeader
-      ? stage === 'ci'
-        ? '파티장'
-        : quest.issueLeader === 'active'
-          ? `${markerStageLabels.ci} · 파티장`
-          : 'GitHub Actions · 파티장'
+    quest.issueLeader && stage !== 'ci'
+      ? quest.issueLeader === 'active'
+        ? markerStageLabels.ci
+        : 'GitHub · 대기'
       : undefined,
     ...members.map(markerMemberLabel),
   ]

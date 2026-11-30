@@ -748,7 +748,7 @@ for (const width of [1280, 390]) {
           await expect(footer).toHaveCSS('background-image', 'none');
           await expect(footer).toHaveCSS('opacity', '1');
           const rows = legendFor(currentMode).getByRole('listitem');
-          const names = [simple ? 'GitHub' : '파티장', 'Codex', 'Claude'];
+          const names = ['GitHub', 'Codex', 'Claude'];
           await expect(rows).toHaveText(names);
           for (const index of names.keys()) {
             const row = rows.nth(index);
