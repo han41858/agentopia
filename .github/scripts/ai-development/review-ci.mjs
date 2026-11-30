@@ -6,6 +6,24 @@ const formatter = fileURLToPath(
   new URL('../ai-completion.py', import.meta.url),
 );
 
+export async function currentPRCI(repo, { head, branch, number }, options) {
+  const query = new URLSearchParams({
+    event: 'pull_request',
+    head_sha: head,
+    branch,
+    per_page: '20',
+  });
+  const { workflow_runs: runs } = await repo(
+    `/actions/workflows/ci.yml/runs?${query}`,
+    options,
+  );
+  return runs.find(
+    (run) =>
+      run.head_sha === head &&
+      run.pull_requests.some((pull) => pull.number === number),
+  );
+}
+
 export async function waitForReviewCI({
   repo,
   verify,
@@ -15,25 +33,17 @@ export async function waitForReviewCI({
   now = () => performance.now(),
   pause = sleep,
 }) {
-  const query = new URLSearchParams({
-    event: 'pull_request',
-    head_sha: head,
-    branch,
-    per_page: '20',
-  });
   await verify();
   const deadline = now() + 600_000;
   let ci;
   for (let remaining = 600_000; remaining > 0; remaining = deadline - now()) {
     try {
-      const { workflow_runs: runs } = await repo(
-        `/actions/workflows/ci.yml/runs?${query}`,
-        { timeout: Math.min(30_000, Math.ceil(remaining)) },
-      );
-      ci = runs.find(
-        (run) =>
-          run.head_sha === head &&
-          run.pull_requests.some((pull) => pull.number === number),
+      ci = await currentPRCI(
+        repo,
+        { head, branch, number },
+        {
+          timeout: Math.min(30_000, Math.ceil(remaining)),
+        },
       );
     } catch (error) {
       const temporary =

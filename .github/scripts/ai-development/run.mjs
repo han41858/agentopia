@@ -10,7 +10,11 @@ import {
 import { progressBody } from './journal.mjs';
 import { createModels } from './models.mjs';
 import { replayLine } from './merge-base.mjs';
-import { reviewCIFeedback, waitForReviewCI } from './review-ci.mjs';
+import {
+  currentPRCI,
+  reviewCIFeedback,
+  waitForReviewCI,
+} from './review-ci.mjs';
 import { formatChanges, resolveEdits, snapshot } from './workspace.mjs';
 
 const repository = 'han41858/agentopia';
@@ -28,7 +32,12 @@ const marker = `<!-- agentopia-ai-issue:${number} -->`;
 const api = 'https://api.github.com';
 const isSha = (value) => /^[0-9a-f]{40}$/.test(value ?? '');
 
-class Stop extends Error {}
+class Stop extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
+}
 
 class BaseChanged extends Error {}
 
@@ -105,9 +114,7 @@ async function guard(identity, initialIssue) {
   const issue = initialIssue ?? (await getIssue());
   const labels = issue.labels.map(({ name }) => name);
   if (labels.includes('ai:stop'))
-    throw Object.assign(new Stop('ai:stop 라벨로 작업을 중단했습니다.'), {
-      code: 'stop_requested',
-    });
+    throw new Stop('ai:stop 라벨로 작업을 중단했습니다.', 'stop_requested');
   if (
     (identity && fingerprint(issue.title, issue.body) !== identity) ||
     issue.pull_request ||
@@ -310,6 +317,21 @@ async function publishChanges(head, title, changes) {
   return sha;
 }
 
+function rejectManualCI(reason) {
+  if (env.GITHUB_STEP_SUMMARY) {
+    const safeReason = reason
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replace(/\s+/g, ' ');
+    appendFileSync(
+      env.GITHUB_STEP_SUMMARY,
+      `## 운영자 CI 재개 거부\n\n<p>${safeReason}</p>\n`,
+    );
+  }
+  throw new Error(reason);
+}
+
 async function main() {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   if (
@@ -336,6 +358,20 @@ async function main() {
   const recoveryRun = event.inputs?.recovery_run;
   if (recoveryRun && !/^\d+$/.test(recoveryRun))
     throw new Error('잘못된 복구 실행 번호');
+  const manualCiAttempt = event.inputs?.manual_ci_attempt;
+  if (
+    manualCiAttempt &&
+    (!/^[1-9]\d*\/[1-9]\d*$/.test(manualCiAttempt) ||
+      env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+      sender.endsWith('[bot]') ||
+      recoveryRun ||
+      event.inputs?.ci_feedback ||
+      event.inputs?.ci_attempt ||
+      event.inputs?.ci_blocker)
+  )
+    rejectManualCI(
+      '쓰기 권한이 있는 운영자가 실행/시도 번호를 입력해야 합니다. 완료 단계용 복구 입력은 비워 두세요.',
+    );
   const botRecovery =
     env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     recoveryRun &&
@@ -346,7 +382,9 @@ async function main() {
         missing: true,
       });
   if (!['admin', 'maintain', 'write'].includes(access?.permission)) {
-    console.log('저장소 쓰기 권한이 있는 요청자만 실행할 수 있습니다.');
+    const reason = '저장소 쓰기 권한이 있는 요청자만 실행할 수 있습니다.';
+    if (manualCiAttempt) rejectManualCI(reason);
+    console.log(reason);
     return;
   }
 
@@ -420,15 +458,20 @@ async function main() {
     (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       (previous.data.runId === state.runId &&
         previous.data.attempt === state.attempt))
-  )
+  ) {
+    if (manualCiAttempt) rejectManualCI('이미 처리한 실행과 시도입니다.');
     return;
+  }
   if (
     previous?.data.status === 'merged' ||
     previous?.data.runId > state.runId ||
     (previous?.data.runId === state.runId &&
       previous.data.attempt > state.attempt)
-  )
+  ) {
+    if (manualCiAttempt)
+      rejectManualCI('이미 머지됐거나 더 최신인 실행 기록이 있습니다.');
     return;
+  }
   if (previous) {
     comment = previous.entry;
     const { runId, attempt, ...saved } = previous.data;
@@ -575,7 +618,21 @@ async function main() {
       throw error;
     }
   }
+  async function verifyManualCI(target) {
+    const ci = await currentPRCI(repo, target);
+    if (
+      !ci ||
+      `${ci.id}/${ci.run_attempt}` !== manualCiAttempt ||
+      ci.status !== 'completed' ||
+      ci.conclusion !== 'failure'
+    )
+      throw new Stop(
+        '지정한 검사가 현재 HEAD의 최신 CI 실패와 일치하지 않습니다.',
+      );
+    return ci;
+  }
   let models;
+  let manualRepairStarted = false;
   try {
     const issue = await getIssue();
     developer =
@@ -600,6 +657,7 @@ async function main() {
       env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
       !sender.endsWith('[bot]') &&
       !recoveryRun &&
+      !manualCiAttempt &&
       recovery.pull &&
       state.pullNumber &&
       state.head === recovery.head &&
@@ -638,6 +696,7 @@ async function main() {
       previous.data.runId !== state.runId &&
       env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
       !recoveryRun &&
+      !manualCiAttempt &&
       !sender.endsWith('[bot]') &&
       (['needs_human', 'failed'].includes(previous.data.status) ||
         recovery.pending);
@@ -769,6 +828,49 @@ async function main() {
         await save('recovering', '수동 재개 요청과 게시 상태를 확인했습니다.');
       }
     }
+    let manualRepair;
+    if (manualCiAttempt) {
+      const { reason = '', failureCode } = previous?.data ?? {};
+      const exhausted =
+        ((recovery.ciRepairs ?? 0) >= maxCiRepairs &&
+          (failureCode === 'ci_repair_limit' ||
+            reason.startsWith('CI 자동 수정 한도'))) ||
+        (recovery.preReviewRepairs === 1 &&
+          (failureCode === 'pre_review_ci_repair_limit' ||
+            reason.startsWith('리뷰 전 자동 수정 한도')));
+      if (recovery.manualCiRepair)
+        throw new Stop(
+          '운영자 CI 추가 수정 기회(이슈당 1회)를 이미 예약했습니다.',
+        );
+      if (
+        previous?.data.status !== 'needs_human' ||
+        !exhausted ||
+        recovery.pending ||
+        state.reviewInProgress ||
+        state.modelRetryRequired
+      )
+        throw new Stop(
+          '자동 수정 한도를 소진한 확정된 CI 실패만 재개할 수 있습니다.',
+        );
+      const pull = await verifyArtifacts();
+      if (
+        !pull ||
+        pull.number !== state.pullNumber ||
+        state.head !== recovery.head
+      )
+        throw new Stop(
+          '이슈에 기록된 열린 작업 PR과 HEAD를 확인할 수 없습니다.',
+        );
+      await checkBase(state.base);
+      const target = { head: state.head, branch, number: pull.number };
+      const ci = await verifyManualCI(target);
+      const [feedback, blocker] = await reviewCIFeedback(repo, ci);
+      if (!feedback || feedback === 'npm run format:check')
+        throw new Stop(
+          blocker ?? '포맷 전용 검사는 기존 포맷 복구 경로를 사용하세요.',
+        );
+      manualRepair = { ...target, base: state.base, feedback };
+    }
     if (state.modelRetryRequired && !manualResume) {
       console.log(
         '모델 호출을 재개하려면 AI development의 Run workflow에서 dev와 이슈 번호를 선택해 새 실행을 시작하세요.',
@@ -806,6 +908,13 @@ async function main() {
       try {
         let pull = await verifyArtifacts();
         const baseSha = await ref(base);
+        if (
+          manualRepair &&
+          (baseSha !== manualRepair.base || recovery.head !== manualRepair.head)
+        )
+          throw new Stop(
+            'PR HEAD 또는 dev 기준이 변경되었습니다. 일반 수동 재개 절차에 따라 현재 PR을 확인하세요.',
+          );
         if (
           ciBlocker &&
           baseSha === previous.data.base &&
@@ -872,9 +981,10 @@ async function main() {
         const repairingBeforeReview =
           preReviewFailure?.head === head && preReviewFailure?.base === baseSha;
         const repairingCI = Boolean(
-          ciFeedback &&
-          previous.data.head === head &&
-          previous.data.base === baseSha,
+          manualRepair ||
+          (ciFeedback &&
+            previous.data.head === head &&
+            previous.data.base === baseSha),
         );
         if (
           pull &&
@@ -892,11 +1002,13 @@ async function main() {
           (review) =>
             review.head === head && review.result.status === 'needs_human',
         );
-        const requested = state.reviews?.find(
-          (review) =>
-            review.head === head &&
-            review.result.status === 'changes_requested',
-        );
+        const requested = manualRepair
+          ? undefined
+          : state.reviews?.find(
+              (review) =>
+                review.head === head &&
+                review.result.status === 'changes_requested',
+            );
         const comments =
           pull && !repairingCI && !requested?.feedback
             ? await repo(`/issues/${pull.number}/comments?per_page=100`)
@@ -917,7 +1029,7 @@ async function main() {
         const failedCI = repairingBeforeReview
           ? preReviewFailure.feedback
           : repairingCI
-            ? ciFeedback
+            ? (manualRepair?.feedback ?? ciFeedback)
             : undefined;
         const context = JSON.stringify({
           ...taskContext,
@@ -925,9 +1037,10 @@ async function main() {
             manualResume && previous.data.phase === `${names[developer]} 개발`
               ? previous.data.reason?.slice(0, 800)
               : undefined,
-          developmentNote: manualResume
-            ? event.inputs?.development_note?.slice(0, 1500)
-            : undefined,
+          developmentNote:
+            manualResume || manualRepair
+              ? event.inputs?.development_note?.slice(0, 1500)
+              : undefined,
           failedCI,
         });
         if (context.length > 26_000)
@@ -951,23 +1064,37 @@ async function main() {
             if (recovery.formatRepair)
               throw new Stop('포맷 자동 수정 한도(1회)에 도달했습니다.');
             recovery.formatRepair = true;
-          } else if (repairingCI) {
+          } else if (repairingCI && !manualRepair) {
             if ((recovery.ciRepairs ?? 0) >= maxCiRepairs)
-              throw new Stop('CI 자동 수정 한도(1회)에 도달했습니다.');
+              throw new Stop(
+                'CI 자동 수정 한도(1회)에 도달했습니다.',
+                'ci_repair_limit',
+              );
             recovery.ciRepairs = (recovery.ciRepairs ?? 0) + 1;
           }
           if (repairingBeforeReview) {
             if (!formattingOnly) recovery.preReviewRepairs = 1;
             preReviewFailure = undefined;
           }
+          if (manualRepair) {
+            await verifyManualCI(manualRepair);
+            await checkBase(baseSha);
+            recovery.manualCiRepair = {
+              sourceHead: head,
+              ciAttempt: manualCiAttempt,
+              runId: state.runId,
+            };
+          }
           if (repairingCI) {
             // Tie this reservation to its failed HEAD. Review revisions also use pending=development.
             recovery.ciRepair = {
               sourceHead: head,
-              ciAttempt: event.inputs?.ci_attempt,
+              ciAttempt: manualRepair
+                ? manualCiAttempt
+                : event.inputs?.ci_attempt,
               runId: state.runId,
-              attempt: formattingOnly ? 1 : recovery.ciRepairs,
-              limit: formattingOnly ? 1 : maxCiRepairs,
+              attempt: formattingOnly || manualRepair ? 1 : recovery.ciRepairs,
+              limit: formattingOnly || manualRepair ? 1 : maxCiRepairs,
             };
             delete state.reviews;
           }
@@ -985,8 +1112,11 @@ async function main() {
             head === baseSha ? 'developing' : 'revising',
             formattingOnly
               ? 'PR 변경 파일에 Prettier를 적용합니다.'
-              : `${names[developer]} 개발자가 이슈와 변경 범위를 확인하는 중입니다.`,
+              : manualRepair
+                ? `운영자 요청으로 CI 추가 수정 1회를 예약했습니다. 검사 ${manualCiAttempt}`
+                : `${names[developer]} 개발자가 이슈와 변경 범위를 확인하는 중입니다.`,
           );
+          if (manualRepair) manualRepairStarted = true;
           await checkBase(baseSha);
           const work = snapshot(baseSha, head);
           phase = formattingOnly ? 'PR 포맷 수정' : `${names[developer]} 개발`;
@@ -1081,6 +1211,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
               recovery.draft = { title, summary: safeText(plan.summary, 800) };
             delete recovery.publication;
             await confirmed('developing', '개발 커밋을 게시했습니다.');
+            manualRepair = undefined;
             fetchCommit(head);
           }
         }
@@ -1170,6 +1301,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
           ) {
             throw new Stop(
               `리뷰 전 자동 수정 한도(1회)에 도달했습니다. ${ciLink}`,
+              'pre_review_ci_repair_limit',
             );
           }
           await save(
@@ -1279,6 +1411,10 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
         delete recovery.pending;
         delete state.reviewInProgress;
         delete state.reviews;
+        if (manualRepair)
+          throw new Stop(
+            '운영자 CI 추가 수정 중 dev 기준이 변경됐습니다. 현재 PR을 확인하세요.',
+          );
         await save(
           'recovering',
           'dev 변경을 확인했습니다. 이전 기준의 결과를 폐기하고 복구합니다.',
@@ -1286,6 +1422,14 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
       }
     }
   } catch (error) {
+    if (manualCiAttempt && !manualRepairStarted) {
+      if (error instanceof Stop) rejectManualCI(error.message);
+      if (error instanceof BaseChanged)
+        rejectManualCI(
+          'dev 기준이 변경되었습니다. CI 실행/시도 번호를 비워 일반 수동 재개로 최신 기준부터 반영하세요.',
+        );
+      throw error;
+    }
     if (error instanceof JournalWriteError || (!previous && !recovery.issue))
       throw error;
     if (error instanceof Stop) {
