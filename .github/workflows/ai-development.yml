@@ -56,7 +56,8 @@ jobs:
     environment: ai-development
     permissions:
       contents: read
-      actions: read # Verify the Environment deployment branch policy.
+      actions: read # Verify branch policy and read CI runs.
+      checks: read # Read pre-review CI source annotations.
       issues: write
       pull-requests: write # Post the review comment on the draft PR.
     outputs:

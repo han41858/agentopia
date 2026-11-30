@@ -1,6 +1,7 @@
 """Finalize a trusted AI development result without executing PR code."""
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -57,6 +58,12 @@ def playwright_eval_location(job, annotation):
 
 def ci_feedback(ci):
     jobs = repo(f"actions/runs/{ci['id']}/attempts/{ci['run_attempt']}/jobs?per_page=100")["jobs"]
+    return format_ci_feedback(
+        ci, jobs, lambda job: repo(f"check-runs/{job['id']}/annotations?per_page=100")
+    )
+
+
+def format_ci_feedback(ci, jobs, read_annotations):
     failures = [job for job in jobs if job["conclusion"] == "failure"]
     if len(failures) == 1 and failures[0].get("name") == "Test and build" and [
         step["name"] for step in failures[0]["steps"] if step["conclusion"] == "failure"
@@ -66,8 +73,7 @@ def ci_feedback(ci):
     for job in jobs:
         if job["conclusion"] != "failure":
             continue
-        annotations = repo(f"check-runs/{job['id']}/annotations?per_page=100")
-        for item in annotations:
+        for item in read_annotations(job):
             if item["annotation_level"] != "failure":
                 continue
             if item["path"].startswith(("e2e/", "src/", "server/", "api/")):
@@ -293,6 +299,12 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--report-interruption"]:
             report_interruption(int(os.environ["AI_ISSUE"]), int(os.environ["GITHUB_RUN_ID"]))
+        elif sys.argv[1:] == ["--format-ci-feedback"]:
+            data = json.load(sys.stdin)
+            print(json.dumps(format_ci_feedback(
+                data["ci"], data["jobs"],
+                lambda job: data["annotations"].get(str(job["id"]), []),
+            )))
         else:
             main()
     except RuntimeError as error:

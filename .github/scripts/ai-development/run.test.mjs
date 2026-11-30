@@ -51,6 +51,10 @@ const recoveryCases = {
     'interrupted-before-pr',
   ],
   'review and CI': [
+    'pre-review-build-failure',
+    'pre-review-ui-failure',
+    'pre-review-repair-limit',
+    'pre-review-cancelled',
     'review-revision',
     'review-revision-delayed-pr',
     'review-limit',
@@ -297,6 +301,22 @@ function registerRecoveryCase(group, testCase) {
               after: 'Revision' + commits,
             });
         }
+        if (commits && scenario.startsWith('pre-review-')) {
+          const expected =
+            scenario === 'pre-review-ui-failure'
+              ? /e2e\/layout.spec.ts:42 locator/
+              : /src\/main.tsx:42 Property/;
+          assert.match(JSON.parse(body.input[0].content).failedCI, expected);
+          assert.equal(saved().recovery.preReviewRepairs, 1);
+          assert.equal(saved().recovery.ciRepairs, undefined);
+          assert.equal(saved().recovery.reviewRevisions, undefined);
+          assert.equal(reviewCalls, 0);
+          edits.push({
+            path: 'README.md',
+            before: 'Updated',
+            after: 'Revision1',
+          });
+        }
         if (commits && scenario === 'ci-repair') {
           assert.match(JSON.parse(body.input[0].content).failedCI, /locator/);
           assert.equal(saved().recovery.ciRepairs, 1);
@@ -489,6 +509,56 @@ function registerRecoveryCase(group, testCase) {
         head = body.sha;
         git(remote, 'branch', branch, head);
         return Response.json({}, { status: 201 });
+      }
+      if (path === '/actions/workflows/ci.yml/runs') {
+        assert.equal(options.headers.authorization, 'Bearer mock-actions');
+        assert.equal(searchParams.get('head_sha'), head);
+        const conclusion =
+          scenario === 'pre-review-cancelled' && !resumed
+            ? 'cancelled'
+            : scenario.startsWith('pre-review-') &&
+                scenario !== 'pre-review-cancelled' &&
+                (commits === 1 || scenario === 'pre-review-repair-limit')
+              ? 'failure'
+              : 'success';
+        return Response.json({
+          workflow_runs: [
+            {
+              id: commits,
+              run_attempt: 1,
+              head_sha: head,
+              pull_requests: [{ number: pr.number }],
+              status: 'completed',
+              conclusion,
+            },
+          ],
+        });
+      }
+      if (path === '/actions/runs/1/attempts/1/jobs') {
+        return Response.json({
+          jobs: [
+            {
+              id: 45,
+              name:
+                scenario === 'pre-review-ui-failure'
+                  ? 'UI test'
+                  : 'Test and build',
+              conclusion: 'failure',
+              steps: [],
+            },
+          ],
+        });
+      }
+      if (path === '/check-runs/45/annotations') {
+        const ui = scenario === 'pre-review-ui-failure';
+        return Response.json([
+          {
+            annotation_level: 'failure',
+            path: ui ? 'e2e/layout.spec.ts' : 'src/main.tsx',
+            start_line: 42,
+            message: ui ? 'locator failed' : 'Property does not exist',
+          },
+        ]);
       }
       if (path === '/pulls') {
         if (
@@ -720,6 +790,35 @@ function registerRecoveryCase(group, testCase) {
     )
       await assert.rejects(import(runner + '?first'));
     else await import(runner + '?first');
+    if (scenario === 'pre-review-cancelled') {
+      assert.equal(saved().status, 'waiting_ci');
+      assert.equal(reviewCalls, 0);
+      assert.equal(developmentCalls, 1);
+      process.env.GITHUB_RUN_ID = '2';
+      resumed = true;
+      await import(runner + '?retry-ci');
+      assert.equal(saved().status, 'ready');
+      assert.equal(reviewCalls, 1);
+      assert.equal(developmentCalls, 1);
+      return;
+    }
+    if (scenario.startsWith('pre-review-')) {
+      assert.equal(developmentCalls, 2);
+      assert.equal(commits, 2);
+      assert.equal(creations, 1);
+      assert.equal(saved().recovery.preReviewRepairs, 1);
+      if (scenario === 'pre-review-repair-limit') {
+        assert.equal(reviewCalls, 0);
+        assert.equal(saved().status, 'needs_human');
+        await import(runner + '?duplicate-ci');
+        assert.equal(developmentCalls, 2);
+      } else {
+        assert.equal(reviewCalls, 1);
+        assert.equal(saved().status, 'ready');
+        assert.equal(saved().reviews[0].head, head);
+      }
+      return;
+    }
     if (scenario.startsWith('review-service-')) {
       assert.equal(saved().status, 'ready');
       assert.equal(reviews, 1);
