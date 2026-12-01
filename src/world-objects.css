@@ -8,6 +8,12 @@
   align-content: start;
   padding: 14px clamp(12px, 4vw, 44px) 18px;
 }
+@media (max-width: 640px) {
+  .map-viewport {
+    /* The header already reserves room for the expanded bookmark's usage line. */
+    padding-block-start: 2px;
+  }
+}
 .kingdoms {
   width: 100%;
   margin-inline: auto;
@@ -28,11 +34,16 @@
   max-width: min(100%, 720px);
   padding: 25px clamp(22px, 5vw, 24px) 34px;
 }
+.kingdom-area:has(> .branch-roads .branch-bridge) {
+  /* Move only the wall; the bridge and facility rows keep their available width. */
+  --kingdom-wall-inset: 3px;
+}
 .kingdom-wall {
   position: absolute;
   inset: 0;
+  inset-inline-start: var(--kingdom-wall-inset, 0px);
   z-index: -1;
-  width: 100%;
+  width: calc(100% - 2 * var(--kingdom-wall-inset, 0px));
   height: 100%;
   pointer-events: none;
   transform-origin: center top;
