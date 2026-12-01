@@ -448,6 +448,60 @@ function courtyardLayout(area: Locator) {
   });
 }
 
+function moatSideClearance(area: Locator) {
+  return area.evaluate(async (node) => {
+    const bridge = node.querySelector<HTMLImageElement>('.branch-bridge');
+    const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+    const shape = wall?.querySelector<SVGPathElement>('defs path');
+    const matrix = wall?.getScreenCTM();
+    if (!bridge || !wall || !shape || !matrix)
+      throw new Error('해자 그림 또는 성벽 좌표를 찾지 못했습니다.');
+    await bridge.decode();
+
+    const rect = bridge.getBoundingClientRect();
+    const canvas = document.createElement('canvas');
+    const width = (canvas.width = Math.ceil(rect.width));
+    const height = (canvas.height = Math.ceil(rect.height));
+    const context = canvas.getContext('2d');
+    if (!context)
+      throw new Error('해자 그림의 투명 영역을 측정할 수 없습니다.');
+    context.drawImage(bridge, 0, 0, width, height);
+    const { data } = context.getImageData(0, 0, width, height);
+    const inverse = matrix.inverse();
+    const wallWidth = wall.viewBox.baseVal.width;
+    let left = Infinity;
+    let right = Infinity;
+    for (let y = 0; y < height; y++) {
+      const painted = Array.from({ length: width }, (_, x) => x).filter(
+        (x) => data[(y * width + x) * 4 + 3] >= 16,
+      );
+      if (!painted.length) continue;
+      const screenY = rect.top + ((y + 0.5) * rect.height) / height;
+      const first = new DOMPoint(
+        rect.left + (painted[0] * rect.width) / width,
+        screenY,
+      ).matrixTransform(inverse);
+      const last = new DOMPoint(
+        rect.left + ((painted[painted.length - 1] + 1) * rect.width) / width,
+        screenY,
+      ).matrixTransform(inverse);
+      let outside = 0;
+      let inside = wallWidth / 2;
+      for (let step = 0; step < 14; step++) {
+        const x = (outside + inside) / 2;
+        if (shape.isPointInFill(new DOMPoint(x, first.y))) inside = x;
+        else outside = x;
+      }
+      // The wall path is symmetric. Exclude the inner half of its 6px stroke.
+      left = Math.min(left, (first.x - inside - 3) * matrix.a);
+      right = Math.min(right, (wallWidth - inside - 3 - last.x) * matrix.a);
+    }
+    if (!Number.isFinite(left) || !Number.isFinite(right))
+      throw new Error('해자 그림의 양끝을 측정하지 못했습니다.');
+    return { left, right, size: [rect.width, rect.height] };
+  });
+}
+
 function expectClearCourtyard(
   layout: Awaited<ReturnType<typeof courtyardLayout>>,
 ) {
@@ -681,6 +735,24 @@ for (const width of [320, 390, 1280]) {
         if (mode === 'simple') await switchToSimple(page, touch);
         const art = await heritageArtGaps(area);
         const layout = await courtyardLayout(area);
+        if (mode === 'world') {
+          const after = await moatSideClearance(area);
+          const baseline = await page.addStyleTag({
+            content: '.kingdom-area { --kingdom-wall-inset: 0px !important; }',
+          });
+          const before = await moatSideClearance(area);
+          await baseline.evaluate((node) => node.parentNode?.removeChild(node));
+          await testInfo.attach(`${width}px: 해자 양끝과 성벽 사이 간격`, {
+            body: JSON.stringify({ before, after }, null, 2),
+            contentType: 'application/json',
+          });
+          expect(after.size).toEqual(before.size);
+          expect(after.left).toBeGreaterThan(0);
+          expect(after.right).toBeGreaterThan(0);
+          expect(Math.abs(after.left - after.right)).toBeLessThan(1.5);
+          expect(before.left - after.left).toBeGreaterThan(1);
+          expect(before.right - after.right).toBeGreaterThan(1);
+        }
         await testInfo.attach(`${width}px ${mode}: 성벽 안쪽 간격과 배치`, {
           body: JSON.stringify({ art, layout }, null, 2),
           contentType: 'application/json',
@@ -777,12 +849,30 @@ for (const width of [1280, 390, 320]) {
         const toolsBefore = await boxes(tools);
         const [wallBefore] = await boxes(wall);
         expect(await page.evaluate(() => window.scrollY)).toBe(0);
-        expect(wallBefore.y).toBeGreaterThanOrEqual(
-          Math.max(
-            headingBefore.y + headingBefore.height,
-            ...toolsBefore.map((tool) => tool.y + tool.height),
-          ),
+        const headerBottom = Math.max(
+          headingBefore.y + headingBefore.height,
+          ...toolsBefore.map((tool) => tool.y + tool.height),
         );
+        expect(wallBefore.y).toBeGreaterThanOrEqual(headerBottom);
+        if (mobile) {
+          const after = wallBefore.y - headerBottom;
+          const baseline = await page.addStyleTag({
+            content: '.map-viewport { padding-block-start: 14px; }',
+          });
+          const [legacyWall] = await boxes(wall);
+          const before = legacyWall.y - headerBottom;
+          await baseline.evaluate((node) => node.parentNode?.removeChild(node));
+          await testInfo.attach(
+            `${width}px ${mode}: 헤더와 첫 성벽 사이 간격`,
+            {
+              body: JSON.stringify({ before, after }, null, 2),
+              contentType: 'application/json',
+            },
+          );
+          expect(after).toBeGreaterThan(0);
+          expect(after / before).toBeGreaterThan(0.4);
+          expect(after / before).toBeLessThan(0.7);
+        }
 
         await page.evaluate(() => window.scrollTo(0, 220));
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(220);
