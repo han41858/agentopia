@@ -741,7 +741,7 @@ for (const width of [320, 390, 1280]) {
             content: '.kingdom-area { --kingdom-wall-inset: 0px !important; }',
           });
           const before = await moatSideClearance(area);
-          await baseline.evaluate((node) => node.remove());
+          await baseline.evaluate((node) => node.parentNode?.removeChild(node));
           await testInfo.attach(`${width}px: 해자 양끝과 성벽 사이 간격`, {
             body: JSON.stringify({ before, after }, null, 2),
             contentType: 'application/json',
@@ -861,7 +861,7 @@ for (const width of [1280, 390, 320]) {
           });
           const [legacyWall] = await boxes(wall);
           const before = legacyWall.y - headerBottom;
-          await baseline.evaluate((node) => node.remove());
+          await baseline.evaluate((node) => node.parentNode?.removeChild(node));
           await testInfo.attach(
             `${width}px ${mode}: 헤더와 첫 성벽 사이 간격`,
             {
