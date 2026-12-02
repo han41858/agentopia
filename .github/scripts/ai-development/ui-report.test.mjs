@@ -4,6 +4,7 @@ import {
   annotation,
   failureText,
   formatFailures,
+  repairTargets,
   summarizeFailures,
   uiFailures,
 } from './ui-report.mjs';
@@ -217,4 +218,91 @@ test('CI annotations escape workflow command syntax', () => {
     .replaceAll('%0D', '\r')
     .replaceAll('%25', '%');
   assert.equal(message, failureText({ ...failure, title: 'a, b: c' }));
+});
+
+// A CI report with retries: the flaky test comes first in file order.
+function mixedReport() {
+  const failed = (message, line) => ({
+    status: 'failed',
+    errors: [{ message, location: { file: `/work/e2e/layout.spec.ts`, line } }],
+  });
+  return {
+    suites: [
+      {
+        title: 'layout.spec.ts',
+        file: 'layout.spec.ts',
+        specs: [
+          {
+            title: '간헐적으로 늦는 글꼴',
+            file: 'layout.spec.ts',
+            line: 3,
+            tests: [
+              {
+                status: 'flaky',
+                results: [
+                  failed('Expected: 120\nReceived: 118', 5),
+                  { status: 'passed' },
+                ],
+              },
+            ],
+          },
+          {
+            title: '왕국 두 개를 나란히 배치',
+            file: 'layout.spec.ts',
+            line: 20,
+            tests: [
+              {
+                status: 'unexpected',
+                results: [
+                  failed('Expected: 407.75\nReceived: 69.59', 25),
+                  failed('Expected: 407.75\nReceived: 69.60', 25),
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test('tests that still fail after the retry come before flaky tests', () => {
+  const failures = uiFailures(mixedReport());
+  assert.deepEqual(
+    failures.map(({ title, flaky }) => [title, Boolean(flaky)]),
+    [
+      ['왕국 두 개를 나란히 배치', false],
+      ['간헐적으로 늦는 글꼴', true],
+    ],
+  );
+  // The retry's result is the one reported for a persistent failure.
+  assert.match(failures[0].message, /Received: 69\.60/);
+  const targets = repairTargets(failures);
+  assert.equal(targets.length, 1);
+  assert.equal(
+    formatFailures(targets),
+    'e2e/layout.spec.ts:25 왕국 두 개를 나란히 배치 — Expected: 407.75\nReceived: 69.60',
+  );
+  assert.match(
+    summarizeFailures(targets),
+    /^e2e\/layout\.spec\.ts:25 왕국 두 개를 나란히 배치/,
+  );
+  assert.match(
+    failureText(failures[1]),
+    /^간헐적으로 늦는 글꼴 — 재시도에서 통과한 flaky 테스트입니다\. 첫 실행 오류: Expected: 120/,
+  );
+});
+
+test('flaky tests become warning annotations, failures stay errors', () => {
+  const [failure, flaky] = uiFailures(mixedReport());
+  assert.ok(
+    annotation(failure).startsWith(
+      '::error file=e2e/layout.spec.ts,line=25,title=왕국',
+    ),
+  );
+  assert.ok(
+    annotation(flaky).startsWith(
+      '::warning file=e2e/layout.spec.ts,line=5,title=flaky · 간헐적으로 늦는 글꼴::',
+    ),
+  );
 });

@@ -16,6 +16,7 @@ UI_FILES = {
     ".github/workflows/ci.yml",
     ".github/scripts/ui_test_scope.py",
     ".github/scripts/ui_test_summary.py",
+    ".github/scripts/ai-development/ui-report.mjs",
 }
 NO_COMMIT = "0" * 40
 

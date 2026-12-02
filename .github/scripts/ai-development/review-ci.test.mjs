@@ -249,3 +249,73 @@ test('a layout measurement failure reaches the developer with values and attachm
     'e2e/layout.spec.ts:845 모바일에서 왕국 두 개를 나란히 배치 — Error: 왕국 너비 expect(received).toBeCloseTo(expected, precision) Expected: 407.75 Received: 69.59',
   );
 });
+
+test('flaky warnings from a retried CI run are not sent as repair targets', async () => {
+  const root = '/home/runner/work/agentopia/agentopia';
+  const result = (message, line) => ({
+    status: 'failed',
+    errors: [
+      { message, location: { file: `${root}/e2e/layout.spec.ts`, line } },
+    ],
+  });
+  const spec = (title, line, status, results) => ({
+    title,
+    file: 'layout.spec.ts',
+    line,
+    tests: [{ status, results }],
+  });
+  const failures = uiFailures(
+    {
+      suites: [
+        {
+          title: 'layout.spec.ts',
+          file: 'layout.spec.ts',
+          specs: [
+            spec('글꼴 대기', 3, 'flaky', [
+              result('Expected: 120\nReceived: 118', 5),
+              { status: 'passed' },
+            ]),
+            spec('왕국 배치', 20, 'unexpected', [
+              result('Expected: 407.75\nReceived: 69.59', 25),
+              result('Expected: 407.75\nReceived: 69.59', 25),
+            ]),
+          ],
+        },
+      ],
+    },
+    { root },
+  );
+  // GitHub stores ::warning as a warning annotation and ::error as a failure.
+  const annotations = failures.map((failure) => {
+    const [, level, properties, data] = /^::(\w+) ([^:]*)::(.*)$/.exec(
+      annotation(failure),
+    );
+    const field = (name) =>
+      decodeURIComponent(new RegExp(`${name}=([^,]*)`).exec(properties)[1]);
+    return {
+      annotation_level: level === 'error' ? 'failure' : level,
+      path: field('file'),
+      start_line: Number(field('line')),
+      message: decodeURIComponent(data),
+    };
+  });
+  // Put the flaky warning first to check the formatter does not depend on order.
+  annotations.reverse();
+  const [feedback, blocker, summary] = await reviewCIFeedback(
+    async (path) =>
+      path.includes('/jobs')
+        ? {
+            jobs: [
+              { id: 9, name: 'UI test', conclusion: 'failure', steps: [] },
+            ],
+          }
+        : annotations,
+    { id: 7, run_attempt: 1 },
+  );
+  assert.equal(blocker, null);
+  assert.equal(
+    feedback,
+    'e2e/layout.spec.ts:25 왕국 배치 — Expected: 407.75\nReceived: 69.59',
+  );
+  assert.ok(!feedback.includes('flaky') && !summary.includes('글꼴'));
+});

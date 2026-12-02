@@ -352,3 +352,61 @@ test(
     );
   },
 );
+
+test('the isolated check sends only tests that failed after the retry', async () => {
+  const failed = (message, line) => ({
+    status: 'failed',
+    errors: [{ message, location: { file: '/work/e2e/layout.spec.ts', line } }],
+  });
+  const report = {
+    stats: { expected: 1, unexpected: 1, flaky: 1 },
+    suites: [
+      {
+        title: 'layout.spec.ts',
+        file: 'layout.spec.ts',
+        specs: [
+          {
+            title: '글꼴 대기',
+            file: 'layout.spec.ts',
+            line: 3,
+            tests: [
+              {
+                status: 'flaky',
+                results: [failed('Received: 118', 5), { status: 'passed' }],
+              },
+            ],
+          },
+          {
+            title: '왕국 배치',
+            file: 'layout.spec.ts',
+            line: 20,
+            tests: [
+              {
+                status: 'unexpected',
+                results: [
+                  failed('Received: 69.59', 25),
+                  failed('Received: 69.59', 25),
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const { exec } = fakeDocker({
+    probe: () => ({ status: 0, stdout: probeOutput(), stderr: '' }),
+    types: () => ({ status: 0, stdout: '', stderr: '' }),
+    ui: () => ({ status: 1, stdout: JSON.stringify(report), stderr: '' }),
+  });
+  const result = await createChecker({ exec, environment }).check({
+    base: head,
+    head,
+    changes: [{ path: 'src/main.tsx', text: 'x' }],
+  });
+  assert.equal(
+    result.diagnostic,
+    'e2e/layout.spec.ts:25 왕국 배치 — Received: 69.59',
+  );
+  assert.equal(result.headline, result.diagnostic.replace('\n', ' '));
+});

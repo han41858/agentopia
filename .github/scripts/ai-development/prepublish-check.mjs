@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   formatFailures,
   plainText,
+  repairTargets,
   summarizeFailures,
   uiFailures,
 } from './ui-report.mjs';
@@ -257,7 +258,7 @@ export function createChecker({
             : 0;
           steps.push(total ? `UI 테스트 ${total}개` : 'UI 테스트');
           if (ui.status !== 0) {
-            const failures = report ? uiFailures(report) : [];
+            const failures = report ? repairTargets(uiFailures(report)) : [];
             return failure(
               started,
               steps,

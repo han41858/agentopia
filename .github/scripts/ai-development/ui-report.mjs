@@ -97,8 +97,13 @@ function measurements(result) {
   return notes.join('\n').slice(0, attachmentLimit.total);
 }
 
+/**
+ * Failed tests first, then run errors, then flaky tests (failed once, passed on retry).
+ * Flaky entries carry `flaky: true`; only `repairTargets` go to the developer.
+ */
 export function uiFailures(report, { root = '/work', testDir = 'e2e' } = {}) {
   const failures = [];
+  const flaky = [];
   for (const suite of report?.suites ?? []) {
     for (const { spec, titles } of specs(suite)) {
       for (const run of spec.tests ?? []) {
@@ -109,7 +114,8 @@ export function uiFailures(report, { root = '/work', testDir = 'e2e' } = {}) {
         if (!result) continue;
         const error = result.errors?.[0] ?? result.error;
         const [path, line] = location(error, spec, root, testDir);
-        failures.push({
+        (run.status === 'flaky' ? flaky : failures).push({
+          ...(run.status === 'flaky' ? { flaky: true } : {}),
           path,
           line: Number.isSafeInteger(line) && line > 0 ? line : 1,
           title: plainText([...titles, spec.title].join(' › '), 200).replace(
@@ -134,12 +140,17 @@ export function uiFailures(report, { root = '/work', testDir = 'e2e' } = {}) {
       attachments: '',
     });
   }
-  return failures;
+  return [...failures, ...flaky];
+}
+
+/** Failures the developer should fix; flaky tests passed on retry and are excluded. */
+export function repairTargets(failures) {
+  return failures.filter((failure) => !failure.flaky);
 }
 
 /** The text after `path:line`, bounded so CI annotations keep the attachments. */
-export function failureText({ title, message, attachments = '' }) {
-  const text = `${title} — ${message}`;
+export function failureText({ title, message, attachments = '', flaky }) {
+  const text = `${title} — ${flaky ? `재시도에서 통과한 flaky 테스트입니다. 첫 실행 오류: ` : ''}${message}`;
   if (!attachments) return text.slice(0, 1150);
   return `${text.slice(0, 1150 - attachments.length - 1)}\n${attachments}`;
 }
@@ -172,13 +183,16 @@ const escapeData = (value) =>
 const escapeProperty = (value) =>
   escapeData(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
 
-/** A GitHub workflow command that CI turns into a failure annotation. */
+/**
+ * A GitHub workflow command for CI. Flaky tests become warnings, which the
+ * completion and pre-review stages do not pass to the developer.
+ */
 export function annotation(failure) {
   const properties = [
     ...(failure.path ? [`file=${failure.path}`, `line=${failure.line}`] : []),
-    `title=${failure.title}`,
+    `title=${failure.flaky ? `flaky · ${failure.title}` : failure.title}`,
   ];
-  return `::error ${properties
+  return `::${failure.flaky ? 'warning' : 'error'} ${properties
     .map((property) => {
       const [key, ...value] = property.split('=');
       return `${key}=${escapeProperty(value.join('='))}`;
@@ -186,7 +200,7 @@ export function annotation(failure) {
     .join(',')}::${escapeData(failureText(failure))}`;
 }
 
-// CI: `node ui-report.mjs test-results/report.json` annotates up to 10 failed tests.
+// CI: `node ui-report.mjs test-results/results.json` annotates up to 10 failed and 10 flaky tests.
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
@@ -197,10 +211,13 @@ if (
   } catch {
     console.log('::warning::UI 테스트 JSON 결과를 읽지 못했습니다.');
   }
-  if (report)
-    for (const failure of uiFailures(report, { root: process.cwd() }).slice(
-      0,
-      10,
-    ))
+  if (report) {
+    const failures = uiFailures(report, { root: process.cwd() });
+    const targets = repairTargets(failures);
+    for (const failure of [
+      ...targets.slice(0, 10),
+      ...failures.filter((failure) => failure.flaky).slice(0, 10),
+    ])
       console.log(annotation(failure));
+  }
 }
