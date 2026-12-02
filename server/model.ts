@@ -389,6 +389,97 @@ function roleProgress({ comment }: StateRecord): RoleProgress[] {
   return records;
 }
 
+function attemptRoleProgress(
+  { state, comment }: StateRecord,
+  slug: string,
+): RoleProgress[] | undefined {
+  const sections = (comment.body ?? '').split(
+    /(?=^[ \t]*(?:#{1,6}[ \t]+|<summary>|\*\*(?=[^\r\n]*\*\*)))/gm,
+  );
+  const executionHeading =
+    /^[ \t]*(?:#{1,6}[ \t]+|<summary>|\*\*)[^\r\n]*(?:실행|Actions|\bRun\b|\d+\s*차)/i;
+  const attemptLink =
+    /(?:^|[ \t(<])https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)\/attempts\/(\d+)(?=[)\s>]|$)/gm;
+  const firstExecution = sections.findIndex((section) =>
+    executionHeading.test(section),
+  );
+  if (firstExecution < 0) return;
+
+  const blocks = sections.slice(firstExecution).flatMap((section) => {
+    if (!executionHeading.test(section)) return [];
+    const links = [...section.matchAll(attemptLink)];
+    return links.length ? [{ section, links }] : [];
+  });
+  if (!blocks.length) return;
+  const matching = blocks.filter(({ links }) =>
+    links.every(
+      ([, repository, runId, attempt]) =>
+        repository.toLowerCase() === slug.toLowerCase() &&
+        Number(runId) === state.runId &&
+        Number(attempt) === (state.attempt ?? 1),
+    ),
+  );
+  if (!matching.length) return [];
+
+  const records: RoleProgress[] = [];
+  // The summary describes the checkpoint, not one of the older execution logs.
+  // Only accept it when the comment also contains this checkpoint's attempt.
+  const status = state.status;
+  if (status === 'developing' || status === 'revising') {
+    const summary = [
+      ...sections.slice(0, firstExecution),
+      ...matching.map(({ section }) => section),
+    ]
+      .join('')
+      .split(/\r?\n/);
+    for (const line of summary) {
+      const candidate =
+        /^(?:>\s*)?(?:[-*]\s+)?(?:(?:\*\*[^*]+\*\*|현재 상태|사유|요약|개발 중|수정 중)\s*[:·]?\s*)?(Codex|Claude) 개발 후보 \d+회차입니다\.$/.exec(
+          line.trim(),
+        );
+      if (candidate)
+        records.push({
+          status,
+          agent: candidate[1] === 'Codex' ? 'codex' : 'claude',
+          role: 'develop',
+        });
+    }
+  }
+
+  for (const { section } of matching) {
+    for (const line of section.split(/\r?\n/)) {
+      const entry =
+        /^- (?:\d{2}:\d{2}(?::\d{2})?\s+(?:·\s+)?)?(?:\*\*)?(개발 중|(?:추가 )?수정 중|리뷰 중)(?:\*\*)? · (.+)$/.exec(
+          line.trim(),
+        );
+      if (!entry) continue;
+      const [, label, message] = entry;
+      if (label === '리뷰 중') {
+        const review =
+          /^PR #\d+의 현재 HEAD를 (Codex|Claude)가 검토합니다\.$/.exec(message);
+        if (review)
+          records.push({
+            status: 'reviewing',
+            agent: review[1] === 'Codex' ? 'codex' : 'claude',
+            role: 'review',
+          });
+      } else {
+        const development =
+          /^(Codex|Claude) 개발 (?:후보 )?\d+(?:\/\d+)?회차입니다\.$/.exec(
+            message,
+          );
+        if (development)
+          records.push({
+            status: label === '개발 중' ? 'developing' : 'revising',
+            agent: development[1] === 'Codex' ? 'codex' : 'claude',
+            role: 'develop',
+          });
+      }
+    }
+  }
+  return records;
+}
+
 function progressBelongsToAttempt(record: StateRecord, run: Run) {
   if (!stateMatchesRun(record.state, run)) return false;
   const started = Date.parse(run.run_started_at ?? '');
@@ -957,9 +1048,14 @@ export function makeQuests(
       run?.status === 'in_progress' &&
       run.conclusion !== 'skipped';
     const running = automationRunning && matchingRun;
-    const progress = record ? roleProgress(record) : [];
+    const attemptProgress = record && attemptRoleProgress(record, region.slug);
+    const progress = attemptProgress ?? (record ? roleProgress(record) : []);
     const currentProgress =
-      record && run && progressBelongsToAttempt(record, run)
+      record &&
+      run &&
+      (attemptProgress
+        ? stateMatchesRun(record.state, run)
+        : progressBelongsToAttempt(record, run))
         ? progress.findLast((entry) => entry.status === state?.status)
         : undefined;
     const assignedDeveloper =
