@@ -185,6 +185,18 @@ test.describe('왕국 기본 표시', () => {
 
       quest = {
         ...quest,
+        stage: 'reviewing',
+        adventurers: [developers, { ...reviewers, active: 'review' }],
+      };
+      await page.reload();
+      await expect(marker).toHaveAccessibleName(
+        /Codex · 대기 · Claude · 리뷰 중/,
+      );
+      await expect(moving).toHaveCount(1);
+      await expect(moving).toHaveClass(/claude active review/);
+
+      quest = {
+        ...quest,
         stage: 'returned',
         adventurers: [developers],
       };
