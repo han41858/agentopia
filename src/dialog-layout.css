@@ -196,10 +196,9 @@
 .issue-dialog .dialog-heading {
   display: grid;
   grid-template-areas: 'number status . activity close';
-  grid-template-columns: max-content max-content minmax(
-      0,
-      1fr
-    ) max-content max-content;
+  grid-template-columns:
+    max-content max-content minmax(0, 1fr)
+    max-content max-content;
 }
 .issue-dialog .dialog-heading > h2 {
   grid-area: number;
