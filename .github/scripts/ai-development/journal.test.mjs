@@ -231,3 +231,50 @@ test('a legacy omission notice continues without inventing earlier counts', () =
   );
   assert.doesNotMatch(next, /생략된 /);
 });
+
+test('a run reduced to its heading keeps event counts without repeating them', () => {
+  const first = { runId: 60, attempt: 1, status: 'reviewing', reason: '검토' };
+  let body = progressBody({
+    state: first,
+    event: { key: 'resume', text: '수동 재개', type: 'manual_resume' },
+  });
+  let n = 0;
+  while (!body.includes('<!-- history-full')) {
+    body = progressBody({
+      body,
+      state: first,
+      event: { key: `p${n++}`, text: '진행', type: 'progress' },
+    });
+    assert.ok(body.length <= 65536);
+  }
+  const full = /^세부 기록 생략: (.*) <!-- history-full:(\S*) -->$/m.exec(body);
+  assert.equal(full[1], `진행 ${n}, 수동 재개 1`);
+  assert.equal(full[2], `progress=${n},manual_resume=1`);
+  // Redelivered and later events of the reduced run do not change the counts.
+  for (const key of ['resume', `p${n - 1}`, 'later'])
+    assert.equal(
+      progressBody({
+        body,
+        state: first,
+        event: { key, text: '수동 재개', type: 'manual_resume' },
+      }),
+      body,
+    );
+  // When the reduced run is omitted, its counts move into the summary line.
+  const second = { ...first, runId: 61 };
+  for (let k = 0; k < 80; k++)
+    body = progressBody({
+      body,
+      state: second,
+      event: { key: `s${k}`, text: `${k} ${'&'.repeat(895)}` },
+    });
+  assert.ok(body.length <= 65536);
+  assert.doesNotMatch(body, /history-full/);
+  assert.match(
+    body,
+    new RegExp(
+      `^생략된 1차: 진행 ${n}, 수동 재개 1 <!-- omitted:1-1:progress=${n},manual_resume=1 -->$`,
+      'm',
+    ),
+  );
+});
