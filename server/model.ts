@@ -290,6 +290,7 @@ const automationStages: Record<string, Stage> = {
 
 export function runIssue(run: Run) {
   if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
+  // Completion and sync runs do not assign a developer or reviewer.
   const match =
     /^AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue) #(\d+)$/.exec(
       run.display_title,
@@ -478,9 +479,11 @@ function attemptRoleProgress(
     if (
       earlier &&
       (!pullNumber ||
-        !section.includes(
-          `[PR #${pullNumber}](https://github.com/${slug}/pull/${pullNumber})`,
-        ))
+        !section
+          .toLowerCase()
+          .includes(
+            `[pr #${pullNumber}](https://github.com/${slug.toLowerCase()}/pull/${pullNumber})`,
+          ))
     )
       continue;
     for (const line of section.split(/\r?\n/)) {

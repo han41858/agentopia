@@ -2247,6 +2247,13 @@ test('Money Flow keeps Codex on a linked PR after development gives way to a rev
   const codex = { agent: 'codex', roles: ['develop'] };
   assert.deepEqual(quests[0].adventurers, [codex]);
   assert.deepEqual(
+    observe({
+      ...state,
+      body: state.body.replaceAll(region.slug, 'Han41858/Money-Flow'),
+    })[0].adventurers,
+    [codex],
+  );
+  assert.deepEqual(
     makeForges(region, [work], [active], new Map(), quests)[0].adventurers,
     [codex],
   );

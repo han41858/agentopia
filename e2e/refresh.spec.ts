@@ -437,36 +437,58 @@ test.describe('모바일 책갈피의 갱신', () => {
   });
 });
 
-test('PR 리뷰가 재개되면 캐릭터도 다시 움직인다', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await openWorld(page);
-  const report = structuredClone(alphaReport);
-  const pull = report.forges!.find((item) => item.number === 11)!;
-  await page.route('**/api/github?**', async (route) => {
-    if (new URL(route.request().url()).searchParams.has('refresh'))
-      await route.fulfill({ json: report });
-    else await route.fallback();
+for (const [developer, reviewer] of [
+  ['codex', 'claude'],
+  ['claude', 'codex'],
+] as const) {
+  test(`PR 리뷰가 재개되면 캐릭터도 다시 움직인다 (${developer} 개발)`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    await mockGitHub(page);
+    await seedSettings(page, [alpha]);
+    const report = structuredClone(alphaReport);
+    const pull = report.forges!.find((item) => item.number === 11)!;
+    pull.adventurers = [];
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('repo') === alpha && params.has('branches'))
+        await route.fulfill({ json: report });
+      else await route.fallback();
+    });
+    await page.goto('/');
+    await settled(page);
+    const marker = page.getByRole('button', { name: /PR #11/ });
+    pull.automationParticipated = true;
+    for (const reviewing of [true, false, true]) {
+      const avatar = marker.locator(`.${reviewer} .adventurer-avatar`);
+      pull.stage = reviewing ? 'reviewing' : 'idle';
+      pull.adventurers = [
+        {
+          agent: reviewer,
+          roles: ['review'],
+          active: reviewing ? 'review' : undefined,
+        },
+        { agent: developer, roles: ['develop'] },
+      ];
+      await page.getByRole('button', { name: '새로 고침' }).click();
+      const party = marker.locator('.adventurer-party > .adventurer');
+      await expect(party).toHaveCount(3);
+      await expect(party.nth(0).locator('.resting-party-leader')).toHaveCount(
+        1,
+      );
+      await expect(party.nth(1).locator(`.${developer}`)).toHaveCount(1);
+      await expect(party.nth(2).locator(`.${reviewer}`)).toHaveCount(1);
+      await expect(avatar).toHaveCSS(
+        'animation-name',
+        reviewing ? 'review-nod' : 'none',
+      );
+      if (reviewing)
+        await expect(avatar).toHaveCSS('animation-iteration-count', 'infinite');
+    }
   });
-  const marker = page.getByRole('button', { name: /PR #11/ });
-  const avatar = marker.locator('.claude .adventurer-avatar');
-  for (const reviewing of [true, false, true]) {
-    pull.stage = reviewing ? 'reviewing' : 'idle';
-    pull.adventurers = [
-      {
-        agent: 'claude',
-        roles: ['review'],
-        active: reviewing ? 'review' : undefined,
-      },
-    ];
-    await page.getByRole('button', { name: '새로 고침' }).click();
-    await expect(avatar).toHaveCSS(
-      'animation-name',
-      reviewing ? 'review-nod' : 'none',
-    );
-    if (reviewing)
-      await expect(avatar).toHaveCSS('animation-iteration-count', 'infinite');
-  }
-});
+}
 
 test('PR 없는 이슈에도 다음 갱신에서 작업 중인 담당자가 나타난다', async ({
   page,
