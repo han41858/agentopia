@@ -882,3 +882,78 @@ test('development timeout is distinguishable from an unclassified transport fail
     (error) => error.requestTimedOut === true,
   );
 });
+
+for (const agent of ['codex', 'claude']) {
+  for (const outcome of ['repaired', 'limit']) {
+    test(`${agent} returns isolated check failures to the same conversation: ${outcome}`, async () => {
+      let calls = 0;
+      let checks = 0;
+      const diagnostic =
+        "e2e/layout.spec.ts:7 타입 검사 — TS2339: Property 'remove' does not exist on type 'Node'.";
+      const models = createModels({
+        keys: { [agent]: 'mock' },
+        modelNames: { [agent]: 'mock' },
+        log: () => {},
+        request: async (_, options) => {
+          calls++;
+          const body = JSON.parse(options.body);
+          if (calls > 1) {
+            const history = agent === 'codex' ? body.input : body.messages;
+            const note = history.at(-1).content;
+            const text = typeof note === 'string' ? note : note[0].text;
+            assert.match(text, /게시 전 격리 검사\(타입 검사\)/);
+            assert.ok(text.includes(JSON.stringify(diagnostic)));
+          }
+          const text = JSON.stringify({
+            status: 'completed',
+            title: '🐛 화면: 테스트 수정',
+            summary: '테스트를 수정했습니다.',
+            edits: [
+              { path: 'e2e/layout.spec.ts', before: 'A', after: `B${calls}` },
+            ],
+          });
+          return Response.json(
+            agent === 'codex'
+              ? {
+                  status: 'completed',
+                  output: [
+                    {
+                      type: 'message',
+                      content: [{ type: 'output_text', text }],
+                    },
+                  ],
+                }
+              : { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+          );
+        },
+      });
+      const result = await models.run({
+        agent,
+        mode: 'development',
+        instructions: 'Develop',
+        context: 'Test',
+        prepareChanges: (edits) =>
+          edits.map(({ path, after }) => ({ path, text: after })),
+        checkChanges: async () => {
+          checks++;
+          return outcome === 'repaired' && checks === 2
+            ? null
+            : { summary: '타입 검사', diagnostic, headline: diagnostic };
+        },
+      });
+      if (outcome === 'repaired') {
+        assert.equal(result.status, 'completed');
+        assert.deepEqual(result.changes, [
+          { path: 'e2e/layout.spec.ts', text: 'B2' },
+        ]);
+        assert.equal(calls, 2);
+      } else {
+        assert.equal(result.status, 'needs_human');
+        assert.deepEqual(result.edits, []);
+        assert.match(result.summary, /수정 2\/2회.*TS2339/);
+        assert.equal(calls, 1 + config.limits.prepublishRepairs);
+        assert.equal(checks, calls);
+      }
+    });
+  }
+}
