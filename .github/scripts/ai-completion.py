@@ -96,6 +96,18 @@ def format_ci_feedback(ci, jobs, read_annotations):
     return None, f"자동 수정할 위치를 확인할 수 없습니다. 실패한 검사: {label} ({link})"
 
 
+def feedback_summary(feedback):
+    """One sanitized line for the progress comment: the first diagnostic and the count of others."""
+    if not feedback:
+        return ""
+    # Each diagnostic starts with a source path and line; messages and attachments follow it.
+    items = re.split(r"\n(?=(?:e2e|src|server|api)/\S+:\d+ )", feedback)
+    first = items[0].split("\n측정 첨부 ", 1)[0]
+    first = re.sub(r"https?://\S*", " ", first, flags=re.IGNORECASE)
+    first = " ".join(re.sub(r"[<>&@`\[\]\\]", " ", first).split())[:240]
+    return f"{first} 외 {len(items) - 1}건" if len(items) > 1 else first
+
+
 def request_recovery(issue, state, feedback=None, blocker=None, ci=None):
     if not state.get("recovery"):
         raise RuntimeError("Legacy review has no publication checkpoint. Human confirmation required.")
@@ -201,7 +213,7 @@ def complete(issue, run_id):
                 if ci["conclusion"] == "failure" and state.get("recovery"):
                     feedback, blocker = ci_feedback(ci)
                     record_event(issue, state, number, f"ci:{ci['id']}/{ci['run_attempt']}",
-                                 f"CI 실패 · {blocker or feedback}", ci=ci)
+                                 f"CI 실패 · {blocker or feedback_summary(feedback)}", ci=ci)
                     request_recovery(issue, state, feedback, blocker, ci)
                     return
                 if ci["conclusion"] in {"cancelled", "timed_out", "stale"}:
@@ -307,10 +319,11 @@ if __name__ == "__main__":
             report_interruption(int(os.environ["AI_ISSUE"]), int(os.environ["GITHUB_RUN_ID"]))
         elif sys.argv[1:] == ["--format-ci-feedback"]:
             data = json.load(sys.stdin)
-            print(json.dumps(format_ci_feedback(
+            feedback, blocker = format_ci_feedback(
                 data["ci"], data["jobs"],
                 lambda job: data["annotations"].get(str(job["id"]), []),
-            )))
+            )
+            print(json.dumps([feedback, blocker, feedback_summary(feedback)]))
         else:
             main()
     except RuntimeError as error:

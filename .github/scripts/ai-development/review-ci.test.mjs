@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { waitForReviewCI } from './review-ci.mjs';
+import { reviewCIFeedback, waitForReviewCI } from './review-ci.mjs';
+import { annotation, uiFailures } from './ui-report.mjs';
 
 test('review CI ignores an older HEAD and a different PR', async () => {
   const result = await waitForReviewCI({
@@ -156,5 +157,95 @@ test('review CI does not retry permission errors', async () => {
       pause: async () => assert.fail('permission errors are not retried'),
     }),
     { status: 403 },
+  );
+});
+
+test('a layout measurement failure reaches the developer with values and attachments', async () => {
+  const root = '/home/runner/work/agentopia/agentopia';
+  const [failure] = uiFailures(
+    {
+      suites: [
+        {
+          title: 'layout.spec.ts',
+          file: 'layout.spec.ts',
+          specs: [
+            {
+              title: '모바일에서 왕국 두 개를 나란히 배치',
+              file: 'layout.spec.ts',
+              line: 830,
+              tests: [
+                {
+                  status: 'unexpected',
+                  results: [
+                    {
+                      status: 'failed',
+                      errors: [
+                        {
+                          message:
+                            'Error: 왕국 너비\n\nexpect(received).toBeCloseTo(expected, precision)\n\nExpected: 407.75\nReceived: 69.59',
+                          location: {
+                            file: `${root}/e2e/layout.spec.ts`,
+                            line: 845,
+                          },
+                        },
+                      ],
+                      attachments: [
+                        {
+                          name: '390px world: 왕국 두 개의 배치',
+                          contentType: 'application/json',
+                          body: Buffer.from(
+                            JSON.stringify({ left: 12, width: 69.59 }),
+                          ).toString('base64'),
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    { root },
+  );
+  // GitHub turns the CI workflow command into a check annotation.
+  const command = annotation(failure);
+  const [, properties, data] = /^::error ([^:]*)::(.*)$/.exec(command);
+  const field = (name) =>
+    decodeURIComponent(new RegExp(`${name}=([^,]*)`).exec(properties)[1]);
+  const unescape = (value) =>
+    value
+      .replaceAll('%0A', '\n')
+      .replaceAll('%0D', '\r')
+      .replaceAll('%25', '%');
+  const annotations = [
+    {
+      annotation_level: 'failure',
+      path: field('file'),
+      start_line: Number(field('line')),
+      title: unescape(field('title')),
+      message: unescape(data),
+    },
+  ];
+  const [feedback, blocker, summary] = await reviewCIFeedback(
+    async (path) =>
+      path.includes('/jobs')
+        ? {
+            jobs: [
+              { id: 9, name: 'UI test', conclusion: 'failure', steps: [] },
+            ],
+          }
+        : annotations,
+    { id: 7, run_attempt: 1 },
+  );
+  assert.equal(blocker, null);
+  assert.equal(
+    feedback,
+    'e2e/layout.spec.ts:845 모바일에서 왕국 두 개를 나란히 배치 — Error: 왕국 너비\n\nexpect(received).toBeCloseTo(expected, precision)\n\nExpected: 407.75\nReceived: 69.59\n측정 첨부 「390px world: 왕국 두 개의 배치」: {"left":12,"width":69.59}',
+  );
+  assert.equal(
+    summary,
+    'e2e/layout.spec.ts:845 모바일에서 왕국 두 개를 나란히 배치 — Error: 왕국 너비 expect(received).toBeCloseTo(expected, precision) Expected: 407.75 Received: 69.59',
   );
 });

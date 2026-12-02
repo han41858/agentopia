@@ -57,8 +57,14 @@ jobs:
         run: npm ci --ignore-scripts
       - if: steps.scope.outputs.run == 'true'
         run: npx playwright install --with-deps --only-shell chromium
+      # 실패 주석은 아래 단계가 JSON 결과에서 단언·기대값·측정 첨부를 담아 만듭니다.
       - if: steps.scope.outputs.run == 'true'
-        run: npm run test:ui
+        run: npm run test:ui -- --reporter=list,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/report.json
+      - name: Annotate failed UI tests
+        if: failure() && steps.scope.outputs.run == 'true'
+        run: node .github/scripts/ai-development/ui-report.mjs test-results/report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

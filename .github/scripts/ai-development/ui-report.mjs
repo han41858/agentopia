@@ -1,6 +1,9 @@
 // Turns a Playwright JSON report into bounded `path:line message` diagnostics.
 // Report text comes from the checked code, so it is treated as untrusted data.
 
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
 const sourcePath = /^(?:e2e|src|server|api)\/(?:[\w.-]+\/)*[\w.-]+$/;
 
 export function plainText(value, limit) {
@@ -51,6 +54,49 @@ function* specs(suite, titles = []) {
   for (const child of suite.suites ?? []) yield* specs(child, path);
 }
 
+// Measurement attachments (`testInfo.attach` JSON bodies) are bounded and never block the diagnostic.
+const attachmentLimit = {
+  count: 2,
+  encoded: 256 * 1024,
+  value: 250,
+  total: 500,
+};
+
+function measurements(result) {
+  const notes = [];
+  for (const attachment of result.attachments ?? []) {
+    if (notes.length >= attachmentLimit.count) break;
+    if (!/^application\/json\b/i.test(String(attachment?.contentType ?? '')))
+      continue;
+    const label =
+      plainText(attachment.name, 80).replace(/\s+/g, ' ').trim() || '측정값';
+    const body = attachment.body;
+    if (typeof body !== 'string') continue;
+    if (body.length > attachmentLimit.encoded) {
+      notes.push(`측정 첨부 「${label}」: 크기 초과로 생략`);
+      continue;
+    }
+    let value;
+    try {
+      value = JSON.stringify(
+        JSON.parse(Buffer.from(body, 'base64').toString('utf8')),
+      );
+    } catch {
+      notes.push(`측정 첨부 「${label}」: JSON 형식이 아니어서 생략`);
+      continue;
+    }
+    value = plainText(value, 200_000);
+    notes.push(
+      `측정 첨부 「${label}」: ${
+        value.length > attachmentLimit.value
+          ? `${value.slice(0, attachmentLimit.value)} …(${value.length}자 중 앞부분)`
+          : value
+      }`,
+    );
+  }
+  return notes.join('\n').slice(0, attachmentLimit.total);
+}
+
 export function uiFailures(report, { root = '/work', testDir = 'e2e' } = {}) {
   const failures = [];
   for (const suite of report?.suites ?? []) {
@@ -66,10 +112,14 @@ export function uiFailures(report, { root = '/work', testDir = 'e2e' } = {}) {
         failures.push({
           path,
           line: Number.isSafeInteger(line) && line > 0 ? line : 1,
-          title: plainText([...titles, spec.title].join(' › '), 200),
+          title: plainText([...titles, spec.title].join(' › '), 200).replace(
+            /\s+/g,
+            ' ',
+          ),
           message:
             errorMessage(error) ||
             `테스트 결과: ${plainText(result.status, 40)}`,
+          attachments: measurements(result),
         });
       }
     }
@@ -81,16 +131,76 @@ export function uiFailures(report, { root = '/work', testDir = 'e2e' } = {}) {
       line: path ? error.location.line : 0,
       title: 'Playwright 실행',
       message: errorMessage(error) || 'Playwright 실행 오류',
+      attachments: '',
     });
   }
   return failures;
 }
 
+/** The text after `path:line`, bounded so CI annotations keep the attachments. */
+export function failureText({ title, message, attachments = '' }) {
+  const text = `${title} — ${message}`;
+  if (!attachments) return text.slice(0, 1150);
+  return `${text.slice(0, 1150 - attachments.length - 1)}\n${attachments}`;
+}
+
 export function formatFailures(failures, limit = 4000) {
   return failures
-    .map(({ path, line, title, message }) =>
-      `${path ? `${path}:${line} ` : ''}${title} — ${message}`.slice(0, 1200),
+    .map(
+      (failure) =>
+        `${failure.path ? `${failure.path}:${failure.line} ` : ''}${failureText(failure)}`,
     )
     .join('\n')
     .slice(0, limit);
+}
+
+// One sanitized line for the progress comment, matching the completion stage's CI summary.
+export function summarizeFailures(failures) {
+  if (!failures.length) return '';
+  const [first] = formatFailures(failures.slice(0, 1)).split(/\n측정 첨부 /, 1);
+  const line = first
+    .replace(/https?:\/\/\S*/gi, ' ')
+    .replace(/[<>&@`[\]\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  return failures.length > 1 ? `${line} 외 ${failures.length - 1}건` : line;
+}
+
+const escapeData = (value) =>
+  value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+const escapeProperty = (value) =>
+  escapeData(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
+
+/** A GitHub workflow command that CI turns into a failure annotation. */
+export function annotation(failure) {
+  const properties = [
+    ...(failure.path ? [`file=${failure.path}`, `line=${failure.line}`] : []),
+    `title=${failure.title}`,
+  ];
+  return `::error ${properties
+    .map((property) => {
+      const [key, ...value] = property.split('=');
+      return `${key}=${escapeProperty(value.join('='))}`;
+    })
+    .join(',')}::${escapeData(failureText(failure))}`;
+}
+
+// CI: `node ui-report.mjs test-results/report.json` annotates up to 10 failed tests.
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  let report;
+  try {
+    report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  } catch {
+    console.log('::warning::UI 테스트 JSON 결과를 읽지 못했습니다.');
+  }
+  if (report)
+    for (const failure of uiFailures(report, { root: process.cwd() }).slice(
+      0,
+      10,
+    ))
+      console.log(annotation(failure));
 }

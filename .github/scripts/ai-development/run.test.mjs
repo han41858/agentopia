@@ -368,7 +368,14 @@ function registerRecoveryCase(group, testCase) {
             scenario === 'pre-review-ui-failure'
               ? /e2e\/layout.spec.ts:42 locator/
               : /src\/main.tsx:42 Property/;
-          assert.match(JSON.parse(body.input[0].content).failedCI, expected);
+          const { failedCI } = JSON.parse(body.input[0].content);
+          assert.match(failedCI, expected);
+          if (scenario === 'pre-review-ui-failure')
+            assert.ok(
+              failedCI.endsWith(
+                'Expected: 407.75\nReceived: 69.59\n측정 첨부 「배치」: {"width":69.59}',
+              ),
+            );
           assert.equal(saved().recovery.preReviewRepairs, 1);
           assert.equal(saved().recovery.ciRepairs, undefined);
           assert.equal(saved().recovery.reviewRevisions, undefined);
@@ -671,7 +678,9 @@ function registerRecoveryCase(group, testCase) {
             annotation_level: 'failure',
             path: ui ? 'e2e/layout.spec.ts' : 'src/main.tsx',
             start_line: 42,
-            message: ui ? 'locator failed' : 'Property does not exist',
+            message: ui
+              ? 'locator failed\nExpected: 407.75\nReceived: 69.59\n측정 첨부 「배치」: {"width":69.59}'
+              : 'Property does not exist',
           },
         ]);
       }
@@ -1106,6 +1115,14 @@ function registerRecoveryCase(group, testCase) {
       return;
     }
     if (scenario.startsWith('pre-review-')) {
+      // The progress journal names the failed test and location in one line.
+      assert.match(
+        last,
+        scenario === 'pre-review-ui-failure'
+          ? /리뷰 전 검사 실패 · e2e\/layout\.spec\.ts:42 locator failed Expected: 407\.75 Received: 69\.59 · 자동 수정 예정/
+          : /리뷰 전 검사 실패 · src\/main\.tsx:42 Property does not exist · 자동 수정 예정/,
+      );
+      assert.ok(!last.includes('측정 첨부'));
       assert.equal(developmentCalls, 2);
       assert.equal(commits, 2);
       assert.equal(creations, 1);
@@ -1113,7 +1130,10 @@ function registerRecoveryCase(group, testCase) {
       if (scenario === 'pre-review-repair-limit') {
         assert.equal(reviewCalls, 0);
         assert.equal(saved().status, 'needs_human');
-        assert.match(saved().reason, /리뷰 전 자동 수정 한도/);
+        assert.match(
+          saved().reason,
+          /^리뷰 전 자동 수정 한도\(1회\)에 도달했습니다\. src\/main\.tsx:42 Property does not exist · /,
+        );
         await import(runner + '?duplicate-ci');
         assert.equal(developmentCalls, 2);
       } else {

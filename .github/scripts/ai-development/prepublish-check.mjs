@@ -12,7 +12,12 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatFailures, plainText, uiFailures } from './ui-report.mjs';
+import {
+  formatFailures,
+  plainText,
+  summarizeFailures,
+  uiFailures,
+} from './ui-report.mjs';
 
 // Must match @playwright/test in package-lock.json (checked by the tests).
 export const checkImage =
@@ -283,13 +288,12 @@ export function createChecker({
   };
 
   function failure(started, steps, failures) {
-    const first = failures[0];
     return {
       ok: false,
       durationMs: Math.round(now() - started),
       summary: steps.join('·'),
       diagnostic: formatFailures(failures),
-      headline: formatFailures([first]).split('\n', 1)[0].slice(0, 300),
+      headline: summarizeFailures(failures),
     };
   }
 }
