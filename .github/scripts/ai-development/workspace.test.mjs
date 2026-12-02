@@ -72,6 +72,60 @@ test('rejects stale edits and file/directory collisions', () => {
   );
 });
 
+test('reports independent edit conflicts and skips dependent edits without applying any changes', () => {
+  const left = 'src/left.ts';
+  const right = 'src/right.ts';
+  const unaffected = 'src/unaffected.ts';
+  const originals = new Map([
+    [left, 'private-left'],
+    [right, 'private-right private-right'],
+    [unaffected, 'value'],
+  ]);
+  const work = {
+    files: new Map([...originals.keys()].map((path) => [path, '100644'])),
+    read: (path) => originals.get(path),
+  };
+  const edits = [
+    { path: left, before: 'missing', after: 'new' },
+    { path: left, before: 'private-left', after: 'later' },
+    { path: right, before: 'private-right', after: 'new' },
+    { path: unaffected, before: 'value', after: 'changed' },
+  ];
+  assert.throws(
+    () => resolveEdits(edits, work),
+    (error) => {
+      assert.match(
+        error.message,
+        /src\/left\.ts \(1번째 편집\).*원문을 찾을 수 없습니다/,
+      );
+      assert.match(
+        error.message,
+        /src\/right\.ts \(3번째 편집\).*원문이 여러 곳/,
+      );
+      assert.match(error.message, /2번째 편집을 확인하지 못했습니다/);
+      assert.doesNotMatch(error.message, /4번째|private-/);
+      assert.match(
+        error.diagnostic,
+        /1번째 편집.*3번째 편집.*2번째 편집을 확인하지 못했습니다/,
+      );
+      assert.doesNotMatch(error.diagnostic, /private-/);
+      return true;
+    },
+  );
+  assert.equal(originals.get(unaffected), 'value');
+  assert.throws(
+    () =>
+      resolveEdits(
+        [
+          ...edits,
+          { path: '.github/workflows/ci.yml', before: 'old', after: 'new' },
+        ],
+        work,
+      ),
+    /허용 범위 밖의 파일/,
+  );
+});
+
 test('blocks JSON configuration and limits API changes to existing file contents', () => {
   const api = 'api/github.ts';
   const work = {
