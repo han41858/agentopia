@@ -85,33 +85,33 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 
 진행 기록의 각 이벤트는 숨김 표시 `<!-- event:<키 해시>:<유형> -->`에 유형 코드를 담습니다. 중복 방지는 키 해시로만 판단하므로 유형이 없는 이전 형식의 이벤트도 같은 이벤트로 인식합니다. 오래된 실행을 생략하면 `생략된 1~3차: CI 수정 1, 사람 확인 2`처럼 유형별 건수를 표시하고, 숨김 표시 `<!-- omitted:1-3:ci_repair=1,human_check=2 -->`에 집계를 보관해 다음 생략 때 누적합니다. 유형이 없는 이전 이벤트는 ‘기타’로 집계하며, 집계 줄이 없는 이전 생략분의 건수는 추정하지 않습니다.
 
-| 유형                     | 표시                | 기록 시점                                                           |
-| ------------------------ | ------------------- | ------------------------------------------------------------------- |
-| `progress`               | 진행                | 개발·리뷰·복구의 일반 진행                                          |
-| `review_passed`          | 리뷰 통과           | 현재 HEAD 리뷰 통과(`ready`)                                        |
-| `review_changes`         | 리뷰 수정 요청      | 리뷰의 수정 요청                                                    |
-| `ci_waiting`             | CI 대기             | 리뷰 전 검사 대기·취소·시간 초과, 완료 단계의 재시도 가능한 중단    |
-| `ci_passed`              | CI 통과             | 완료 단계의 CI 통과                                                 |
-| `ci_repair`              | CI 수정             | 리뷰 전·완료 단계 CI 실패의 자동 수정 예약(포맷 전용 포함)          |
-| `ci_format`              | 포맷 검사 실패      | 완료 단계 CI의 `npm run format:check` 실패                          |
-| `ci_typecheck`           | 타입·빌드 검사 실패 | 완료 단계 CI의 `npm run build` 실패                                 |
-| `ci_test`                | 테스트 실패         | 완료 단계 CI의 `npm test` 실패                                      |
-| `ci_ui`                  | UI 검사 실패        | 완료 단계 CI의 **UI test** 실패                                     |
-| `ci_failed`              | CI 실패             | 그 밖의 단계 또는 여러 종류가 함께 실패한 완료 단계 CI              |
-| `pre_review_failed`      | 리뷰 전 CI 실패     | 리뷰 전 검사 실패 후 자동 수정 예정                                 |
-| `limit_reached`          | 한도 도달           | 모델 대화·리뷰 수정·CI 수정·기준 갱신 등 자동 처리 한도 도달        |
-| `human_check`            | 사람 확인           | 그 밖의 `needs_human` 중단                                          |
-| `manual_stop`            | 수동 중단           | `ai:stop` 라벨                                                      |
-| `manual_change`          | 수동 변경           | 작업 브랜치·PR·검토 대상의 외부 변경 감지                           |
-| `manual_resume`          | 수동 재개           | 사람의 수동 재개, 운영자 CI 추가 수정, 머지된 HEAD의 완료 기록 재개 |
-| `manual_merge`           | 수동 머지           | 수동 머지와 이슈 완료 동기화                                        |
-| `completion_interrupted` | 완료 단계 중단      | 완료 작업 실패 후 재개 안내                                         |
-| `model_error`            | 모델 오류           | 모델 호출 실패                                                      |
-| `github_error`           | GitHub 오류         | GitHub API 요청 실패                                                |
-| `execution_failed`       | 실행 실패           | 그 밖의 실행 실패                                                   |
-| `merged`                 | 완료                | 자동 머지 확인과 이슈 종료                                          |
-| `reopened`               | 다시 열림           | 완료 이슈 재오픈                                                    |
-| `closed`                 | 종료                | 계획 없음 또는 요구사항 변경으로 종료                               |
+| 유형                     | 표시                | 기록 시점                                                             |
+| ------------------------ | ------------------- | --------------------------------------------------------------------- |
+| `progress`               | 진행                | 개발·리뷰·복구의 일반 진행                                            |
+| `review_passed`          | 리뷰 통과           | 현재 HEAD 리뷰 통과(`ready`)                                          |
+| `review_changes`         | 리뷰 수정 요청      | 리뷰의 수정 요청                                                      |
+| `ci_waiting`             | CI 대기             | 리뷰 전 검사 대기·취소·시간 초과, 완료 단계의 재시도 가능한 중단      |
+| `ci_passed`              | CI 통과             | 완료 단계의 CI 통과                                                   |
+| `ci_repair`              | CI 수정             | 리뷰 전·완료 단계 CI 실패의 자동 수정 예약(포맷 전용 포함)            |
+| `ci_format`              | 포맷 검사 실패      | 완료 단계 CI의 `npm run format:check` 실패                            |
+| `ci_typecheck`           | 타입·빌드 검사 실패 | 완료 단계 CI의 `npm run build` 실패                                   |
+| `ci_test`                | 테스트 실패         | 완료 단계 CI의 `npm test` 실패                                        |
+| `ci_ui`                  | UI 검사 실패        | 완료 단계 CI의 **UI test** 실패                                       |
+| `ci_failed`              | CI 실패             | 그 밖의 단계 또는 여러 종류가 함께 실패한 완료 단계 CI                |
+| `pre_review_failed`      | 리뷰 전 CI 실패     | 리뷰 전 검사 실패 후 자동 수정 예정                                   |
+| `limit_reached`          | 한도 도달           | 모델 대화·리뷰 수정·CI 수정·기준 갱신 등 자동 처리 한도 도달          |
+| `human_check`            | 사람 확인           | 그 밖의 `needs_human` 중단                                            |
+| `manual_stop`            | 수동 중단           | `ai:stop` 라벨                                                        |
+| `manual_change`          | 수동 변경           | 작업 브랜치·PR·검토 대상의 외부 변경 감지                             |
+| `manual_resume`          | 수동 재개           | 운영자의 수동 재개, 운영자 CI 추가 수정, 머지된 HEAD의 완료 기록 재개 |
+| `manual_merge`           | 수동 머지           | 수동 머지와 이슈 완료 동기화                                          |
+| `completion_interrupted` | 완료 단계 중단      | 완료 작업 실패 후 재개 안내                                           |
+| `model_error`            | 모델 오류           | 모델 호출 실패                                                        |
+| `github_error`           | GitHub 오류         | GitHub API 요청 실패                                                  |
+| `execution_failed`       | 실행 실패           | 그 밖의 실행 실패                                                     |
+| `merged`                 | 완료                | 자동 머지 확인과 이슈 종료                                            |
+| `reopened`               | 다시 열림           | 완료 이슈 재오픈                                                      |
+| `closed`                 | 종료                | 계획 없음 또는 요구사항 변경으로 종료                                 |
 
 진행 댓글 제목은 초안 검사의 `waiting_ci`를 ‘리뷰 전 CI 대기’, 리뷰를 통과한 `ready`를 ‘CI 대기’로 표시합니다. AI development에서 사람 확인이 필요하거나 실행이 실패하면 Actions 실행 요약에도 상태와 사유를 남깁니다.
 
