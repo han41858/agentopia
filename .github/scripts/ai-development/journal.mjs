@@ -9,6 +9,8 @@ const omission =
 const omittedSummary =
   /^생략된 [^\n]* <!-- omitted:(\d+)-(\d+):((?:[a-z_]+=\d+,?)*) -->\n/;
 const eventMarker = /<!-- event:[a-f0-9]+(?::([a-z_]+))? -->/g;
+// A run reduced to its heading keeps the counts of the events it dropped.
+const fullMarker = /<!-- history-full(?::((?:[a-z_]+=\d+,?)*))? -->/g;
 const divider = '\n\n**진행 기록**\n';
 const marker = /\n*<!-- agentopia-ai-state:([A-Za-z0-9+/=]+) -->$/;
 const labels = {
@@ -60,7 +62,21 @@ function addCount(counts, type, count = 1) {
   counts[known(type)] = (counts[known(type)] ?? 0) + count;
 }
 
-function omittedLine({ from, to, counts }) {
+function addCounts(counts, data) {
+  for (const pair of data.split(',').filter(Boolean)) {
+    const [type, count] = pair.split('=');
+    addCount(counts, type, Number(count));
+  }
+}
+
+// Counts the events of removed history, including runs already reduced to a heading.
+function countEvents(text, counts) {
+  for (const [, type] of text.matchAll(eventMarker)) addCount(counts, type);
+  for (const [, data = ''] of text.matchAll(fullMarker))
+    addCounts(counts, data);
+}
+
+function describeCounts(counts) {
   const order = [...Object.keys(eventTypes), untyped];
   const entries = Object.entries(counts).sort(
     ([a], [b]) => order.indexOf(a) - order.indexOf(b),
@@ -70,8 +86,13 @@ function omittedLine({ from, to, counts }) {
         .map(([type, count]) => `${eventTypes[type] ?? '기타'} ${count}`)
         .join(', ')
     : '기록 없음';
-  const range = from === to ? `${from}차` : `${from}~${to}차`;
   const data = entries.map(([type, count]) => `${type}=${count}`).join(',');
+  return { text, data };
+}
+
+function omittedLine({ from, to, counts }) {
+  const { text, data } = describeCounts(counts);
+  const range = from === to ? `${from}차` : `${from}~${to}차`;
   return `생략된 ${range}: ${text} <!-- omitted:${from}-${to}:${data} -->\n`;
 }
 
@@ -109,10 +130,7 @@ export function progressBody({
     const summary = omittedSummary.exec(history);
     if (summary) {
       const counts = {};
-      for (const pair of summary[3].split(',').filter(Boolean)) {
-        const [type, count] = pair.split('=');
-        addCount(counts, type, Number(count));
-      }
+      addCounts(counts, summary[3]);
       omitted = { from: Number(summary[1]), to: Number(summary[2]), counts };
       history = history.slice(summary[0].length);
     }
@@ -136,7 +154,7 @@ export function progressBody({
       index = sections.length;
       sections.push(`### ${firstOrdinal + index}차 실행 · [Actions](${run})`);
     }
-    if (entry && !sections[index].includes('<!-- history-full -->')) {
+    if (entry && !sections[index].includes('<!-- history-full')) {
       const key = createHash('sha256')
         .update(String(entry.key))
         .digest('hex')
@@ -193,8 +211,7 @@ export function progressBody({
   while (sections.length > 1 && history.length + prefix().length > budget) {
     // Keep per-type counts of the events in each removed run.
     const counts = { ...omitted?.counts };
-    for (const [, type] of sections.shift().matchAll(eventMarker))
-      addCount(counts, type);
+    countEvents(sections.shift(), counts);
     omitted = { from: omitted?.from ?? dropped, to: dropped, counts };
     dropped++;
     history = sections.join('\n\n');
@@ -214,8 +231,12 @@ export function progressBody({
     );
   }
   if (shortened && history.length + prefix().length > budget) {
-    // Even deduplication keys can fill a comment; keep the run link and checkpoint writable.
-    history = sections[0].split('\n', 1)[0] + '\n<!-- history-full -->';
+    // Even deduplication keys can fill a comment; keep the run link, the event counts and the checkpoint.
+    // Later events of this run are not written, so the counts cannot be repeated by redelivery.
+    const counts = {};
+    countEvents(history, counts);
+    const { text, data } = describeCounts(counts);
+    history = `${sections[0].split('\n', 1)[0]}\n세부 기록 생략: ${text} <!-- history-full:${data} -->`;
   }
   return `${header}${divider}${prefix()}${history}${footer}`;
 }
