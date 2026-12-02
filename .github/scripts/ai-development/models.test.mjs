@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { inspect } from 'node:util';
 import { formatChanges } from './workspace.mjs';
 import { config } from './config.mjs';
 import { createModels } from './models.mjs';
@@ -669,20 +670,112 @@ for (const [agent, mode] of [
   });
 }
 
+for (const outcome of [
+  'valid',
+  'malformed',
+  'syntax',
+  'last-turn',
+  'empty',
+  'refusal',
+]) {
+  test(`Codex classifies development output and bounds JSON correction: ${outcome}`, async () => {
+    let calls = 0;
+    const log = [];
+    const models = createModels({
+      keys: { codex: 'mock' },
+      modelNames: { codex: 'mock' },
+      limits: { ...config.limits, turns: outcome === 'last-turn' ? 1 : 4 },
+      log: (line) => log.push(JSON.parse(line)),
+      request: async (_, options) => {
+        calls++;
+        if (calls === 2) {
+          const body = JSON.parse(options.body);
+          assert.equal(body.tool_choice, 'none');
+          assert.match(body.input.at(-1).content, /JSON을 교정/);
+        }
+        const text =
+          outcome === 'empty'
+            ? ' '
+            : calls === 1 || outcome === 'malformed'
+              ? '{"status":'
+              : JSON.stringify({
+                  status: 'completed',
+                  title: '🐛 화면: 문법 수정',
+                  summary: '화면을 수정했습니다.',
+                  edits: [
+                    {
+                      path: 'src/view.css',
+                      before: null,
+                      after:
+                        outcome === 'syntax'
+                          ? '.map{color:red'
+                          : '.map{color:red}',
+                    },
+                  ],
+                });
+        return Response.json({
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              content:
+                outcome === 'refusal'
+                  ? [{ type: 'refusal', refusal: 'private reason' }]
+                  : [{ type: 'output_text', text }],
+            },
+          ],
+        });
+      },
+    });
+    const result = models.run({
+      agent: 'codex',
+      mode: 'development',
+      instructions: 'Develop',
+      context: 'Test',
+      prepareChanges: (edits) =>
+        formatChanges(
+          edits.map(({ path, after }) => ({ path, text: after })),
+          { files: new Map() },
+        ),
+    });
+    if (outcome === 'valid') {
+      assert.equal((await result).status, 'completed');
+    } else {
+      const reason = {
+        malformed: /유효한 JSON/,
+        syntax: /문법을 해석하지/,
+        'last-turn': /유효한 JSON/,
+        empty: /결과가 비어/,
+        refusal: /결과 제공을 거부/,
+      }[outcome];
+      await assert.rejects(result, (error) => {
+        assert.match(error.message, reason);
+        assert.doesNotMatch(inspect(error), /\.map\{color:red/);
+        return true;
+      });
+    }
+    const corrected = ['valid', 'malformed', 'syntax'].includes(outcome);
+    assert.equal(calls, corrected ? 2 : 1);
+    assert.equal(log.at(-1).correction, corrected ? 'json' : undefined);
+    assert.ok(!JSON.stringify(log).includes('private reason'));
+  });
+}
+
 test('returns async parser diagnostics to the developer once before publishing changes', async () => {
   let calls = 0;
-  const path = 'src/view.ts';
+  const path = 'src/view.css';
+  const log = [];
   const models = createModels({
     keys: { codex: 'mock' },
     modelNames: { codex: 'mock' },
-    log: () => {},
+    log: (line) => log.push(JSON.parse(line)),
     request: async (_, options) => {
       calls++;
-      if (calls === 2)
-        assert.match(
-          JSON.parse(options.body).input.at(-1).content,
-          /src\/view\.ts:1:11/,
-        );
+      if (calls === 2) {
+        const note = JSON.parse(options.body).input.at(-1).content;
+        assert.match(note, /src\/view\.css:1:/);
+        assert.match(note, /참고 자료.*\[1,"\.map\{color:red"\]/);
+      }
       const result = {
         status: 'completed',
         title: '🐛 화면: 문법 수정',
@@ -691,7 +784,7 @@ test('returns async parser diagnostics to the developer once before publishing c
           {
             path,
             before: null,
-            after: calls === 1 ? 'const a = ;' : 'const a=1',
+            after: calls === 1 ? '.map{color:red' : '.map{color:red}',
           },
         ],
       };
@@ -718,7 +811,11 @@ test('returns async parser diagnostics to the developer once before publishing c
       ),
   });
   assert.equal(calls, 2);
-  assert.deepEqual(result.changes, [{ path, text: 'const a = 1;\n' }]);
+  assert.equal(log.at(-1).correction, 'edits');
+  assert.ok(!JSON.stringify(log).includes('.map{color:red'));
+  assert.deepEqual(result.changes, [
+    { path, text: '.map {\n  color: red;\n}\n' },
+  ]);
 });
 
 test('partial development edits never reach preparation', async () => {
