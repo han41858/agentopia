@@ -12,6 +12,7 @@ import {
   CircleHelp,
   Play,
 } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { stages } from '../server/model.ts';
 import type {
   PullQuest,
@@ -39,6 +40,12 @@ export function kingdomHue(slug: string) {
     hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
   }
   return ((hash >>> 0) % 36_000) / 100;
+}
+
+// Applies the kingdom palette wherever its art is shown, including dialogs
+// rendered outside the kingdom region.
+export function kingdomTheme(slug: string) {
+  return { '--kingdom-hue': kingdomHue(slug) } as CSSProperties;
 }
 
 export const glyph = {

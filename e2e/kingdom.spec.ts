@@ -1,7 +1,126 @@
-import type { PullQuest, Quest } from '../server/model.ts';
-import { alpha, alphaReport } from './fixtures.ts';
-import { openWorld } from './github.ts';
+import { makeQuests, repositoryRegion } from '../server/model.ts';
+import type {
+  Comment,
+  Issue,
+  Pull,
+  PullQuest,
+  Quest,
+  Run,
+} from '../server/model.ts';
+import { alpha, alphaReport, emptyReport, noPlaza } from './fixtures.ts';
+import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import { expect, labels, test } from './test.ts';
+
+const moneyFlow = 'han41858/money-flow';
+
+function moneyFlowProgressReport() {
+  const url = `https://github.com/${moneyFlow}`;
+  const startedAt = '2026-11-19T15:50:00Z';
+  const updatedAt = '2026-11-19T18:03:00Z';
+  const head = 'a'.repeat(40);
+  const pull: Pull = {
+    number: 194,
+    state: 'open',
+    title: 'Money Flow #191 구현',
+    html_url: `${url}/pull/194`,
+    draft: true,
+    body: 'Closes #191',
+    head: { ref: 'ai/issue-191', sha: head, repo: { full_name: moneyFlow } },
+    updated_at: updatedAt,
+  };
+  const checkpoints = [
+    {
+      number: 193,
+      run: 46827716232,
+      commentId: 7340148608,
+      status: 'developing',
+      heading: '**AI 개발 · 1차 실행 · 개발 중**',
+      summary: 'Codex 개발 후보 2회차입니다.',
+      entries: [],
+    },
+    {
+      number: 191,
+      run: 46827716231,
+      commentId: 7340106422,
+      status: 'reviewing',
+      heading: '**AI 개발 · 1차 실행 · 리뷰 중**',
+      summary: '',
+      entries: [
+        '- 15:52 개발 중 · Codex 개발 후보 1회차입니다.',
+        `- 18:03 리뷰 중 · PR #194의 현재 HEAD를 Claude가 검토합니다. · [PR #194](${pull.html_url})`,
+      ],
+    },
+  ];
+  const issues: Issue[] = checkpoints.map(({ number }) => ({
+    number,
+    state: 'open',
+    title: `Money Flow #${number}`,
+    html_url: `${url}/issues/${number}`,
+    labels: [],
+  }));
+  const runs: Run[] = checkpoints.map(({ number, run }) => ({
+    id: run,
+    run_attempt: 1,
+    path: '.github/workflows/ai-development.yml',
+    name: 'AI development',
+    display_title: `AI development for Issue #${number}`,
+    status: 'in_progress',
+    conclusion: null,
+    html_url: `${url}/actions/runs/${run}`,
+    head_sha: head,
+    head_branch: 'dev',
+    event: 'issues',
+    created_at: startedAt,
+    run_started_at: startedAt,
+    updated_at: updatedAt,
+    pull_requests: [],
+  }));
+  const comments: Comment[] = checkpoints.map((checkpoint) => {
+    const { number, run, commentId, status, heading, summary, entries } =
+      checkpoint;
+    const state = Buffer.from(
+      JSON.stringify({
+        issue: number,
+        run: String(run),
+        attempt: 1,
+        status,
+        ...(status === 'reviewing' ? { pullNumber: pull.number, head } : {}),
+      }),
+    ).toString('base64');
+    return {
+      body: [
+        heading,
+        summary,
+        '',
+        '**진행 기록**',
+        '',
+        `**1차 실행** · [Actions](${url}/actions/runs/${run}/attempts/1)`,
+        '',
+        ...entries,
+        '',
+        `<!-- money-flow-ai-state:${state} -->`,
+      ].join('\n'),
+      user: { login: 'github-actions[bot]' },
+      issue_url: `https://api.github.com/repos/${moneyFlow}/issues/${number}`,
+      html_url: `${url}/issues/${number}#issuecomment-${commentId}`,
+      created_at: startedAt,
+      updated_at: updatedAt,
+    };
+  });
+  // Feed the browser a report built from raw checkpoints, not preassigned roles.
+  return {
+    ...emptyReport,
+    quests: makeQuests(
+      repositoryRegion(moneyFlow),
+      issues,
+      [pull],
+      runs,
+      comments,
+      new Map(),
+      [],
+    ),
+  };
+}
 
 test.describe('왕국 기본 표시', () => {
   test('왕궁, 유산, 도로, 시설, 몬스터를 응답대로 그린다', async ({ page }) => {
@@ -185,6 +304,18 @@ test.describe('왕국 기본 표시', () => {
 
       quest = {
         ...quest,
+        stage: 'reviewing',
+        adventurers: [developers, { ...reviewers, active: 'review' }],
+      };
+      await page.reload();
+      await expect(marker).toHaveAccessibleName(
+        /Codex · 대기 · Claude · 리뷰 중/,
+      );
+      await expect(moving).toHaveCount(1);
+      await expect(moving).toHaveClass(/claude active review/);
+
+      quest = {
+        ...quest,
         stage: 'returned',
         adventurers: [developers],
       };
@@ -318,20 +449,61 @@ test.describe('왕국 기본 표시', () => {
     });
   }
 
-  test('기본 파티 구성 범례를 보여 준다', async ({ page }) => {
-    await openWorld(page);
+  test('모드 전환 후에도 파티 범례와 Money Flow의 현재 담당자를 표시한다', async ({
+    page,
+  }) => {
+    const report = moneyFlowProgressReport();
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (
+        params.get('repo') !== moneyFlow ||
+        ['owner', 'heritage', 'summary', 'activity', 'repository'].some((key) =>
+          params.has(key),
+        )
+      ) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ json: report });
+    });
+    await seedSettings(page, [alpha, moneyFlow], 'world');
+    await page.goto('/');
+    await settled(page);
+
+    const display = page.locator('[data-display-mode]');
+    const issue = page.getByRole('button', { name: /^이슈 #4 / });
+    const developing = page.getByRole('button', { name: /^이슈 #193 · / });
+    const reviewing = page.getByRole('button', { name: /^이슈 #191 · / });
+    const expectParties = async () => {
+      await expect(issue).toBeVisible();
+      await expect(issue.locator('.adventurer-party')).toHaveCount(0);
+      await expect(developing).toHaveAccessibleName(/Codex · 개발 중/);
+      await expect(
+        developing.locator('.adventurer-glyph.codex.active.develop'),
+      ).toBeVisible();
+      await expect(reviewing).toHaveAccessibleName(/Claude · 리뷰 중/);
+      await expect(
+        reviewing.locator('.adventurer-glyph.claude.active.review'),
+      ).toBeVisible();
+    };
+
+    await expect(display).toHaveAttribute('data-display-mode', 'world');
     await expect(
       page.getByRole('list', { name: '기본 파티 구성' }).getByRole('listitem'),
     ).toHaveText(['GitHub', 'Codex', 'Claude']);
-    const issue = page.getByRole('button', { name: /^이슈 #4 / });
-    await expect(issue).toBeVisible();
-    await expect(issue.locator('.adventurer-party')).toHaveCount(0);
-    await page.getByRole('button', { name: '간단 모드' }).click();
+    await expectParties();
+
+    const simpleMode = page.getByRole('button', { name: '간단 모드' });
+    if (!(await simpleMode.isVisible())) {
+      await page.locator('.header-bookmark').click();
+    }
+    await simpleMode.click();
+    await expect(display).toHaveAttribute('data-display-mode', 'simple');
     await expect(
       page.getByRole('list', { name: '활동 범례' }).getByRole('listitem'),
     ).toHaveText(['GitHub', 'Codex', 'Claude']);
-    await expect(issue).toBeVisible();
-    await expect(issue.locator('.adventurer-party')).toHaveCount(0);
+    await expectParties();
   });
 
   test('사이트 아이콘과 홈 화면 아이콘을 제공한다', async ({ page }) => {
@@ -925,3 +1097,130 @@ for (const viewport of ['desktop', 'mobile']) {
     }
   });
 }
+
+test.describe('왕국 테마', () => {
+  const fallback = { gold: 'rgb(242, 184, 75)', shade: 'rgb(201, 138, 38)' };
+  const heritage = [
+    '완공 기념비',
+    '영웅의 전당',
+    '현자의 서고',
+    '기록 보관소',
+  ] as const;
+
+  test('왕궁과 유산 장식만 왕국마다 다른 색으로 칠한다', async ({ page }) => {
+    await mockGitHub(page);
+    // 네 유산을 모두 가장 작은 등급으로 짓습니다.
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (!params.has('heritage')) {
+        await route.fallback();
+        return;
+      }
+      const record = { count: 1, source: 'github' };
+      await route.fulfill({
+        json: {
+          mergedPulls: record,
+          resolvedIssues: record,
+          reviews: record,
+          comments: record,
+        },
+      });
+    });
+    await seedSettings(page, [alpha, noPlaza]);
+    await page.goto('/');
+    await settled(page);
+
+    const palettes = [];
+    for (const name of ['alpha', 'noplaza']) {
+      const kingdom = page.getByRole('region', { name, exact: true });
+      await expect(
+        kingdom
+          .getByRole('group', { name: `${name}의 유산` })
+          .getByRole('button'),
+      ).toHaveCount(4);
+      const palette = await kingdom.evaluate((node) => {
+        const fills = (selector: string) =>
+          [...node.querySelectorAll(selector)].map(
+            (element) => getComputedStyle(element).fill,
+          );
+        const art = (metric: string) =>
+          `.heritage-slot[data-metric="${metric}"] svg`;
+        return {
+          roof: fills('.kingdom-crest .kingdom-roof'),
+          roofShadow: fills('.kingdom-crest .kingdom-roof-shadow'),
+          // 지붕 외의 금색 띠는 기존 색을 유지합니다.
+          band: fills('.kingdom-crest rect[fill="#f2b84b"]'),
+          monument: fills(`${art('mergedPulls')} [class^="kingdom-"]`),
+          hall: fills(`${art('resolvedIssues')} [class^="kingdom-"]`),
+          sage: fills(`${art('reviews')} [class^="kingdom-"]`),
+          archive: fills(`${art('comments')} [class^="kingdom-"]`),
+        };
+      });
+      expect(palette.roof).toHaveLength(3);
+      expect(new Set(palette.roof).size).toBe(1);
+      expect(palette.roofShadow).toHaveLength(2);
+      expect(new Set(palette.roofShadow).size).toBe(1);
+      expect(palette.roof[0]).not.toBe(fallback.gold);
+      expect(palette.roofShadow[0]).not.toBe(fallback.shade);
+      expect(palette.band).toEqual([fallback.gold]);
+      for (const decoration of [
+        palette.monument,
+        palette.hall,
+        palette.sage,
+        palette.archive,
+      ]) {
+        expect(decoration.length).toBeGreaterThan(0);
+        expect(decoration).not.toContain(fallback.gold);
+        expect(decoration).not.toContain(fallback.shade);
+      }
+      palettes.push(palette);
+    }
+    expect(palettes[0].roof[0]).not.toBe(palettes[1].roof[0]);
+    expect(palettes[0].monument).not.toEqual(palettes[1].monument);
+
+    // 왕궁마다 자기 문 그라디언트를 참조합니다.
+    const gates = await page
+      .locator('svg[data-sprite="palace"]')
+      .evaluateAll((svgs) =>
+        svgs.map((svg) => {
+          const reference = svg
+            .querySelector('[fill^="url(#"]')
+            ?.getAttribute('fill')
+            ?.slice(5, -1);
+          return {
+            reference,
+            own: Boolean(reference && svg.querySelector(`#${reference}`)),
+          };
+        }),
+      );
+    expect(gates).toHaveLength(3);
+    expect(gates.every(({ own }) => own)).toBe(true);
+    expect(new Set(gates.map(({ reference }) => reference)).size).toBe(3);
+
+    // 왕국 밖의 머리글 왕궁은 기존 색을 사용합니다.
+    await expect(page.locator('.crest .kingdom-roof').first()).toHaveCSS(
+      'fill',
+      fallback.gold,
+    );
+
+    // 상세 화면의 유산은 같은 왕국의 월드맵과 같은 색입니다.
+    const kingdom = page.getByRole('region', { name: 'noplaza', exact: true });
+    await kingdom.getByRole('button', { name: '완공 기념비' }).click();
+    const dialog = page.getByRole('dialog', { name: '완공 기념비' });
+    await expect(dialog).toBeVisible();
+    expect(
+      await dialog
+        .locator('.facility-detail [class^="kingdom-"]')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => getComputedStyle(node).fill),
+        ),
+    ).toEqual(palettes[1].monument);
+  });
+
+  test('간단 모드는 기존 등급별 유산 아이콘을 유지한다', async ({ page }) => {
+    await openWorld(page, [alpha], 'simple');
+    const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+    await expect(kingdom.locator('.heritage-slot img')).toHaveCount(3);
+    await expect(kingdom.locator('.heritage-slot svg')).toHaveCount(0);
+  });
+});

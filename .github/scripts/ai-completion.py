@@ -9,6 +9,7 @@ import sys
 import time
 
 from issue_journal import REPO, api, checkpoint, record_event, repo
+from sequential_development import gate
 
 
 class RetryCompletion(RuntimeError):
@@ -230,6 +231,11 @@ def complete(issue, run_id):
                 raise RetryCompletion("CI changed. Retry AI completion after CI passes.")
             if latest["conclusion"] != "success":
                 raise RuntimeError("Current HEAD CI is no longer successful.")
+            if "AI_SEQUENTIAL_PARENT" in os.environ:
+                expected_parent = int(os.environ["AI_SEQUENTIAL_PARENT"] or "0") or None
+                allowed, current_parent = gate(issue, sequence_parent=expected_parent)
+                if not allowed or current_parent != expected_parent:
+                    raise RuntimeError("순차 실행의 머지 예약 또는 선행 검증이 바뀌었습니다.")
             result = repo(f"pulls/{number}/merge", publisher=True, method="PUT",
                           sha=head, merge_method="squash", commit_title=f"{current['title']} (#{number})")
             if not result.get("merged"):

@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from sequential_development import SEQUENTIAL, can_close_sequence
+
 REPO = "han41858/agentopia"
 
 
@@ -55,6 +57,8 @@ def reconcile(number, evidence):
     if not first:
         return
     content, labels, children = first
+    if SEQUENTIAL in labels and not can_close_sequence(number):
+        return
     automatic_check = "ai:verify-api-queries" in labels
     if automatic_check or "ai:tracking-only" not in labels:
         revision = os.environ.get("GITHUB_SHA", "")

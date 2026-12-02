@@ -50,6 +50,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+      actions: write # Reconcile an opted-in parent after a manual child PR merge.
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -61,3 +62,9 @@ jobs:
           AI_ISSUE: ${{ needs.target.outputs.issue }}
           AI_PULL: ${{ github.event.pull_request.number }}
           AI_CLOSURE: '1'
+      - if: github.event_name == 'pull_request_target'
+        name: Reconcile sequential parent after merge
+        run: python3 .github/scripts/sequential_development.py --notify-parent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_ISSUE: ${{ needs.target.outputs.issue }}

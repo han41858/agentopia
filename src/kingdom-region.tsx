@@ -1,5 +1,4 @@
 import { memo } from 'react';
-import type { CSSProperties } from 'react';
 import type { PullQuest, Region } from '../server/model.ts';
 import type { Heritage } from '../server/heritage.ts';
 import { BranchRoadMap } from './branch-road-map.tsx';
@@ -8,7 +7,11 @@ import type { HeritageSelection } from './detail-dialogs.tsx';
 import { isCurrentFacility } from './facility-kind.ts';
 import { HeritageArc } from './heritage-arc.tsx';
 import { KingdomWall } from './kingdom-wall.tsx';
-import { FacilityMarker, KingdomMonsters, kingdomHue } from './map-markers.tsx';
+import {
+  FacilityMarker,
+  KingdomMonsters,
+  kingdomTheme,
+} from './map-markers.tsx';
 import type { InspectionSource, MapEntry } from './map-markers.tsx';
 import { objectSizes } from './object-sizes.ts';
 import { requestHeritage } from './request.ts';
@@ -74,11 +77,7 @@ export const KingdomRegion = memo(function KingdomRegion({
     <section
       className="kingdom-region"
       aria-label={region.name}
-      style={
-        {
-          '--kingdom-hue': kingdomHue(region.slug),
-        } as CSSProperties
-      }
+      style={kingdomTheme(region.slug)}
     >
       <div className="kingdom-area">
         <KingdomWall />

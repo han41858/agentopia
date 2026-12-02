@@ -14,7 +14,12 @@ import { heritageBuildings } from './heritage-arc.tsx';
 import type { HeritageMetric, HeritageRecord } from '../server/heritage.ts';
 import type { Snapshot } from './snapshot.ts';
 import { alerts } from './snapshot.ts';
-import { pullMarkerBadge, pullStatus, Badge } from './map-markers.tsx';
+import {
+  pullMarkerBadge,
+  pullStatus,
+  Badge,
+  kingdomTheme,
+} from './map-markers.tsx';
 import { releaseTime, OutLink, ResultLink, Dialog } from './dialog.tsx';
 import {
   useActivityBrowser,
@@ -85,7 +90,8 @@ export function QuestDetail({
 }) {
   const [selected, setSelected] = useState<IssueActivityKind>();
   const [visited, setVisited] = useState<IssueActivityKind[]>([]);
-  const evidence = quest.evidence;
+  const { automationStatus, evidence } = quest;
+  const reason = quest.reasonIsFallback ? undefined : quest.reason;
   const runsByUrl = new Map(quest.runs.map((run) => [run.url, run]));
   const evidenceRun = evidence && runsByUrl.get(evidence.url);
   const runs = [...runsByUrl.values()];
@@ -95,23 +101,39 @@ export function QuestDetail({
       title={`이슈 #${quest.number}`}
       titleHref={quest.url}
       showLinkIcon={false}
+      headingStatus={
+        automationStatus && (
+          <a
+            className="workflow-run-status"
+            data-automation-status={automationStatus.status}
+            href={automationStatus.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`${automationStatus.title} · ${automationStatus.status}`}
+          >
+            {automationStatus.status}
+          </a>
+        )
+      }
       headingActions={
-        <IssueActivityCounters
-          key={`${region.slug}:${quest.number}:${quest.pulls.map(({ number }) => number).join(',')}`}
-          region={region.slug}
-          token={token}
-          issue={quest.number}
-          pulls={quest.pulls.map(({ number }) => number).join(',')}
-          initial={quest.activity}
-          fallbackComments={quest.issueComments}
-          selected={selected}
-          toggle={(kind) => {
-            setVisited((previous) =>
-              previous.includes(kind) ? previous : [...previous, kind],
-            );
-            setSelected((current) => (current === kind ? undefined : kind));
-          }}
-        />
+        <div className="issue-heading-activity">
+          <IssueActivityCounters
+            key={`${region.slug}:${quest.number}:${quest.pulls.map(({ number }) => number).join(',')}`}
+            region={region.slug}
+            token={token}
+            issue={quest.number}
+            pulls={quest.pulls.map(({ number }) => number).join(',')}
+            initial={quest.activity}
+            fallbackComments={quest.issueComments}
+            selected={selected}
+            toggle={(kind) => {
+              setVisited((previous) =>
+                previous.includes(kind) ? previous : [...previous, kind],
+              );
+              setSelected((current) => (current === kind ? undefined : kind));
+            }}
+          />
+        </div>
       }
       close={close}
     >
@@ -130,26 +152,14 @@ export function QuestDetail({
           initial={quest.subIssues}
         />
       )}
-      {(quest.reason || quest.detail) && (
+      {(reason || quest.detail) && (
         <div className={`reason ${alerts.has(quest.stage) ? 'danger' : ''}`}>
-          {quest.reason && <p>{quest.reason}</p>}
+          {reason && <p>{reason}</p>}
           {quest.detail && <p>{quest.detail}</p>}
         </div>
       )}
-      {evidence && !evidenceRun && (
-        <OutLink
-          item={evidence}
-          statusBadge={
-            evidence.title === 'GitHub Actions 상태 기록' && evidence.status ? (
-              <span
-                className="workflow-run-status"
-                data-automation-status={evidence.status}
-              >
-                {evidence.status}
-              </span>
-            ) : undefined
-          }
-        />
+      {evidence && !evidenceRun && evidence.url !== automationStatus?.url && (
+        <OutLink item={evidence} />
       )}
       <WorkflowRuns runs={runs} evidenceUrl={evidenceRun?.url} />
       {quest.review && (
@@ -591,7 +601,10 @@ export function HeritageDetail({
         {metric === 'comments' && record && (
           <p>이슈·PR 대화 댓글과 PR 코드 리뷰 댓글을 합산합니다.</p>
         )}
-        <div className="facility-detail">
+        <div
+          className="facility-detail kingdom-theme"
+          style={kingdomTheme(region.slug)}
+        >
           <WorldArt
             sprite={sprite}
             heritageTier={heritageTier(metric, record?.count)}

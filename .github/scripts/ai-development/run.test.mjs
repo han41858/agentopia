@@ -14,6 +14,7 @@ import { test } from 'node:test';
 const recoveryCases = {
   development: [
     'duplicate',
+    'sequence-dispatch',
     'output-recovery',
     'timeout-recovery',
     'timeout-stop',
@@ -196,6 +197,16 @@ function registerRecoveryCase(group, testCase) {
       AI_CLAUDE_MODEL: 'mock',
     });
 
+    if (scenario === 'sequence-dispatch') {
+      writeFileSync(
+        event,
+        JSON.stringify({
+          repository: { full_name: repository },
+          sender: { login: 'github-actions[bot]' },
+          inputs: { sequence_parent: '10' },
+        }),
+      );
+    }
     const claudeDeveloper = scenario === 'claude-label';
     const branch = claudeDeveloper ? 'ai/issue-15-claude' : 'ai/issue-15-codex';
     if (claudeDeveloper) {
@@ -838,6 +849,9 @@ function registerRecoveryCase(group, testCase) {
     if (scenario === 'repeated-stale-edit' || scenario === 'blocked-edit') {
       await assert.rejects(import(runner + '?first'));
       assert.equal(saved().status, 'failed');
+      const summary = readFileSync(stepSummary, 'utf8');
+      assert.match(summary, /^## AI 개발 실패/m);
+      assert.ok(summary.includes(saved().reason));
       assert.match(
         saved().reason,
         scenario === 'blocked-edit' ? /허용 범위/ : /1번째 편집.*원문/,
@@ -845,6 +859,20 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(developmentCalls, scenario === 'blocked-edit' ? 1 : 2);
       assert.equal(commits, 0);
       assert.equal(creations, 0);
+      return;
+    }
+    if (scenario === 'sequence-dispatch') {
+      await assert.rejects(
+        import(runner + '?missing-sequence-gate'),
+        /순차 개발 예약/,
+      );
+      assert.equal(developmentCalls, 0);
+      process.env.AI_SEQUENTIAL_PARENT = '10';
+      t.after(() => delete process.env.AI_SEQUENTIAL_PARENT);
+      await import(runner + '?reserved-sequence');
+      assert.equal(saved().status, 'ready');
+      assert.equal(developmentCalls, 1);
+      assert.equal(commits, 1);
       return;
     }
     const uncertain = scenario.startsWith('interrupted');
@@ -971,6 +999,7 @@ function registerRecoveryCase(group, testCase) {
     }
     if (scenario === 'pre-review-cancelled') {
       assert.equal(saved().status, 'waiting_ci');
+      assert.match(last, /^\*\*1차 실행 · 리뷰 전 CI 대기/);
       assert.equal(reviewCalls, 0);
       assert.equal(developmentCalls, 1);
       process.env.GITHUB_RUN_ID = '2';
@@ -1051,6 +1080,9 @@ function registerRecoveryCase(group, testCase) {
     }
     if (scenario === 'development-human') {
       assert.equal(saved().status, 'needs_human');
+      const summary = readFileSync(stepSummary, 'utf8');
+      assert.match(summary, /^## 사람 확인 필요/m);
+      assert.ok(summary.includes(saved().reason));
       writeFileSync(
         event,
         JSON.stringify({

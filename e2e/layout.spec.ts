@@ -210,9 +210,13 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
   return area.evaluate(async (node, expectHeritage) => {
     const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
     const shape = wall?.querySelector<SVGPathElement>('defs path');
-    const palace = node.querySelector<HTMLImageElement>('.kingdom-crest');
+    const palace = node.querySelector<HTMLImageElement | SVGSVGElement>(
+      '.kingdom-crest',
+    );
     const heritage = [
-      ...node.querySelectorAll<HTMLImageElement>('.heritage-slot img'),
+      ...node.querySelectorAll<HTMLImageElement | SVGSVGElement>(
+        '.heritage-slot :is(img, svg)',
+      ),
     ];
     const bridge = node.querySelector<HTMLImageElement>('.branch-bridge');
     const plaza = node.querySelector<HTMLImageElement>(
@@ -220,9 +224,26 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
     );
     if (!wall || !shape || !palace || (expectHeritage && !heritage.length))
       throw new Error('성벽, 유산 또는 왕궁 그림을 찾지 못했습니다.');
-    const images = [palace, ...heritage];
+    const images: (HTMLImageElement | SVGSVGElement)[] = [palace, ...heritage];
     if (bridge && plaza) images.push(bridge, plaza);
-    await Promise.all(images.map((image) => image.decode()));
+    // 인라인 SVG 그림은 같은 크기의 이미지로 그려 투명 영역을 측정합니다.
+    async function bitmap(art: HTMLImageElement | SVGSVGElement) {
+      if (art instanceof HTMLImageElement) {
+        await art.decode();
+        return art;
+      }
+      const image = new Image();
+      image.src = `data:image/svg+xml,${encodeURIComponent(
+        new XMLSerializer().serializeToString(art),
+      )}`;
+      await image.decode();
+      return image;
+    }
+    const sources = new Map(
+      await Promise.all(
+        images.map(async (art) => [art, await bitmap(art)] as const),
+      ),
+    );
     // 스타일 변경 뒤 ResizeObserver가 성벽 경로를 갱신할 때까지 기다립니다.
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -231,16 +252,25 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
     if (!matrix) throw new Error('성벽의 화면 좌표를 찾지 못했습니다.');
     const inverse = matrix.inverse();
 
-    function paintedColumns(image: HTMLImageElement) {
+    function paintedColumns(art: HTMLImageElement | SVGSVGElement) {
       const canvas = document.createElement('canvas');
-      const { width, height } = image;
+      // 이미지의 width처럼 지도 배율을 적용하기 전의 크기로 그립니다.
+      const style = getComputedStyle(art);
+      const width =
+        art instanceof HTMLImageElement
+          ? art.width
+          : Math.round(parseFloat(style.width));
+      const height =
+        art instanceof HTMLImageElement
+          ? art.height
+          : Math.round(parseFloat(style.height));
       canvas.width = width;
       canvas.height = height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('그림의 투명 영역을 측정할 수 없습니다.');
-      context.drawImage(image, 0, 0, width, height);
+      context.drawImage(sources.get(art)!, 0, 0, width, height);
       const { data } = context.getImageData(0, 0, width, height);
-      const rect = image.getBoundingClientRect();
+      const rect = art.getBoundingClientRect();
       const columns = Array.from({ length: width }, (_, x) => {
         let top = height;
         let bottom = 0;
@@ -263,8 +293,8 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
     let above = Infinity;
     let below = Infinity;
     let heritageBottom = -Infinity;
-    for (const image of heritage) {
-      for (const column of paintedColumns(image).columns) {
+    for (const art of heritage) {
+      for (const column of paintedColumns(art).columns) {
         if (!column) continue;
         heritageBottom = Math.max(heritageBottom, column.bottom);
         const point = new DOMPoint(column.x, column.top).matrixTransform(
@@ -445,6 +475,60 @@ function courtyardLayout(area: Locator) {
         document.documentElement.scrollWidth -
         document.documentElement.clientWidth,
     };
+  });
+}
+
+function moatSideClearance(area: Locator) {
+  return area.evaluate(async (node) => {
+    const bridge = node.querySelector<HTMLImageElement>('.branch-bridge');
+    const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+    const shape = wall?.querySelector<SVGPathElement>('defs path');
+    const matrix = wall?.getScreenCTM();
+    if (!bridge || !wall || !shape || !matrix)
+      throw new Error('해자 그림 또는 성벽 좌표를 찾지 못했습니다.');
+    await bridge.decode();
+
+    const rect = bridge.getBoundingClientRect();
+    const canvas = document.createElement('canvas');
+    const width = (canvas.width = Math.ceil(rect.width));
+    const height = (canvas.height = Math.ceil(rect.height));
+    const context = canvas.getContext('2d');
+    if (!context)
+      throw new Error('해자 그림의 투명 영역을 측정할 수 없습니다.');
+    context.drawImage(bridge, 0, 0, width, height);
+    const { data } = context.getImageData(0, 0, width, height);
+    const inverse = matrix.inverse();
+    const wallWidth = wall.viewBox.baseVal.width;
+    let left = Infinity;
+    let right = Infinity;
+    for (let y = 0; y < height; y++) {
+      const painted = Array.from({ length: width }, (_, x) => x).filter(
+        (x) => data[(y * width + x) * 4 + 3] >= 16,
+      );
+      if (!painted.length) continue;
+      const screenY = rect.top + ((y + 0.5) * rect.height) / height;
+      const first = new DOMPoint(
+        rect.left + (painted[0] * rect.width) / width,
+        screenY,
+      ).matrixTransform(inverse);
+      const last = new DOMPoint(
+        rect.left + ((painted[painted.length - 1] + 1) * rect.width) / width,
+        screenY,
+      ).matrixTransform(inverse);
+      let outside = 0;
+      let inside = wallWidth / 2;
+      for (let step = 0; step < 14; step++) {
+        const x = (outside + inside) / 2;
+        if (shape.isPointInFill(new DOMPoint(x, first.y))) inside = x;
+        else outside = x;
+      }
+      // The wall path is symmetric. Exclude the inner half of its 6px stroke.
+      left = Math.min(left, (first.x - inside - 3) * matrix.a);
+      right = Math.min(right, (wallWidth - inside - 3 - last.x) * matrix.a);
+    }
+    if (!Number.isFinite(left) || !Number.isFinite(right))
+      throw new Error('해자 그림의 양끝을 측정하지 못했습니다.');
+    return { left, right, size: [rect.width, rect.height] };
   });
 }
 
@@ -681,6 +765,24 @@ for (const width of [320, 390, 1280]) {
         if (mode === 'simple') await switchToSimple(page, touch);
         const art = await heritageArtGaps(area);
         const layout = await courtyardLayout(area);
+        if (mode === 'world') {
+          const after = await moatSideClearance(area);
+          const baseline = await page.addStyleTag({
+            content: '.kingdom-area { --kingdom-wall-inset: 0px !important; }',
+          });
+          const before = await moatSideClearance(area);
+          await baseline.evaluate((node) => node.parentNode?.removeChild(node));
+          await testInfo.attach(`${width}px: 해자 양끝과 성벽 사이 간격`, {
+            body: JSON.stringify({ before, after }, null, 2),
+            contentType: 'application/json',
+          });
+          expect(after.size).toEqual(before.size);
+          expect(after.left).toBeGreaterThan(0);
+          expect(after.right).toBeGreaterThan(0);
+          expect(Math.abs(after.left - after.right)).toBeLessThan(1.5);
+          expect(before.left - after.left).toBeGreaterThan(1);
+          expect(before.right - after.right).toBeGreaterThan(1);
+        }
         await testInfo.attach(`${width}px ${mode}: 성벽 안쪽 간격과 배치`, {
           body: JSON.stringify({ art, layout }, null, 2),
           contentType: 'application/json',
@@ -777,12 +879,30 @@ for (const width of [1280, 390, 320]) {
         const toolsBefore = await boxes(tools);
         const [wallBefore] = await boxes(wall);
         expect(await page.evaluate(() => window.scrollY)).toBe(0);
-        expect(wallBefore.y).toBeGreaterThanOrEqual(
-          Math.max(
-            headingBefore.y + headingBefore.height,
-            ...toolsBefore.map((tool) => tool.y + tool.height),
-          ),
+        const headerBottom = Math.max(
+          headingBefore.y + headingBefore.height,
+          ...toolsBefore.map((tool) => tool.y + tool.height),
         );
+        expect(wallBefore.y).toBeGreaterThanOrEqual(headerBottom);
+        if (mobile) {
+          const after = wallBefore.y - headerBottom;
+          const baseline = await page.addStyleTag({
+            content: '.map-viewport { padding-block-start: 14px; }',
+          });
+          const [legacyWall] = await boxes(wall);
+          const before = legacyWall.y - headerBottom;
+          await baseline.evaluate((node) => node.parentNode?.removeChild(node));
+          await testInfo.attach(
+            `${width}px ${mode}: 헤더와 첫 성벽 사이 간격`,
+            {
+              body: JSON.stringify({ before, after }, null, 2),
+              contentType: 'application/json',
+            },
+          );
+          expect(after).toBeGreaterThan(0);
+          expect(after / before).toBeGreaterThan(0.4);
+          expect(after / before).toBeLessThan(0.7);
+        }
 
         await page.evaluate(() => window.scrollTo(0, 220));
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(220);
@@ -1541,8 +1661,17 @@ for (const width of [1280, 390, 320]) {
         const measure = () =>
           arc.evaluate(async (node) => {
             const buttons = [...node.querySelectorAll('button')];
-            const images = [...node.querySelectorAll('img')];
-            await Promise.all(images.map((image) => image.decode()));
+            // 월드 모드의 유산은 인라인 SVG, 간단 모드의 막대는 이미지입니다.
+            const images = [
+              ...node.querySelectorAll<HTMLImageElement | SVGSVGElement>(
+                '.heritage-building > :is(img, svg)',
+              ),
+            ];
+            await Promise.all(
+              images.map((image) =>
+                image instanceof HTMLImageElement ? image.decode() : undefined,
+              ),
+            );
             await Promise.all(
               images.flatMap((image) =>
                 image.getAnimations().map((animation) => animation.finished),
@@ -1558,6 +1687,7 @@ for (const width of [1280, 390, 320]) {
               const hit = button.getBoundingClientRect();
               return {
                 src: image.getAttribute('src'),
+                sprite: image.getAttribute('data-sprite'),
                 width: rect.width / scale,
                 height: rect.height / scale,
                 left: (rect.left - origin.left) / scale,
@@ -1586,10 +1716,14 @@ for (const width of [1280, 390, 320]) {
         else await monument.click();
         const dialog = page.getByRole('dialog');
         await expect(dialog.locator('.heritage-total dd')).toHaveText('13');
-        await expect(dialog.locator('.facility-detail img')).toHaveAttribute(
-          'src',
-          small.src ?? '',
-        );
+        const detailArt = dialog.locator('.facility-detail > :is(img, svg)');
+        if (small.src)
+          await expect(detailArt).toHaveAttribute('src', small.src);
+        else
+          await expect(detailArt).toHaveAttribute(
+            'data-sprite',
+            small.sprite ?? '',
+          );
         await dialog.getByRole('button', { name: '닫기' }).click();
 
         counts = [20_001, 20_001, 100_001, 45_001];
@@ -1629,7 +1763,7 @@ for (const width of [1280, 390, 320]) {
             } else {
               expect(building.width).toBeCloseTo(artSize, 0);
               expect(building.height).toBeCloseTo(artSize, 0);
-              expect(building.src).toBe(mixed[index].src);
+              expect(building.sprite).toBe(mixed[index].sprite);
             }
 
             if (index === 0) continue;
@@ -1677,7 +1811,9 @@ for (const width of [1280, 390, 320]) {
 
       const measure = () =>
         area.evaluate(async (node) => {
-          const palace = node.querySelector<HTMLImageElement>('.kingdom-crest');
+          const palace = node.querySelector<HTMLImageElement | SVGSVGElement>(
+            '.kingdom-crest',
+          );
           const bridge = node.querySelector<HTMLImageElement>('.branch-bridge');
           const plaza = node.querySelector<HTMLImageElement>(
             '[data-road-role="plaza"] img',
@@ -1688,12 +1824,23 @@ for (const width of [1280, 390, 320]) {
             throw new Error(
               '왕궁, 저장소 이름, 다리 또는 개발 광장을 찾지 못했습니다.',
             );
-          await Promise.all(
-            [palace, bridge, plaza].map((image) => image.decode()),
-          );
+          await Promise.all([bridge, plaza].map((image) => image.decode()));
+          // 월드 모드의 인라인 SVG 왕궁은 같은 크기의 이미지로 그려 측정합니다.
+          let palaceImage: HTMLImageElement;
+          if (palace instanceof HTMLImageElement) palaceImage = palace;
+          else {
+            palaceImage = new Image();
+            palaceImage.src = `data:image/svg+xml,${encodeURIComponent(
+              new XMLSerializer().serializeToString(palace),
+            )}`;
+          }
+          await palaceImage.decode();
 
-          function paintedBounds(image: HTMLImageElement) {
-            const rect = image.getBoundingClientRect();
+          function paintedBounds(
+            art: HTMLImageElement | SVGSVGElement,
+            image: HTMLImageElement,
+          ) {
+            const rect = art.getBoundingClientRect();
             const canvas = document.createElement('canvas');
             const width = (canvas.width = Math.ceil(rect.width));
             const height = (canvas.height = Math.ceil(rect.height));
@@ -1721,9 +1868,9 @@ for (const width of [1280, 390, 320]) {
             };
           }
 
-          const palaceArt = paintedBounds(palace);
-          const bridgeArt = paintedBounds(bridge);
-          const plazaArt = paintedBounds(plaza);
+          const palaceArt = paintedBounds(palace, palaceImage);
+          const bridgeArt = paintedBounds(bridge, bridge);
+          const plazaArt = paintedBounds(plaza, plaza);
           const label = name.getBoundingClientRect();
           const hit = button.getBoundingClientRect();
           // 지도 zoom이 적용된 화면 좌표의 간격을 CSS px로 환산합니다.

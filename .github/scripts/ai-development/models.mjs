@@ -10,6 +10,8 @@ class ModelError extends Error {
   }
 }
 
+class InvalidResultJSON extends ModelError {}
+
 const object = (properties) => ({
   type: 'object',
   properties,
@@ -59,6 +61,11 @@ const tools = {
     description:
       'Git이 추적하는 텍스트 파일에서 UI 라벨이나 심벌을 입력한 문자열 그대로 찾습니다. read_file로 해당 위치를 읽을 수 있도록 일치하는 줄 번호를 반환합니다.',
     input: object({ path: string, text: string }),
+  },
+  search_files: {
+    description:
+      '읽기가 허용된 Git 추적 파일에서 문자열 그대로 검색해 경로와 줄 번호를 최대 16건 반환합니다. 경로를 모르거나 심벌이 여러 파일에 걸쳐 있을 때 사용하세요.',
+    input: object({ text: string }),
   },
   read_file: {
     description:
@@ -495,7 +502,7 @@ export function createModels({
         instructions +
         '\n' +
         (mode === 'review' ? reviewFormat : developmentFormat) +
-        '\n긴 파일은 find_in_file로 관련 위치를 찾은 뒤 필요한 부분만 read_file로 읽으세요. 끝부분이 필요하면 line=-1로 바로 확인하세요. 허용된 파일의 미확인 구간은 사용자에게 붙여 달라고 요청하기 전에 직접 조회하세요.';
+        '\n관련 경로를 모르면 search_files로 문자열을 검색하세요. 긴 파일은 find_in_file로 관련 위치를 찾은 뒤 필요한 부분만 read_file로 읽으세요. 끝부분이 필요하면 line=-1로 바로 확인하세요. 허용된 파일의 미확인 구간은 사용자에게 붙여 달라고 요청하기 전에 직접 조회하세요.';
       let correction;
       let specReadTurn;
       let reviewCanPass = true;
@@ -598,6 +605,7 @@ export function createModels({
               mode,
               model,
               turn,
+              correction,
               ok: false,
               diagnostic: error.diagnostic,
               elapsedMs: Math.round(performance.now() - started),
@@ -627,6 +635,7 @@ export function createModels({
             mode,
             model,
             turn,
+            correction,
             usage,
             elapsedMs: Math.round(performance.now() - started),
           }),
@@ -643,6 +652,15 @@ export function createModels({
           );
         let text;
         const output = (isCodex ? data.output : data.content) ?? [];
+        const refused = isCodex
+          ? output.some(({ content }) =>
+              content?.some(({ type }) => type === 'refusal'),
+            )
+          : data.stop_reason === 'refusal';
+        if (refused) {
+          if (correction === 'blocker') return unexplainedStop;
+          throw new ModelError('모델이 결과 제공을 거부했습니다.');
+        }
         if (isCodex) {
           if (data.status !== 'completed')
             throw new ModelError('Codex 응답이 완료되지 않았습니다.');
@@ -691,6 +709,10 @@ export function createModels({
             .filter((block) => block.type === 'text')
             .map((block) => block.text)
             .join('');
+        }
+        if (!text.trim()) {
+          if (correction === 'blocker') return unexplainedStop;
+          throw new ModelError('모델의 최종 결과가 비어 있습니다.');
         }
         let result;
         try {
@@ -794,7 +816,8 @@ export function createModels({
           if (
             (mode !== 'review' &&
               correction !== 'blocker' &&
-              result?.status !== 'completed') ||
+              result?.status !== 'completed' &&
+              !(error instanceof InvalidResultJSON)) ||
             finalTurn ||
             correction === 'edits' ||
             !(
@@ -810,7 +833,12 @@ export function createModels({
               (Array.isArray(result?.findings) && result.findings.length))
           )
             reviewCanPass = false;
-          correction ??= error instanceof CorrectableEditError ? 'edits' : mode;
+          correction ??=
+            mode === 'development' && error instanceof InvalidResultJSON
+              ? 'json'
+              : error instanceof CorrectableEditError
+                ? 'edits'
+                : mode;
           const responseItems = isCodex
             ? output
             : [{ role: 'assistant', content: claudeAssistantContent(output) }];
@@ -820,8 +848,8 @@ export function createModels({
               correction === 'blocker'
                 ? 'needs_human 판정을 유지하세요. 이미 수집한 근거를 바탕으로 구체적인 장애 사유와 사용자가 제공해야 할 정보를 한국어로 설명하세요.'
                 : correction === 'edits'
-                  ? `편집안을 적용하지 못했습니다. 오류 내용은 다음과 같습니다. ${error.message}. 필요하면 해당 소스를 읽고 같은 HEAD를 기준으로 교정한 변경안 전체를 반환하세요. 변경안의 편집은 앞에서부터 순서대로 적용됩니다. 요청된 변경은 모두 보존하고, 진행할 수 없으면 이유를 설명하세요. ${developmentFormat}`
-                  : correction === 'development'
+                  ? `편집안을 적용하지 못했습니다. 오류 내용은 다음과 같습니다. ${error.message}.${error.candidateExcerpt ? ` 생성된 후보의 참고 자료(줄 번호와 텍스트): ${JSON.stringify(error.candidateExcerpt)}.` : ''} 필요하면 해당 소스를 읽고 같은 HEAD를 기준으로 교정한 변경안 전체를 반환하세요. 변경안의 편집은 앞에서부터 순서대로 적용됩니다. 요청된 변경은 모두 보존하고, 진행할 수 없으면 이유를 설명하세요. ${developmentFormat}`
+                  : correction === 'development' || correction === 'json'
                     ? `같은 근거를 사용해 개발 결과 JSON을 교정하고 요청된 동작 전체를 보존하세요. 한도에 맞추기 위해 필요한 편집을 빼지 마세요. 검증 오류: ${error.message}. ${developmentFormat}`
                     : `같은 근거와 판정을 유지해 리뷰 결과 JSON을 교정하세요. 실질적인 지적 사항을 보존하세요. pass가 지적 사항과 모순되면 근거를 담아 changes_requested를 반환하고, 모순을 해소할 수 없으면 needs_human을 반환하세요. 지적 사항을 지어내지 마세요. 검증 오류: ${error.message}. ${reviewFormat}`,
           });
@@ -838,7 +866,7 @@ function parseJSON(text) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new ModelError('AI가 유효한 JSON을 반환하지 않았습니다.');
+    throw new InvalidResultJSON('AI가 유효한 JSON을 반환하지 않았습니다.');
   }
 }
 

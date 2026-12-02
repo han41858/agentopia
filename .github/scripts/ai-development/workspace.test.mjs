@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { format } from 'prettier';
+import formatterOptions from '../../../prettier.config.mjs';
 import {
   formatChanges,
   resolveEdits,
@@ -61,6 +69,60 @@ test('rejects stale edits and file/directory collisions', () => {
       ],
       snapshot,
     ),
+  );
+});
+
+test('reports independent edit conflicts and skips dependent edits without applying any changes', () => {
+  const left = 'src/left.ts';
+  const right = 'src/right.ts';
+  const unaffected = 'src/unaffected.ts';
+  const originals = new Map([
+    [left, 'private-left'],
+    [right, 'private-right private-right'],
+    [unaffected, 'value'],
+  ]);
+  const work = {
+    files: new Map([...originals.keys()].map((path) => [path, '100644'])),
+    read: (path) => originals.get(path),
+  };
+  const edits = [
+    { path: left, before: 'missing', after: 'new' },
+    { path: left, before: 'private-left', after: 'later' },
+    { path: right, before: 'private-right', after: 'new' },
+    { path: unaffected, before: 'value', after: 'changed' },
+  ];
+  assert.throws(
+    () => resolveEdits(edits, work),
+    (error) => {
+      assert.match(
+        error.message,
+        /src\/left\.ts \(1번째 편집\).*원문을 찾을 수 없습니다/,
+      );
+      assert.match(
+        error.message,
+        /src\/right\.ts \(3번째 편집\).*원문이 여러 곳/,
+      );
+      assert.match(error.message, /2번째 편집을 확인하지 못했습니다/);
+      assert.doesNotMatch(error.message, /4번째|private-/);
+      assert.match(
+        error.diagnostic,
+        /1번째 편집.*3번째 편집.*2번째 편집을 확인하지 못했습니다/,
+      );
+      assert.doesNotMatch(error.diagnostic, /private-/);
+      return true;
+    },
+  );
+  assert.equal(originals.get(unaffected), 'value');
+  assert.throws(
+    () =>
+      resolveEdits(
+        [
+          ...edits,
+          { path: '.github/workflows/ci.yml', before: 'old', after: 'new' },
+        ],
+        work,
+      ),
+    /허용 범위 밖의 파일/,
   );
 });
 
@@ -145,6 +207,25 @@ test('formats proposals before publication and drops format-only no-ops', async 
   ]);
 });
 
+test('stabilizes CSS that Prettier changes again on its second pass', async () => {
+  const path = 'src/dialog-layout.css';
+  const text = [
+    '.issue-dialog .dialog-heading {',
+    '  display: grid;',
+    "  grid-template-areas: 'number status . activity close';",
+    '  grid-template-columns: max-content max-content minmax( 0, 1fr) max-content max-content;',
+    '}',
+  ].join('\n');
+  const options = { ...formatterOptions, filepath: path };
+  const first = await format(text, options);
+  const stable = await format(first, options);
+  assert.notEqual(stable, first);
+  assert.equal(await format(stable, options), stable);
+  assert.deepEqual(await formatChanges([{ path, text }], snapshot), [
+    { path, text: stable },
+  ]);
+});
+
 test('syntax failures report file and parser position without disclosing source', async () => {
   for (const [path, text] of [
     ['src/value.ts', 'const privateValue = ;'],
@@ -156,6 +237,56 @@ test('syntax failures report file and parser position without disclosing source'
       return true;
     });
   }
+});
+
+test('cross-file lookup searches only readable snapshot files and caps literal matches', (t) => {
+  const previous = process.cwd();
+  const directory = mkdtempSync(join(tmpdir(), 'agentopia-search-'));
+  t.after(() => {
+    process.chdir(previous);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  process.chdir(directory);
+  execFileSync('git', ['init', '--quiet']);
+  for (const path of ['src', 'e2e', '.github']) mkdirSync(path);
+  writeFileSync('src/a.ts', '// moatBridge.map\n// moatBridgeXmap\n');
+  writeFileSync('e2e/map.spec.ts', '// moatBridge.map\n');
+  writeFileSync(
+    'src/z.css',
+    '// common exact across\n'.repeat(16) + '// common\n'.repeat(4),
+  );
+  writeFileSync('src/zz.css', '// across\n');
+  writeFileSync('src/.env.ts', '// moatBridge.map hidden\n');
+  writeFileSync('.github/private.md', '// moatBridge.map hidden\n');
+  writeFileSync('src/large.md', 'moatBridge.map' + 'x'.repeat(1024 * 1024));
+  symlinkSync('a.ts', 'src/link.ts');
+  execFileSync('git', ['add', '.']);
+  const tree = execFileSync('git', ['write-tree'], { encoding: 'utf8' }).trim();
+  const work = gitSnapshot(tree, tree);
+  assert.equal(
+    work.inspect('search_files', { text: 'moatBridge.map' }),
+    'e2e/map.spec.ts:1: // moatBridge.map\nsrc/a.ts:1: // moatBridge.map',
+  );
+  assert.match(work.missingUiSpec(['src/a.ts']), /e2e\/map\.spec\.ts/);
+  for (const [tool, path] of [
+    ['search_files', undefined],
+    ['find_in_file', 'src/z.css'],
+  ]) {
+    const common = work.inspect(tool, { path, text: 'common' }).split('\n');
+    assert.equal(common.length, 17);
+    assert.match(common[15], /(?:^|:)16: \/\/ common/);
+    assert.match(common[16], /일치하는 줄이 더 있습니다/);
+    const exact = work.inspect(tool, { path, text: 'exact' }).split('\n');
+    assert.equal(exact.length, 16);
+    assert.match(exact[15], /(?:^|:)16: \/\/ common exact/);
+  }
+  const across = work.inspect('search_files', { text: 'across' });
+  assert.match(across, /일치하는 줄이 더 있습니다/);
+  assert.doesNotMatch(across, /src\/zz\.css/);
+  assert.equal(
+    work.inspect('search_files', { text: 'missing' }),
+    '일치하는 줄이 없습니다.',
+  );
 });
 
 test('literal lookup locates UI text without counting as a full UI spec read', (t) => {
