@@ -9,9 +9,9 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def collect(report, cwd):
-    """Return (flaky, failed) as lists of ("path:line › title", test) pairs."""
+    """Return (flaky, failed, passed) as lists of ("path:line › title", test) pairs."""
     root = report.get("config", {}).get("rootDir", cwd)
-    groups = {"flaky": [], "unexpected": []}
+    groups = {"flaky": [], "unexpected": [], "expected": []}
 
     def walk(suite, titles):
         for spec in suite.get("specs", []):
@@ -26,21 +26,32 @@ def collect(report, cwd):
     # 파일 단위 스위트의 제목은 파일 이름이므로 제목 경로에서 뺍니다.
     for suite in report.get("suites", []):
         walk(suite, [])
-    return groups["flaky"], groups["unexpected"]
+    return groups["flaky"], groups["unexpected"], groups["expected"]
+
+
+def first_line(message):
+    lines = ANSI.sub("", message or "").strip().splitlines()
+    return lines[0][:200] if lines else ""
 
 
 def first_error(test):
     for result in test.get("results", []):
         message = (result.get("error") or {}).get("message")
         if message:
-            line = ANSI.sub("", message).strip().splitlines()[0]
-            return line[:200]
+            return first_line(message)
     return ""
 
 
-def summary(flaky, failed):
+def summary(errors, flaky, failed, passed):
     lines = ["## UI test"]
-    if not flaky and not failed:
+    # 웹 서버 시작 오류처럼 테스트 밖에서 난 오류나 실행된 테스트가 없는 보고서는
+    # 통과로 표시하지 않습니다.
+    if errors:
+        lines += ["", f"### 테스트 밖에서 발생한 실행 오류: {len(errors)}개", ""]
+        lines += [f"- {first_line(error.get('message'))}" for error in errors]
+    if not flaky and not failed and not passed:
+        lines += ["", "실행된 UI 테스트가 없습니다."]
+    elif not errors and not flaky and not failed:
         lines.append("모든 UI 테스트가 첫 실행에서 통과했습니다.")
     if flaky:
         lines += ["", f"### 재시도에서 통과한 테스트 (flaky): {len(flaky)}개", "",
@@ -61,8 +72,8 @@ def main(path):
         # 테스트가 시작되기 전에 실패하면 보고서가 없습니다. 실패는 앞 단계에 남습니다.
         print(f"No Playwright report at {path}.")
         report = None
-    flaky, failed = collect(report, os.getcwd()) if report else ([], [])
-    text = summary(flaky, failed) if report else ""
+    flaky, failed, passed = collect(report, os.getcwd()) if report else ([], [], [])
+    text = summary(report.get("errors", []), flaky, failed, passed) if report else ""
     print(text, end="")
     if text and (target := os.environ.get("GITHUB_STEP_SUMMARY")):
         with open(target, "a", encoding="utf-8") as output:
