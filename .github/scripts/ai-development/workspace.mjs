@@ -2,6 +2,7 @@ import { format } from 'prettier';
 import formatterOptions from '../../../prettier.config.mjs';
 import { execFileSync } from 'node:child_process';
 
+const maxFormatPasses = 4;
 const maxBuffer = 8 * 1024 * 1024;
 const maxFileBytes = 1024 * 1024;
 const protectedNames = /^(?:\.git|node_modules)$/i;
@@ -167,7 +168,19 @@ export async function formatChanges(changes, work) {
     let formatted = null;
     if (text !== null) {
       try {
-        formatted = await format(text, { ...formatterOptions, filepath: path });
+        formatted = text;
+        for (let pass = 1; pass <= maxFormatPasses; pass++) {
+          const next = await format(formatted, {
+            ...formatterOptions,
+            filepath: path,
+          });
+          if (next === formatted) break;
+          if (pass === maxFormatPasses)
+            throw new WorkspaceError(
+              `${path} — Prettier 결과가 ${maxFormatPasses}회 안에 안정되지 않았습니다.`,
+            );
+          formatted = next;
+        }
       } catch (error) {
         if (error.name !== 'SyntaxError') throw error;
         const { line, column } = error.loc?.start ?? {};

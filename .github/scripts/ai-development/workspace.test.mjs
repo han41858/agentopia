@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { format } from 'prettier';
+import formatterOptions from '../../../prettier.config.mjs';
 import {
   formatChanges,
   resolveEdits,
@@ -142,6 +144,25 @@ test('formats proposals before publication and drops format-only no-ops', async 
   );
   assert.deepEqual(await formatChanges([{ path, text: null }], snapshot), [
     { path, text: null },
+  ]);
+});
+
+test('stabilizes CSS that Prettier changes again on its second pass', async () => {
+  const path = 'src/dialog-layout.css';
+  const text = [
+    '.issue-dialog .dialog-heading {',
+    '  display: grid;',
+    "  grid-template-areas: 'number status . activity close';",
+    '  grid-template-columns: max-content max-content minmax( 0, 1fr) max-content max-content;',
+    '}',
+  ].join('\n');
+  const options = { ...formatterOptions, filepath: path };
+  const first = await format(text, options);
+  const stable = await format(first, options);
+  assert.notEqual(stable, first);
+  assert.equal(await format(stable, options), stable);
+  assert.deepEqual(await formatChanges([{ path, text }], snapshot), [
+    { path, text: stable },
   ]);
 });
 
