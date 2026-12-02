@@ -807,9 +807,36 @@ for (const width of [320, 390, 1280]) {
             width: document.documentElement.clientWidth,
             scrollWidth: document.documentElement.scrollWidth,
           }));
+          const contentSizing = await regions.evaluateAll((nodes) =>
+            nodes.map((region) => {
+              const area = region.querySelector('.kingdom-area');
+              const map = region.closest('.map-viewport');
+              const kingdoms = region.closest('.kingdoms');
+              if (!area || !map || !kingdoms) {
+                throw new Error('왕국 또는 지도 영역을 찾지 못했습니다.');
+              }
+              const widths = (selector: string) =>
+                Array.from(
+                  region.querySelectorAll(selector),
+                  (element) => element.getBoundingClientRect().width,
+                );
+              return {
+                mapPaddingInline: getComputedStyle(map).paddingInline,
+                columnGap: getComputedStyle(kingdoms).columnGap,
+                areaPaddingInline: getComputedStyle(area).paddingInline,
+                heritage: widths('.heritage-arc'),
+                heritageSlots: widths('.heritage-slot'),
+                palace: widths('button.kingdom'),
+                bridge: widths('.branch-bridge'),
+                plaza: widths('[data-road-role="plaza"]'),
+                workshops: widths('.kingdom-workshops'),
+                issues: widths('.kingdom-fields .monster-marker'),
+              };
+            }),
+          );
           await testInfo.attach(`${width}px ${mode}: 왕국 두 개의 배치`, {
             body: JSON.stringify(
-              { viewport, regionBoxes, areaBoxes, wallBoxes },
+              { viewport, regionBoxes, areaBoxes, wallBoxes, contentSizing },
               null,
               2,
             ),

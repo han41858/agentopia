@@ -32,12 +32,13 @@
   .map-viewport {
     /* The header already reserves room for the expanded bookmark's usage line. */
     padding-block-start: 2px;
-    padding-inline: 4px;
+    padding-inline: 2px;
   }
   .kingdoms {
-    column-gap: 6px;
+    column-gap: 4px;
   }
   .kingdom-area {
+    --heritage-courtyard-padding-inline: 16px;
     padding-inline: 16px;
   }
 }
