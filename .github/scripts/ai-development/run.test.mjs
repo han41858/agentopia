@@ -838,6 +838,9 @@ function registerRecoveryCase(group, testCase) {
     if (scenario === 'repeated-stale-edit' || scenario === 'blocked-edit') {
       await assert.rejects(import(runner + '?first'));
       assert.equal(saved().status, 'failed');
+      const summary = readFileSync(stepSummary, 'utf8');
+      assert.match(summary, /^## AI 개발 실패/m);
+      assert.ok(summary.includes(saved().reason));
       assert.match(
         saved().reason,
         scenario === 'blocked-edit' ? /허용 범위/ : /1번째 편집.*원문/,
@@ -971,6 +974,7 @@ function registerRecoveryCase(group, testCase) {
     }
     if (scenario === 'pre-review-cancelled') {
       assert.equal(saved().status, 'waiting_ci');
+      assert.match(last, /^\*\*1차 실행 · 리뷰 전 CI 대기/);
       assert.equal(reviewCalls, 0);
       assert.equal(developmentCalls, 1);
       process.env.GITHUB_RUN_ID = '2';
@@ -1051,6 +1055,9 @@ function registerRecoveryCase(group, testCase) {
     }
     if (scenario === 'development-human') {
       assert.equal(saved().status, 'needs_human');
+      const summary = readFileSync(stepSummary, 'utf8');
+      assert.match(summary, /^## 사람 확인 필요/m);
+      assert.ok(summary.includes(saved().reason));
       writeFileSync(
         event,
         JSON.stringify({

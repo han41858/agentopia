@@ -317,18 +317,25 @@ async function publishChanges(head, title, changes) {
   return sha;
 }
 
-function rejectManualCI(reason) {
-  if (env.GITHUB_STEP_SUMMARY) {
-    const safeReason = reason
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replace(/\s+/g, ' ');
+function writeRunSummary(title, reason) {
+  if (!env.GITHUB_STEP_SUMMARY) return;
+  const safeReason = reason
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replace(/\s+/g, ' ');
+  try {
     appendFileSync(
       env.GITHUB_STEP_SUMMARY,
-      `## 운영자 CI 재개 거부\n\n<p>${safeReason}</p>\n`,
+      `## ${title}\n\n<p>${safeReason}</p>\n`,
     );
+  } catch {
+    console.warn('Actions 실행 요약을 기록하지 못했습니다.');
   }
+}
+
+function rejectManualCI(reason) {
+  writeRunSummary('운영자 CI 재개 거부', reason);
   throw new Error(reason);
 }
 
@@ -439,6 +446,8 @@ async function main() {
     lastStatus = status;
     lastPullNumber = state.pullNumber;
     comment = await writeJournal({ repo, number, comment, body, checkpoint });
+    if (status === 'needs_human') writeRunSummary('사람 확인 필요', reason);
+    if (status === 'failed') writeRunSummary('AI 개발 실패', reason);
   }
 
   async function ready(message, reviewId) {

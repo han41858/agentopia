@@ -12,6 +12,7 @@ const labels = {
   reviewing: '리뷰 중',
   revising: '수정 중',
   recovering: '재개 중',
+  waiting_ci: '리뷰 전 CI 대기',
   ready: 'CI 대기',
   failed: '실패',
   needs_human: '사람 확인 필요',
