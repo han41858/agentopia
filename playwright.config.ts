@@ -11,9 +11,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
     ? [
-        ['github'],
         ['list'],
-        // CI 요약과 결과물에 flaky 테스트를 남기는 데 사용합니다.
+        // CI 요약, 실패·flaky 주석(.github/scripts/ai-development/ui-report.mjs)과
+        // 결과물에 사용합니다. github 리포터 주석은 이 주석으로 대체합니다.
         ['json', { outputFile: 'test-results/results.json' }],
       ]
     : 'list',

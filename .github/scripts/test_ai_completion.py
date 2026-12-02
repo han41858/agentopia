@@ -1,6 +1,8 @@
 import issue_journal
 import base64
 import json
+import subprocess
+import sys
 import importlib.util
 import subprocess
 import unittest
@@ -231,6 +233,61 @@ class CompletionTest(unittest.TestCase):
                     feedback, blocker = completion.ci_feedback({"id": 7, "run_attempt": 2})
                 self.assertIsNone(feedback)
                 self.assertIn("자동 수정할 위치를 확인할 수 없습니다", blocker)
+
+    def test_feedback_summary_is_one_sanitized_line(self):
+        feedback = (
+            "e2e/layout.spec.ts:845 배치 — Error: 왕국 너비\n\nExpected: 407.75\nReceived: 69.59\n"
+            "측정 첨부 「@team [x](https://example.com)」: {\"a\":\"<b>\"}\n"
+            "src/main.tsx:4 Property `x` does not exist"
+        )
+        summary = completion.feedback_summary(feedback)
+        self.assertEqual(summary, "e2e/layout.spec.ts:845 배치 — Error: 왕국 너비 Expected: 407.75 Received: 69.59 외 1건")
+        self.assertEqual(completion.feedback_summary("npm run format:check"), "npm run format:check")
+        self.assertEqual(completion.feedback_summary(None), "")
+        injected = completion.feedback_summary("src/a.ts:1 @admin <img> [link](https://evil.example) `code`" + "x" * 500)
+        self.assertNotRegex(injected, r"[@<>\[\]`\n]|https?:")
+        self.assertLessEqual(len(injected), 240)
+
+    def test_cli_returns_feedback_blocker_and_summary(self):
+        data = {"ci": {"id": 7, "run_attempt": 1},
+                "jobs": [{"id": 9, "name": "UI test", "conclusion": "failure", "steps": []}],
+                "annotations": {"9": [{"annotation_level": "failure", "path": "e2e/layout.spec.ts", "start_line": 3,
+                                       "message": "배치 — Expected: 1\nReceived: 2\n측정 첨부 「값」: {\"w\":2}"}]}}
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("ai-completion.py")), "--format-ci-feedback"],
+                                input=json.dumps(data), capture_output=True, text=True, check=True)
+        feedback, blocker, summary = json.loads(result.stdout)
+        self.assertIn("측정 첨부 「값」: {\"w\":2}", feedback)
+        self.assertIsNone(blocker)
+        self.assertEqual(summary, "e2e/layout.spec.ts:3 배치 — Expected: 1 Received: 2")
+
+    def test_completion_records_the_summary_and_dispatches_full_feedback(self):
+        head = "a" * 40
+        state = {"head": head, "base": "base", "runId": 7, "recovery": {"issue": "i"}}
+        pull = {"number": 2, "state": "open", "merged_at": None, "draft": True,
+                "head": {"sha": head, "repo": {"full_name": completion.REPO}},
+                "body": "<!-- agentopia-ai-issue:1 -->"}
+        ci = {"head_sha": head, "pull_requests": [{"number": 2}], "status": "completed",
+              "conclusion": "failure", "id": 81, "run_attempt": 1}
+        feedback = "e2e/layout.spec.ts:9 배치 — Expected: 1\nReceived: 2\n측정 첨부 「값」: {\"w\":2}"
+
+        def repo(path, **kwargs):
+            if path.startswith("pulls?"):
+                return [pull]
+            if path.startswith("actions/runs/81/attempts/1/jobs"):
+                return {"jobs": [{"id": 9, "name": "UI test", "conclusion": "failure", "steps": []}]}
+            return {"workflow_runs": [ci]}
+
+        with patch.object(completion, "eligible", return_value=True), patch.object(
+            completion, "ready_state", return_value=state
+        ), patch.object(completion, "repo", side_effect=repo), patch.object(
+            completion, "current_target", return_value=pull
+        ), patch.object(completion, "ci_feedback", return_value=(feedback, None)), patch.object(
+            completion, "record_event"
+        ) as journal, patch.object(completion, "request_recovery") as recovery:
+            completion.complete(1, 7)
+        self.assertEqual(journal.call_args.args[4], "CI 실패 · e2e/layout.spec.ts:9 배치 — Expected: 1 Received: 2")
+        self.assertEqual(journal.call_args.kwargs["kind"], "ci_ui")
+        self.assertEqual(recovery.call_args.args[2], feedback)
 
     def test_format_only_failure_with_no_file_annotations(self):
         job = {"id": 17, "name": "Test and build", "conclusion": "failure",

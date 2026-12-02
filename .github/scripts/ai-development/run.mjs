@@ -1376,21 +1376,23 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
         if (ci.conclusion !== 'success') {
           if (ci.conclusion !== 'failure')
             throw new Stop(`리뷰 전 검사를 통과하지 못했습니다. ${ciLink}`);
-          const [feedback, blocker] = await reviewCIFeedback(repo, ci);
+          const [feedback, blocker, summary] = await reviewCIFeedback(repo, ci);
           await checkBase(baseSha);
           if (!feedback) throw new Stop(blocker);
+          // The same one-line form as the completion stage's CI failure entry.
+          const failure = safeText(summary ?? '', 300);
           if (
             feedback !== 'npm run format:check' &&
             recovery.preReviewRepairs
           ) {
             throw new LimitReached(
-              `리뷰 전 자동 수정 한도(1회)에 도달했습니다. ${ciLink}`,
+              `리뷰 전 자동 수정 한도(1회)에 도달했습니다. ${failure} · ${ciLink}`,
               'pre_review_ci_repair_limit',
             );
           }
           await save(
             'waiting_ci',
-            `리뷰 전 검사 실패 · 자동 수정 예정 · ${ciLink}`,
+            `리뷰 전 검사 실패 · ${failure} · 자동 수정 예정 · ${ciLink}`,
             { type: 'pre_review_failed' },
           );
           preReviewFailure = { head, base: baseSha, feedback };
