@@ -379,9 +379,18 @@ async function main() {
     rejectManualCI(
       '쓰기 권한이 있는 운영자가 실행/시도 번호를 입력해야 합니다. 완료 단계용 복구 입력은 비워 두세요.',
     );
+  const sequenceParent = event.inputs?.sequence_parent;
+  if (
+    sequenceParent &&
+    (!/^[1-9]\d*$/.test(sequenceParent) ||
+      sequenceParent !== env.AI_SEQUENTIAL_PARENT ||
+      recoveryRun ||
+      manualCiAttempt)
+  )
+    throw new Error('검증된 순차 개발 예약이 없습니다.');
   const botRecovery =
     env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
-    recoveryRun &&
+    (recoveryRun || sequenceParent) &&
     sender === 'github-actions[bot]';
   const access = botRecovery
     ? { permission: 'write' }
