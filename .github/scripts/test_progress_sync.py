@@ -98,6 +98,10 @@ class ProgressSyncTest(unittest.TestCase):
         issue = {"state": "open", "updated_at": "2026-11-30T10:05:00Z"}
         pull = {"merged_at": None, "head": {"sha": "b" * 40},
                 "base": {"ref": "dev", "repo": {"full_name": progress.journal.REPO}}}
+        commits = [{"sha": "b" * 40, "parents": [{"sha": "0" * 40}], "commit": {
+            "message": "수정\n\n<!-- agentopia-ai-issue:7 -->", "verification": {"verified": True},
+            "author": {"name": "Publisher", "email": "p@example.com"},
+            "committer": {"name": "GitHub", "email": "noreply@github.com"}}}]
         pr_comments = []
         writes = []
         fail_mirror = False
@@ -116,7 +120,7 @@ class ProgressSyncTest(unittest.TestCase):
                 else:
                     self.fail(path)
                 return
-            return {"issues/7": issue, "pulls/9": pull,
+            return {"issues/7": issue, "pulls/9": pull, "pulls/9/commits?per_page=100": commits,
                     "issues/7/comments?per_page=100": [issue_comment],
                     "issues/9/comments?per_page=100": pr_comments}[path]
 
@@ -153,6 +157,9 @@ class ProgressSyncTest(unittest.TestCase):
             self.assertIn("수동 수정 요청", body)
             self.assertIn("수동 머지", body)
             self.assertRegex(body, r"<!-- event:[a-f0-9]{24}:manual_merge -->")
+            self.assertEqual(checkpoint["outcome"], {"result": "manual", "pullNumber": 9, "manualResumes": 0,
+                                                     "externalCommits": 0, "manualMerge": True, "mergedBy": None})
+            self.assertIn("해결 완료 · 결과: 수동 완료 (수동 머지)", body.split("**진행 기록**")[0])
             self.assertIn("b" * 40, body)
             self.assertIn("해결 완료", pr_comments[0]["body"])
             run_event(9)
@@ -173,9 +180,28 @@ class ProgressSyncTest(unittest.TestCase):
             self.assertIn("다시 열림", body.split("**진행 기록**")[0])
             self.assertIn("수동 머지", body.split("**진행 기록**")[1])
             self.assertRegex(body, r"<!-- event:[a-f0-9]{24}:reopened -->")
+            self.assertNotIn("outcome", checkpoint)
+            self.assertEqual([entry["result"] for entry in checkpoint["outcomeHistory"]], ["manual"])
+            self.assertIn("다시 열림 · 이전 결과: 수동 완료", body.split("**진행 기록**")[0])
+            self.assertIn("결과: 수동 완료", body.split("**진행 기록**")[1])
             self.assertIn("다시 열림", pr_comments[0]["body"])
             self.assertEqual(writes[-2:], ["issues/comments/17", "issues/comments/19"])
             self.assertEqual(len(writes), 4)
+
+    def test_manual_merge_completes_when_classification_lookup_fails(self):
+        source = {"state": "closed", "state_reason": "completed", "closed_at": "time"}
+        pull = {"merged_at": "time", "head": {"sha": "b" * 40},
+                "base": {"ref": "dev", "repo": {"full_name": progress.journal.REPO}}}
+        failure = progress.journal.GitHubError("GitHub GET pulls/9/commits: HTTP 502")
+        with patch.object(progress, "repo", side_effect=[source, pull, source]), patch.object(
+            progress.journal, "repo", side_effect=failure
+        ), patch.object(progress.journal, "checkpoint", return_value=({"body": ""}, {})), patch.object(
+            progress.journal, "record_event"
+        ) as write:
+            self.assertTrue(progress.reconcile_lifecycle(7, {"issue": 7, "pullNumber": 9, "status": "needs_human"}, 9))
+        self.assertEqual(write.call_args.kwargs["status"], "merged")
+        self.assertEqual(write.call_args.kwargs["outcome"], {"result": "unclassified", "pullNumber": 9, "reason": str(failure)})
+        self.assertIn(f"결과: 판정 불가 ({failure})", write.call_args.args[4])
 
     def test_preserves_automatic_completion_and_checks_latest_issue_state(self):
         source = {"state": "closed", "state_reason": "completed", "closed_at": "time"}
