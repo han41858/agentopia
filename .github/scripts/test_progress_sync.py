@@ -158,7 +158,7 @@ class ProgressSyncTest(unittest.TestCase):
             self.assertIn("수동 머지", body)
             self.assertRegex(body, r"<!-- event:[a-f0-9]{24}:manual_merge -->")
             self.assertEqual(checkpoint["outcome"], {"result": "manual", "pullNumber": 9, "manualResumes": 0,
-                                                     "humanCommits": 0, "manualMerge": True, "mergedBy": None})
+                                                     "externalCommits": 0, "manualMerge": True, "mergedBy": None})
             self.assertIn("해결 완료 · 결과: 수동 완료 (수동 머지)", body.split("**진행 기록**")[0])
             self.assertIn("b" * 40, body)
             self.assertIn("해결 완료", pr_comments[0]["body"])

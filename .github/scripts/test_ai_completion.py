@@ -58,7 +58,7 @@ class CompletionTest(unittest.TestCase):
             mutations.append(kwargs["query"])
             pull["draft"] = "convertPullRequestToDraft" in kwargs["query"]
 
-        outcome = {"result": "autonomous", "pullNumber": 2, "manualResumes": 0, "humanCommits": 0,
+        outcome = {"result": "autonomous", "pullNumber": 2, "manualResumes": 0, "externalCommits": 0,
                    "manualMerge": False, "mergedBy": "publisher"}
         with patch.object(completion, "record_event") as journal, patch.object(
             completion, "classify", return_value=outcome
@@ -352,8 +352,8 @@ def merge_commit(name, email, message):
 
 
 BOT_MERGE = merge_commit(*issue_journal.ACTIONS_GIT, "dev 기준 갱신\n\n<!-- agentopia-ai-issue:1 -->")
-HUMAN_DEV_MERGE = merge_commit("Han", "han@example.com", "Merge branch 'dev' into ai/issue-1-codex")
-HUMAN_COMMIT = {"sha": "4" * 40, "parents": [{"sha": "0" * 40}], "commit": {
+CHAT_DEV_MERGE = merge_commit("Owner", "owner@example.com", "Merge branch 'dev' into ai/issue-1-codex")
+CHAT_COMMIT = {"sha": "4" * 40, "parents": [{"sha": "0" * 40}], "commit": {
     "message": "🐛 수정\n\nCo-authored-by: Codex <noreply@openai.com>",
     "author": {"name": "Codex", "email": "noreply@openai.com"},
     "committer": {"name": "Codex", "email": "noreply@openai.com"}, "verification": {"verified": False}}}
@@ -377,8 +377,8 @@ class CompletionOutcomeTest(unittest.TestCase):
         cases = [
             ("no intervention", [api_commit(), BOT_MERGE], "", True, "autonomous"),
             ("manual resume only", [api_commit()], resumed, True, "resumed"),
-            ("resume with human commit", [api_commit(), HUMAN_COMMIT], resumed, True, "manual"),
-            ("human dev merge only", [api_commit(), HUMAN_DEV_MERGE], "", True, "manual"),
+            ("resume with chat-session commit", [api_commit(), CHAT_COMMIT], resumed, True, "manual"),
+            ("chat-session dev merge only", [api_commit(), CHAT_DEV_MERGE], "", True, "manual"),
             ("manual merge only", [api_commit()], "", False, "manual"),
             ("manual merge event", [api_commit()], event("manual_merge"), True, "manual"),
             ("web edit without marker", [api_commit(marker=False)], "", True, "manual"),
@@ -394,10 +394,10 @@ class CompletionOutcomeTest(unittest.TestCase):
 
     def test_evidence_fields_and_text(self):
         body = event("manual_resume") + "\n" + event("manual_resume")
-        outcome = self.outcome([api_commit(), HUMAN_COMMIT], body, automatic_merge=False)
-        self.assertEqual(outcome, {"result": "manual", "pullNumber": 2, "manualResumes": 2, "humanCommits": 1,
+        outcome = self.outcome([api_commit(), CHAT_COMMIT], body, automatic_merge=False)
+        self.assertEqual(outcome, {"result": "manual", "pullNumber": 2, "manualResumes": 2, "externalCommits": 1,
                                    "manualMerge": True, "mergedBy": "publisher"})
-        self.assertEqual(issue_journal.outcome_text(outcome), "결과: 수동 완료 (수동 재개 2 · 사람 커밋 1 · 수동 머지)")
+        self.assertEqual(issue_journal.outcome_text(outcome), "결과: 수동 완료 (수동 재개 2 · 자동화 외 커밋 1 · 수동 머지)")
         self.assertEqual(self.outcome([api_commit()], merged_by="someone")["result"], "manual")
         self.assertEqual(issue_journal.outcome_text(self.outcome([api_commit()])), "결과: 무개입 완료")
 

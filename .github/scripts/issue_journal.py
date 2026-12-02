@@ -96,25 +96,26 @@ def automation_commit(commit, issue):
 def completion_outcome(issue, number, pull, body, *, automatic_merge):
     """Classify a confirmed merge from journal events, work branch commits and the merge path."""
     commits = repo(f"pulls/{number}/commits?per_page=100", pages=True)
-    human = sum(not automation_commit(commit, issue) for commit in commits)
+    # Chat-session commits pushed with the owner's account are outside the automation.
+    external = sum(not automation_commit(commit, issue) for commit in commits)
     counts = event_counts(body)
     merged_by = (pull.get("merged_by") or {}).get("login")
     author = (pull.get("user") or {}).get("login")
-    # The automation merges with the publishing token, which may be a person's account.
+    # The automation merges with the publishing token, which may be the owner's account.
     manual_merge = (not automatic_merge or counts["manual_merge"] > 0
                     or bool(merged_by and author and merged_by != author))
     resumes = counts["manual_resume"]
-    result = "manual" if human or manual_merge else "resumed" if resumes else "autonomous"
+    result = "manual" if external or manual_merge else "resumed" if resumes else "autonomous"
     return {"result": result, "pullNumber": number, "manualResumes": resumes,
-            "humanCommits": human, "manualMerge": manual_merge, "mergedBy": merged_by}
+            "externalCommits": external, "manualMerge": manual_merge, "mergedBy": merged_by}
 
 
 def outcome_text(outcome):
     details = []
     if outcome["manualResumes"]:
         details.append(f"수동 재개 {outcome['manualResumes']}")
-    if outcome["humanCommits"]:
-        details.append(f"사람 커밋 {outcome['humanCommits']}")
+    if outcome["externalCommits"]:
+        details.append(f"자동화 외 커밋 {outcome['externalCommits']}")
     if outcome["manualMerge"]:
         details.append("수동 머지")
     suffix = f" ({' · '.join(details)})" if details else ""
