@@ -1973,21 +1973,28 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
 test('Money Flow execution sections assign roles only to their linked attempt', () => {
   const region = { ...commitTrail, slug: 'han41858/money-flow' };
   const id = 46827716231;
-  const current = run(180, {
+  const current = run(191, {
     id,
     run_attempt: 1,
     status: 'in_progress',
     run_started_at: '2026-11-19T15:50:00Z',
   });
+  const developmentRun = {
+    ...current,
+    id: id + 1,
+    display_title: 'AI development for Issue #193',
+  };
   const observedPull = {
     ...pull,
-    number: 191,
-    body: 'Closes #180',
-    head: { ...pull.head, ref: 'ai/issue-180' },
+    number: 194,
+    html_url: `https://github.com/${region.slug}/pull/194`,
+    body: 'Closes #191',
+    head: { ...pull.head, ref: 'ai/issue-191' },
   };
-  const candidate = 'Codex 개발 후보 1회차입니다.';
-  const reviewLine =
-    '- 15:55 리뷰 중 · PR #191의 현재 HEAD를 Claude가 검토합니다.';
+  const candidate = 'Codex 개발 후보 2회차입니다.';
+  const reviewSentence =
+    '- 18:03 리뷰 중 · PR #194의 현재 HEAD를 Claude가 검토합니다.';
+  const reviewLine = `${reviewSentence} · [PR #194](${observedPull.html_url})`;
   const earlierSection = [
     '### 이전 실행',
     `[Actions](https://github.com/${region.slug}/actions/runs/${id - 1}/attempts/1)`,
@@ -1999,13 +2006,15 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
     summary: string,
     entries: string[],
     fields: Parameters<typeof comment>[2] = {},
+    issueNumber = 191,
   ) {
+    const runId = issueNumber === 193 ? developmentRun.id : id;
     const marker = comment(
-      180,
+      issueNumber,
       status,
       {
         runId: undefined,
-        run: String(id),
+        run: String(runId),
         attempt: 1,
         developer: undefined,
         reviewer: undefined,
@@ -2018,17 +2027,18 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
       created_at: '2026-11-19T15:40:00Z',
       updated_at: '2026-11-19T15:56:00Z',
       body: [
-        '## AI 개발 진행',
-        '',
-        '**현재 상태**',
+        status === 'developing'
+          ? '**AI 개발 · 1차 실행 · 개발 중**'
+          : '## AI 개발 진행',
         summary,
         '',
-        ...earlierSection,
+        '**진행 기록**',
         '',
-        '### 2차 실행',
-        `[Actions](https://github.com/${region.slug}/actions/runs/${id}/attempts/1)`,
+        `**1차 실행** · [Actions](https://github.com/${region.slug}/actions/runs/${runId}/attempts/1)`,
         '',
         ...entries,
+        '',
+        ...earlierSection,
         '',
         marker.body,
       ].join('\n'),
@@ -2037,7 +2047,7 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   function observe(active: Run, state: Comment, pulls: Pull[] = []) {
     return makeQuests(
       region,
-      [issue(180)],
+      [issue(Number(state.issue_url.split('/').pop()))],
       pulls,
       [active],
       [state],
@@ -2046,8 +2056,8 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
     )[0];
   }
 
-  const development = checkpoint('developing', candidate, []);
-  const developing = observe(current, development);
+  const development = checkpoint('developing', candidate, [], {}, 193);
+  const developing = observe(developmentRun, development);
   assert.equal(developing.stage, 'developing');
   assert.equal(developing.pulls.length, 0);
   assert.deepEqual(developing.adventurers, [
@@ -2055,8 +2065,8 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   ]);
   assert.deepEqual(
     observe(
-      current,
-      checkpoint('developing', candidate, [], { developer: 'claude' }),
+      developmentRun,
+      checkpoint('developing', candidate, [], { developer: 'claude' }, 193),
     ).adventurers,
     [{ agent: 'claude', roles: ['develop'], active: 'develop' }],
   );
@@ -2090,11 +2100,36 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   });
   const review = observe(current, reviewing, [observedPull]);
   assert.equal(review.stage, 'reviewing');
-  assert.equal(review.pulls[0]?.number, 191);
+  assert.equal(review.pulls[0]?.number, 194);
   assert.deepEqual(review.adventurers, [
     { agent: 'codex', roles: ['develop'] },
     { agent: 'claude', roles: ['review'], active: 'review' },
   ]);
+  assert.deepEqual(
+    observe(
+      current,
+      {
+        ...reviewing,
+        body: reviewing.body.replace(reviewLine, reviewSentence),
+      },
+      [observedPull],
+    ).adventurers,
+    review.adventurers,
+  );
+  for (const status of ['waiting_ci', 'failed'] as const) {
+    const inactive = observe(
+      current,
+      checkpoint(status, '리뷰 이후 진행 기록', entries, {
+        pullNumber: observedPull.number,
+        head: observedPull.head.sha,
+      }),
+      [observedPull],
+    );
+    assert.deepEqual(inactive.adventurers, [
+      { agent: 'codex', roles: ['develop'] },
+      { agent: 'claude', roles: ['review'] },
+    ]);
+  }
   assert.deepEqual(
     observe(
       { ...current, status: 'completed', conclusion: 'success' },
@@ -2114,6 +2149,11 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   };
   assert.deepEqual(observe(retry, reviewing).adventurers, []);
   assert.deepEqual(
+    observe(retry, checkpoint('reviewing', '새 시도', entries, { attempt: 2 }))
+      .adventurers,
+    [],
+  );
+  assert.deepEqual(
     observe(retry, checkpoint('developing', candidate, entries, { attempt: 2 }))
       .adventurers,
     [],
@@ -2128,11 +2168,22 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
     [],
   );
   assert.deepEqual(
-    observe(current, { ...development, user: { login: 'guest' } }).adventurers,
+    observe(developmentRun, {
+      ...development,
+      body: development.body.replace(
+        `${region.slug}/actions/runs/${developmentRun.id}`,
+        `another/money-flow/actions/runs/${developmentRun.id}`,
+      ),
+    }).adventurers,
     [],
   );
   assert.deepEqual(
-    observe(current, {
+    observe(developmentRun, { ...development, user: { login: 'guest' } })
+      .adventurers,
+    [],
+  );
+  assert.deepEqual(
+    observe(developmentRun, {
       ...development,
       body: `${development.body.split('<!--')[0]}\nGenerated by Codex`,
     }).adventurers,

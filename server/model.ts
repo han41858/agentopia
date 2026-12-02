@@ -400,18 +400,13 @@ function attemptRoleProgress(
     /^[ \t]*(?:#{1,6}[ \t]+|<summary>|\*\*)[^\r\n]*(?:실행|Actions|\bRun\b|\d+\s*차)/i;
   const attemptLink =
     /(?:^|[ \t(<])https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)\/attempts\/(\d+)(?=[)\s>]|$)/m;
-  const firstExecution = sections.findIndex((section) =>
-    executionHeading.test(section),
-  );
-  if (firstExecution < 0) return;
-
-  const blocks = sections.slice(firstExecution).flatMap((section) => {
+  const blocks = sections.flatMap((section, index) => {
     if (!executionHeading.test(section)) return [];
     // The first link identifies the execution. Later links can cite failed CI.
     const link = attemptLink.exec(section);
     if (!link) return [];
     const [, repository, runId, attempt] = link;
-    return [{ section, repository, runId, attempt }];
+    return [{ section, index, repository, runId, attempt }];
   });
   if (!blocks.length) return;
   const matching = blocks.filter(
@@ -427,8 +422,16 @@ function attemptRoleProgress(
   // Only accept it when the comment also contains this checkpoint's attempt.
   const status = state.status;
   if (status === 'developing' || status === 'revising') {
+    // A status heading can say “1차 실행” without starting an execution log.
+    const progressHeading = sections.findIndex((section) =>
+      /^[ \t]*\*\*진행 기록\*\*[ \t]*(?:\r?\n|$)/.test(section),
+    );
+    const summaryEnd =
+      progressHeading < 0
+        ? blocks[0].index
+        : Math.min(progressHeading, blocks[0].index);
     const summary = [
-      ...sections.slice(0, firstExecution),
+      ...sections.slice(0, summaryEnd),
       ...matching.map(({ section }) => section),
     ]
       .join('')
@@ -457,11 +460,16 @@ function attemptRoleProgress(
       const [, label, message] = entry;
       if (label === '리뷰 중') {
         const review =
-          /^PR #\d+의 현재 HEAD를 (Codex|Claude)가 검토합니다\.$/.exec(message);
-        if (review)
+          /^PR #(\d+)의 현재 HEAD를 (Codex|Claude)가 검토합니다\.(?: · \[PR #\1\]\(https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\1\))?$/.exec(
+            message,
+          );
+        if (
+          review &&
+          (!review[3] || review[3].toLowerCase() === slug.toLowerCase())
+        )
           records.push({
             status: 'reviewing',
-            agent: review[1] === 'Codex' ? 'codex' : 'claude',
+            agent: review[2] === 'Codex' ? 'codex' : 'claude',
             role: 'review',
           });
       } else {
