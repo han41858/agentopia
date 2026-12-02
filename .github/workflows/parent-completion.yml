@@ -1,7 +1,7 @@
 name: 부모 이슈 검증 및 종료
 on:
   issues:
-    types: [closed, reopened]
+    types: [closed, reopened, labeled, unlabeled]
   workflow_dispatch:
     inputs:
       issue:
@@ -11,13 +11,20 @@ on:
       mode:
         type: choice
         options: [parent, child]
+      confirm_sequence:
+        description: '변경된 순차 계획을 운영자가 재확인'
+        type: boolean
       evidence:
         description: '통합 검증 결과 GitHub 링크 (검증 완료 후 입력)'
         type: string
 permissions: {}
 jobs:
   reconcile:
-    if: github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/dev'
+    if: >-
+      github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
+        github.event.action == 'reopened' ||
+        contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))
     runs-on: ubuntu-latest
     concurrency:
       group: parent-issue-completion
@@ -26,13 +33,15 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
+      actions: write # Read required CI evidence and dispatch the reserved child.
     steps:
       - name: Resolve parent before preparing verification tools
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue || github.event.issue.number }}
-          MODE: ${{ inputs.mode || 'child' }}
+          MODE: ${{ inputs.mode || ((github.event.label.name == 'ai:sequential' || contains(github.event.issue.labels.*.name, 'ai:sequential')) && 'parent' || 'child') }}
         run: |
           child="—"
           closed_at="—"
@@ -56,10 +65,24 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - if: steps.target.outputs.issue != ''
+        name: Reconcile sequential development
+        id: sequence
+        run: python3 .github/scripts/sequential_development.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_ISSUE: ${{ steps.target.outputs.issue }}
+          CONFIRM_SEQUENCE: ${{ inputs.confirm_sequence }}
+      - if: >-
+          steps.sequence.outputs.sequence == 'complete' ||
+          (steps.sequence.outputs.sequence == 'independent' &&
+            (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' || github.event.action == 'reopened'))
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-      - if: steps.target.outputs.issue != ''
+      - if: >-
+          steps.sequence.outputs.sequence == 'complete' ||
+          (steps.sequence.outputs.sequence == 'independent' &&
+            (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' || github.event.action == 'reopened'))
         run: python3 .github/scripts/parent-completion.py
         env:
           GH_TOKEN: ${{ github.token }}

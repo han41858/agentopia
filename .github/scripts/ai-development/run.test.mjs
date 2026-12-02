@@ -14,6 +14,7 @@ import { test } from 'node:test';
 const recoveryCases = {
   development: [
     'duplicate',
+    'sequence-dispatch',
     'output-recovery',
     'timeout-recovery',
     'timeout-stop',
@@ -196,6 +197,16 @@ function registerRecoveryCase(group, testCase) {
       AI_CLAUDE_MODEL: 'mock',
     });
 
+    if (scenario === 'sequence-dispatch') {
+      writeFileSync(
+        event,
+        JSON.stringify({
+          repository: { full_name: repository },
+          sender: { login: 'github-actions[bot]' },
+          inputs: { sequence_parent: '10' },
+        }),
+      );
+    }
     const claudeDeveloper = scenario === 'claude-label';
     const branch = claudeDeveloper ? 'ai/issue-15-claude' : 'ai/issue-15-codex';
     if (claudeDeveloper) {
@@ -848,6 +859,20 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(developmentCalls, scenario === 'blocked-edit' ? 1 : 2);
       assert.equal(commits, 0);
       assert.equal(creations, 0);
+      return;
+    }
+    if (scenario === 'sequence-dispatch') {
+      await assert.rejects(
+        import(runner + '?missing-sequence-gate'),
+        /순차 개발 예약/,
+      );
+      assert.equal(developmentCalls, 0);
+      process.env.AI_SEQUENTIAL_PARENT = '10';
+      t.after(() => delete process.env.AI_SEQUENTIAL_PARENT);
+      await import(runner + '?reserved-sequence');
+      assert.equal(saved().status, 'ready');
+      assert.equal(developmentCalls, 1);
+      assert.equal(commits, 1);
       return;
     }
     const uncertain = scenario.startsWith('interrupted');

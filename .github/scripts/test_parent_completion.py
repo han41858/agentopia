@@ -9,6 +9,17 @@ spec.loader.exec_module(parents)
 
 
 class ParentCompletionTest(unittest.TestCase):
+    def test_sequential_tracker_requires_coordinator_evidence_before_closing(self):
+        snapshot = ("body", {"ai:tracking-only", "ai:sequential"}, {2: "completed"})
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed), patch.object(
+                parents, "snapshot", return_value=snapshot
+            ), patch.object(parents, "can_close_sequence", return_value=allowed), patch.object(
+                parents, "api", return_value=[]
+            ) as api:
+                parents.reconcile(1, "")
+                self.assertEqual(api.called, allowed)
+
     def test_tracking_requires_complete_consistent_children(self):
         for total, states, close in [
             (0, [], False), (2, ["completed"], False),
