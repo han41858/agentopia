@@ -23,6 +23,14 @@ class ScopeTest(unittest.TestCase):
                                            ".github/scripts/ai-completion.py", "docs/src/note.md"]))
         self.assertFalse(scope.affects_ui([]))
 
+    def test_candidate_paths_from_stdin(self):
+        script = Path(__file__).with_name("ui_test_scope.py")
+        for paths, expected in ((["docs/guide.md", "README.md"], "false"),
+                                (["docs/guide.md", "src/new panel.tsx"], "true"), ([], "false")):
+            result = subprocess.run(["python3", str(script), "--affects-ui"], input="\0".join(paths),
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), expected, paths)
+
     def test_unknown_changes_run_ui_test(self):
         self.assertTrue(scope.needs_ui_test("workflow_dispatch", ""))
         self.assertTrue(scope.needs_ui_test("push", scope.NO_COMMIT))
