@@ -113,3 +113,121 @@ test('long histories preserve current checkpoint, stable ordinals and repository
     /^\*\*3차 실행/,
   );
 });
+
+test('event markers carry a known type and still deduplicate legacy markers', () => {
+  const state = {
+    runId: 30,
+    attempt: 1,
+    pullNumber: 5,
+    status: 'needs_human',
+    reason: '확인 필요',
+  };
+  const event = { key: 'ci:1/1', text: 'UI 검사 실패', type: 'ci_ui' };
+  const typed = progressBody({ state, event });
+  assert.match(typed, /<!-- event:[a-f0-9]{24}:ci_ui -->/);
+  assert.equal(progressBody({ body: typed, state, event }), typed);
+  const unknown = progressBody({
+    state,
+    event: { key: 'other', text: '기타', type: 'not_a_type' },
+  });
+  assert.match(unknown, /<!-- event:[a-f0-9]{24} -->/);
+  // A comment written before type codes keeps its marker and is not repeated.
+  const legacy = typed.replace(':ci_ui -->', ' -->');
+  assert.equal(progressBody({ body: legacy, state, event }), legacy);
+  const resumed = progressBody({
+    body: legacy,
+    state,
+    event: { key: 'resume', text: '수동 재개', type: 'manual_resume' },
+  });
+  assert.equal(resumed.match(/<!-- event:/g).length, 2);
+  assert.match(resumed, /<!-- event:[a-f0-9]{24}:manual_resume -->/);
+});
+
+test('omitted runs leave one line of per-type counts', () => {
+  const run = (runId) => ({
+    runId,
+    attempt: 1,
+    pullNumber: 9,
+    status: 'needs_human',
+    reason: '확인 필요',
+  });
+  const filler = (n) => `${n} ${'&'.repeat(895)}`;
+  let body = '';
+  let state;
+  function record(runId, key, text, type) {
+    body = progressBody({ body, state, event: { key, text, type } });
+  }
+  for (let runId = 1; runId <= 8; runId++) {
+    state = run(runId);
+    record(runId, `stop:${runId}`, '사람 확인', 'human_check');
+    if (runId % 2) record(runId, `ci:${runId}`, 'CI 수정', 'ci_repair');
+    for (let n = 0; n < 3; n++) record(runId, `${runId}:${n}`, filler(n));
+  }
+  assert.ok(body.length <= 65536);
+  // Each run holds about 14,000 characters, so the oldest runs are omitted.
+  const summary = /^생략된 1~(\d+)차: (.*) <!-- omitted:1-\1:(\S*) -->$/m.exec(
+    body,
+  );
+  assert.ok(summary, body.slice(0, 400));
+  const omittedRuns = Number(summary[1]);
+  assert.ok(omittedRuns >= 1 && omittedRuns < 8);
+  assert.match(body, new RegExp(`^### ${omittedRuns + 1}차 실행`, 'm'));
+  const repairs = Math.ceil(omittedRuns / 2);
+  assert.equal(
+    summary[2],
+    `CI 수정 ${repairs}, 사람 확인 ${omittedRuns}, 기타 ${omittedRuns * 3}`,
+  );
+  assert.equal(
+    summary[3],
+    `ci_repair=${repairs},human_check=${omittedRuns},other=${omittedRuns * 3}`,
+  );
+  // Rewriting the same event keeps the comment unchanged.
+  const before = body;
+  record(8, 'stop:8', '사람 확인', 'human_check');
+  assert.equal(body, before);
+  // Later omissions extend the range and accumulate counts.
+  for (let runId = 9; runId <= 11; runId++) {
+    state = run(runId);
+    record(runId, `resume:${runId}`, '수동 재개', 'manual_resume');
+    for (let n = 0; n < 3; n++) record(runId, `${runId}:${n}`, filler(n));
+  }
+  assert.ok(body.length <= 65536);
+  const later = /^생략된 1~(\d+)차: .* <!-- omitted:1-\1:(\S*) -->$/m.exec(
+    body,
+  );
+  const total = Number(later[1]);
+  assert.ok(total > omittedRuns);
+  assert.match(later[2], new RegExp(`human_check=${Math.min(total, 8)}`));
+  assert.equal(body.match(/^생략된 /gm).length, 1);
+  assert.match(body, /^\*\*11차 실행/);
+});
+
+test('a legacy omission notice continues without inventing earlier counts', () => {
+  const state = {
+    runId: 40,
+    attempt: 1,
+    status: 'reviewing',
+    reason: '검토 중',
+  };
+  const fresh = progressBody({
+    state,
+    event: { key: 'a', text: '시작', type: 'progress' },
+  });
+  const [head, tail] = fresh.split('\n\n**진행 기록**\n');
+  // Comments written before this change used a blank line after the notice.
+  const legacy =
+    head +
+    '\n\n**진행 기록**\n이전 기록 일부 생략 · 자세한 내용은 Actions 실행을 확인하세요.\n\n' +
+    tail.replace('### 1차 실행', '### 3차 실행');
+  const next = progressBody({
+    body: legacy,
+    state,
+    event: { key: 'b', text: '다음', type: 'progress' },
+  });
+  assert.match(next, /^\*\*3차 실행/);
+  assert.match(
+    next,
+    /\*\*진행 기록\*\*\n이전 기록 일부 생략 · [^\n]*\n\n### 3차 실행[^]*시작[^]*다음/,
+  );
+  assert.doesNotMatch(next, /생략된 /);
+});

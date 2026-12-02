@@ -39,6 +39,15 @@ class Stop extends Error {
   }
 }
 
+// Stops whose progress event type differs from a generic human check.
+class LimitReached extends Stop {
+  type = 'limit_reached';
+}
+
+class ManualChange extends Stop {
+  type = 'manual_change';
+}
+
 class BaseChanged extends Error {}
 
 function fingerprint(...fields) {
@@ -92,6 +101,8 @@ async function request(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(timeout),
+  }).catch((error) => {
+    throw Object.assign(error, { eventType: 'github_error' });
   });
   if (missing && response.status === 404) return undefined;
   if (!response.ok) {
@@ -100,6 +111,7 @@ async function request(
     throw Object.assign(new Error(diagnostic), {
       diagnostic,
       status: response.status,
+      eventType: 'github_error',
     });
   }
   return response.status === 204 ? undefined : response.json();
@@ -235,14 +247,14 @@ async function openPull() {
         !pull.draft ||
         !pull.body?.includes(marker)))
   ) {
-    throw new Stop('작업 브랜치에 수동 검토가 필요한 PR이 있습니다.');
+    throw new ManualChange('작업 브랜치에 수동 검토가 필요한 PR이 있습니다.');
   }
   if (!pull) {
     const closed = await repo(
       `/pulls?state=closed&head=${encodeURIComponent(`han41858:${branch}`)}&per_page=1`,
     );
     if (closed.length)
-      throw new Stop(
+      throw new ManualChange(
         '작업 브랜치의 기존 PR이 닫혔습니다. 기존 PR을 확인하세요.',
       );
   }
@@ -413,7 +425,16 @@ async function main() {
   let lastStatus;
   let lastPullNumber;
   let phase = '실행 준비';
-  async function save(status, reason, code, reviewId) {
+  function eventType(status, code, reviewId) {
+    if (code === 'stop_requested') return 'manual_stop';
+    if (status === 'needs_human') return 'human_check';
+    if (status === 'failed') return 'execution_failed';
+    if (status === 'waiting_ci') return 'ci_waiting';
+    if (status === 'ready') return 'review_passed';
+    if (status === 'revising' && reviewId) return 'review_changes';
+    return 'progress';
+  }
+  async function save(status, reason, { code, reviewId, type } = {}) {
     state.status = status;
     const checkpointState = {
       ...state,
@@ -437,6 +458,7 @@ async function main() {
       state.status !== lastStatus ||
       reason === '개발 커밋을 게시했습니다.' ||
       ['needs_human', 'failed', 'ready', 'waiting_ci'].includes(status) ||
+      type === 'manual_resume' ||
       reviewId ||
       state.pullNumber !== lastPullNumber;
     const body = progressBody({
@@ -448,6 +470,7 @@ async function main() {
         ? {
             key: [status, state.head, reason].join('|'),
             text: reason,
+            type: type ?? eventType(status, code, reviewId),
             reviewId,
           }
         : null,
@@ -459,8 +482,8 @@ async function main() {
     if (status === 'failed') writeRunSummary('AI 개발 실패', reason);
   }
 
-  async function ready(message, reviewId) {
-    await save('ready', message, undefined, reviewId);
+  async function ready(message, options) {
+    await save('ready', message, options);
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, 'ready=true\n');
   }
 
@@ -525,7 +548,7 @@ async function main() {
       pullIdentity(pull) !== recovery.pull ||
       (pull && pull.head.sha !== head)
     )
-      throw new Stop(
+      throw new ManualChange(
         '작업 PR의 내용 또는 HEAD가 변경되었습니다. 확인이 필요합니다.',
       );
     if ((head ?? null) !== recovery.head) {
@@ -541,7 +564,7 @@ async function main() {
         state.reviewInProgress ||
         !isSha(head)
       )
-        throw new Stop(
+        throw new ManualChange(
           '작업 브랜치 또는 PR이 수동 변경되었습니다. 확인이 필요합니다.',
         );
       const target = await ref(base);
@@ -560,7 +583,7 @@ async function main() {
         if (error.status !== 1) throw error;
       }
       if (!matches)
-        throw new Stop(
+        throw new ManualChange(
           '최신 dev와 기존 검토 커밋을 병합한 내용과 일치하지 않습니다. 수동 변경을 확인하세요.',
         );
       recovery.head = state.head = head;
@@ -580,9 +603,9 @@ async function main() {
     await verifyArtifacts();
     if ((await ref(base)) !== expected) throw new BaseChanged();
   }
-  async function reserve(operation, status, message) {
+  async function reserve(operation, status, message, type) {
     recovery.pending = operation;
-    await save(status, message);
+    await save(status, message, { type });
   }
   async function confirmed(status, message) {
     delete recovery.pending;
@@ -593,7 +616,9 @@ async function main() {
     if ((recovery.modelSessions ?? 0) >= 20) {
       delete recovery.pending;
       delete state.reviewInProgress;
-      throw new Stop('이슈의 누적 모델 실행 한도(20회)에 도달했습니다.');
+      throw new LimitReached(
+        '이슈의 누적 모델 실행 한도(20회)에 도달했습니다.',
+      );
     }
     recovery.modelSessions = (recovery.modelSessions ?? 0) + 1;
     await save(state.status, `${phase} 모델 실행을 예약했습니다.`);
@@ -632,6 +657,7 @@ async function main() {
         });
       }
       // No publication is attempted by the model client.
+      error.eventType ??= 'model_error';
       state.modelRetryRequired = true;
       delete recovery.pending;
       delete state.reviewInProgress;
@@ -706,6 +732,7 @@ async function main() {
         if (issue.state === 'open') await guard(recovery.issue, issue);
         await ready(
           '검토한 HEAD의 dev 머지를 확인했습니다. 완료 기록을 재개합니다.',
+          { type: 'manual_resume' },
         );
         return;
       }
@@ -845,7 +872,9 @@ async function main() {
         delete state.modelRetryRequired;
         recovery.restarts = recovery.updates = recovery.conflicts = 0;
         recovery.reviewRevisions = 0;
-        await save('recovering', '수동 재개 요청과 게시 상태를 확인했습니다.');
+        await save('recovering', '수동 재개 요청과 게시 상태를 확인했습니다.', {
+          type: 'manual_resume',
+        });
       }
     }
     let manualRepair;
@@ -947,7 +976,9 @@ async function main() {
         if (state.base && state.base !== baseSha) {
           if (recovery.head) {
             if (recovery.updates >= 2)
-              throw new Stop('게시 후 기준 갱신 한도(2회)에 도달했습니다.');
+              throw new LimitReached(
+                '게시 후 기준 갱신 한도(2회)에 도달했습니다.',
+              );
             recovery.updates++;
             await reserve(
               'update',
@@ -959,12 +990,14 @@ async function main() {
               git('merge-base', state.base, baseSha) !== state.base ||
               git('merge-base', state.base, head) !== state.base
             )
-              throw new Stop(
+              throw new ManualChange(
                 '브랜치 이력이 변경되었습니다. 수동 확인이 필요합니다.',
               );
             const merged = await mergedHead(head, baseSha, async () => {
               if (recovery.conflicts)
-                throw new Stop('자동 충돌 해소 한도(1회)에 도달했습니다.');
+                throw new LimitReached(
+                  '자동 충돌 해소 한도(1회)에 도달했습니다.',
+                );
               recovery.conflicts = 1;
               await reserve(
                 'conflict',
@@ -984,7 +1017,9 @@ async function main() {
             recovery.head = head = merged;
           } else {
             if (recovery.restarts >= 1)
-              throw new Stop('게시 전 재시작 한도(1회)에 도달했습니다.');
+              throw new LimitReached(
+                '게시 전 재시작 한도(1회)에 도달했습니다.',
+              );
             recovery.restarts++;
           }
           delete state.reviews;
@@ -1082,11 +1117,13 @@ async function main() {
           const formattingOnly = failedCI === 'npm run format:check';
           if (formattingOnly) {
             if (recovery.formatRepair)
-              throw new Stop('포맷 자동 수정 한도(1회)에 도달했습니다.');
+              throw new LimitReached(
+                '포맷 자동 수정 한도(1회)에 도달했습니다.',
+              );
             recovery.formatRepair = true;
           } else if (repairingCI && !manualRepair) {
             if ((recovery.ciRepairs ?? 0) >= maxCiRepairs)
-              throw new Stop(
+              throw new LimitReached(
                 'CI 자동 수정 한도(1회)에 도달했습니다.',
                 'ci_repair_limit',
               );
@@ -1122,7 +1159,7 @@ async function main() {
             delete recovery.ciReviewHead;
           } else if (!repairingBeforeReview && (requested || priorReview)) {
             if ((recovery.reviewRevisions ?? 0) >= maxReviewRevisions)
-              throw new Stop(
+              throw new LimitReached(
                 `PR #${pull.number} 리뷰 수정 한도(${maxReviewRevisions}회)에 도달했습니다.`,
               );
             recovery.reviewRevisions = (recovery.reviewRevisions ?? 0) + 1;
@@ -1135,6 +1172,11 @@ async function main() {
               : manualRepair
                 ? `운영자 요청으로 CI 추가 수정 1회를 예약했습니다. 검사 ${manualCiAttempt}`
                 : `${names[developer]} 개발자가 이슈와 변경 범위를 확인하는 중입니다.`,
+            manualRepair
+              ? 'manual_resume'
+              : repairingCI || repairingBeforeReview
+                ? 'ci_repair'
+                : undefined,
           );
           if (manualRepair) manualRepairStarted = true;
           await checkBase(baseSha);
@@ -1319,7 +1361,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
             feedback !== 'npm run format:check' &&
             recovery.preReviewRepairs
           ) {
-            throw new Stop(
+            throw new LimitReached(
               `리뷰 전 자동 수정 한도(1회)에 도달했습니다. ${ciLink}`,
               'pre_review_ci_repair_limit',
             );
@@ -1327,6 +1369,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
           await save(
             'waiting_ci',
             `리뷰 전 검사 실패 · 자동 수정 예정 · ${ciLink}`,
+            { type: 'pre_review_failed' },
           );
           preReviewFailure = { head, base: baseSha, feedback };
           continue;
@@ -1410,8 +1453,7 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
           await save(
             'revising',
             `PR #${pull.number}의 리뷰 수정 요청을 확인했습니다.`,
-            undefined,
-            postedReview.id,
+            { reviewId: postedReview.id },
           );
           continue;
         }
@@ -1421,7 +1463,7 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
           );
         await ready(
           `PR #${pull.number}의 AI 리뷰가 통과했습니다. CI가 통과하면 자동으로 머지하고 이슈를 닫습니다.`,
-          postedReview.id,
+          { reviewId: postedReview.id },
         );
         return;
       } catch (error) {
@@ -1453,19 +1495,25 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
     if (error instanceof JournalWriteError || (!previous && !recovery.issue))
       throw error;
     if (error instanceof Stop) {
-      await save('needs_human', error.message, error.code);
+      await save('needs_human', error.message, {
+        code: error.code,
+        type: error.type,
+      });
       return;
     }
     const reason = error.diagnostic ?? 'Actions 로그를 확인하세요.';
+    const type = error.eventType;
     if (recovery.pending) {
       await save(
         'needs_human',
         `${phase} 단계: ${reason} 예약된 작업 결과를 확인해야 합니다.`,
+        { type },
       );
     } else {
       await save(
         'failed',
         `${phase} 단계: ${reason} 이슈 번호로 다시 실행하세요.`,
+        { type },
       );
     }
     throw error;

@@ -81,6 +81,8 @@ class CompletionTest(unittest.TestCase):
             if not wrong_close and issue_state["state"] == "closed":
                 self.assertEqual([c.args[3].split(":")[0] for c in journal.call_args_list], (["merge", "closed"] if merged else ["ci", "merge", "closed"]))
                 self.assertEqual(journal.call_args.kwargs["status"], "merged")
+                self.assertEqual([c.kwargs["kind"] for c in journal.call_args_list],
+                                 (["merged", "merged"] if merged else ["ci_passed", "merged", "merged"]))
         return calls
 
     def test_interruption_notice_only_for_same_ready_run(self):
@@ -102,8 +104,10 @@ class CompletionTest(unittest.TestCase):
 
     def test_main_records_retryable_ci_without_invalidating_review(self):
         state = {"runId": 7, "head": "a" * 40, "pullNumber": 2}
-        for error, status in [(completion.RetryCompletion("CI timed out"), None),
-                              (RuntimeError("PR changed"), "needs_human")]:
+        for error, status, kind in [(completion.RetryCompletion("CI timed out"), None, "ci_waiting"),
+                                    (completion.ManualChange("PR changed"), "needs_human", "manual_change"),
+                                    (completion.GitHubError("GitHub GET pulls: HTTP 502"), "needs_human", "github_error"),
+                                    (RuntimeError("Unexpected"), "needs_human", "human_check")]:
             with self.subTest(error=error), patch.dict(completion.os.environ, AI_ISSUE="1", AI_REVIEW_RUN="7"), patch.object(
                 completion, "complete", side_effect=error
             ), patch.object(completion, "ready_state", return_value=state), patch.object(
@@ -112,6 +116,26 @@ class CompletionTest(unittest.TestCase):
                 with self.assertRaises(type(error)):
                     completion.main()
                 self.assertEqual(journal.call_args.kwargs["status"], status)
+                self.assertEqual(journal.call_args.kwargs["kind"], kind)
+
+    def test_ci_failure_type_follows_failed_job_and_step(self):
+        def job(name, *failed):
+            return {"name": name, "conclusion": "failure",
+                    "steps": [{"name": step, "conclusion": "failure"} for step in failed]}
+
+        passed = {"name": "UI test", "conclusion": "success", "steps": []}
+        cases = [
+            ([job("Test and build", "Run npm run build"), passed], "ci_typecheck"),
+            ([job("Test and build", "Run npm test")], "ci_test"),
+            ([job("Test and build", "Run npm run format:check")], "ci_format"),
+            ([job("UI test", "Run npm run test:ui")], "ci_ui"),
+            ([job("Test and build", "Run npm ci --ignore-scripts")], "ci_failed"),
+            ([job("Test and build", "Run npm run build"), job("UI test", "Run npm run test:ui")], "ci_failed"),
+            ([job("Test and build")], "ci_failed"),
+        ]
+        for jobs, kind in cases:
+            with self.subTest(kind=kind):
+                self.assertEqual(completion.ci_failure_type(jobs), kind)
 
     def test_completion_requires_reviewed_developer_label(self):
         issue = {"state": "open", "labels": [{"name": "ai:develop:claude"}]}
@@ -220,6 +244,20 @@ class CompletionTest(unittest.TestCase):
         self.assertEqual(len(writes), 2)
         self.assertTrue(comment["body"].startswith("**2차 실행 · 완료"))
         self.assertEqual(comment["body"].count("CI 실패"), 1)
+
+    def test_recorded_event_marker_carries_type(self):
+        state = {"issue": 1, "runId": 7, "attempt": 1, "status": "ready", "reason": "CI 대기"}
+        encoded = base64.b64encode(json.dumps(state).encode()).decode()
+        comment = {"id": 93, "body": f"CI 대기\n\n<!-- agentopia-ai-state:{encoded} -->"}
+
+        def patch_comment(path, *, method, body):
+            comment["body"] = body
+
+        with patch.object(issue_journal, "checkpoint", return_value=(comment, state)), patch.object(
+            issue_journal, "repo", side_effect=patch_comment
+        ):
+            completion.record_event(1, state, 2, "ci:11/1", "CI 실패", ci={"id": 11, "run_attempt": 1}, kind="ci_ui")
+        self.assertRegex(comment["body"], r"CI 실패 .*<!-- event:[a-f0-9]{24}:ci_ui -->")
 
     def test_merge_before_close(self):
         self.assertEqual(self.run_case(), ["pulls/2/merge", "issues/1"])

@@ -9,6 +9,10 @@ import subprocess
 REPO = "han41858/agentopia"
 
 
+class GitHubError(RuntimeError):
+    """A GitHub API request failed."""
+
+
 def api(path, *, publisher=False, pages=False, method="GET", **fields):
     env = os.environ.copy()
     if publisher:
@@ -22,7 +26,7 @@ def api(path, *, publisher=False, pages=False, method="GET", **fields):
     if response.returncode:
         status = re.search(r"HTTP [0-9]{3}", response.stderr)
         reason = status[0] if status else f"gh exit {response.returncode}"
-        raise RuntimeError(f"GitHub {method} {path.partition('?')[0]}: {reason}")
+        raise GitHubError(f"GitHub {method} {path.partition('?')[0]}: {reason}")
     if pages:
         return [json.loads(line) for line in response.stdout.splitlines() if line]
     return json.loads(response.stdout)
@@ -45,7 +49,8 @@ def checkpoint(issue):
     return None, None
 
 
-def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, event_head=None):
+def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, event_head=None, kind=None):
+    # kind is the event type code stored in the hidden event marker (see journal.mjs eventTypes).
     comment, latest = checkpoint(issue)
     if not latest:
         raise RuntimeError("Cannot find the trusted issue progress comment.")
@@ -58,7 +63,7 @@ def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, ev
             state.pop("detail", None)
     payload = {"repository": REPO, "body": comment["body"], "previousAt": comment.get("updated_at"), "state": state,
                "eventState": dict(reviewed, pullNumber=number, head=event_head or reviewed.get("head")),
-               "event": {"key": key, "text": text, "ci": ci}}
+               "event": {"key": key, "text": text, "ci": ci, "type": kind}}
     script = Path(__file__).with_name("ai-development") / "journal.mjs"
     body = subprocess.run(["node", str(script)], input=json.dumps(payload), text=True,
                           capture_output=True, check=True).stdout

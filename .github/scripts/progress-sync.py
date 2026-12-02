@@ -56,7 +56,7 @@ def record_unplanned(issue, state, source):
             status = "superseded"
             reason = f"요구사항 변경으로 종료 · 후속 #{successor}"
             key = f"superseded:{successor}"
-    journal.record_event(issue, state, state.get("pullNumber"), key, reason, status=status)
+    journal.record_event(issue, state, state.get("pullNumber"), key, reason, status=status, kind="closed")
 
 
 def reconcile_lifecycle(issue, state, merged_pull):
@@ -72,7 +72,7 @@ def reconcile_lifecycle(issue, state, merged_pull):
         if state.get("status") != "merged":
             return False
         journal.record_event(issue, state, number, f"reopened:{source['updated_at']}",
-                             f"이슈 #{issue} 다시 열림", status="reopened")
+                             f"이슈 #{issue} 다시 열림", status="reopened", kind="reopened")
         return True
     if merged_pull is None and source.get("state_reason") == "not_planned":
         record_unplanned(issue, state, source)
@@ -92,7 +92,7 @@ def reconcile_lifecycle(issue, state, merged_pull):
         return False
     journal.record_event(issue, state, number, f"manual-completion:{number}:{current['closed_at']}",
                          f"PR #{number} 수동 머지 · 이슈 #{issue} 해결 완료",
-                         status="merged", event_head=pull["head"]["sha"])
+                         status="merged", event_head=pull["head"]["sha"], kind="manual_merge")
     return True
 
 
