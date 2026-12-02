@@ -2751,3 +2751,50 @@ test('pull index keeps fork refs independent and retains CI history across head 
   assert.equal(index.get(21)?.ci, undefined);
   assert.deepEqual(index.get(21)?.relatedRuns, []);
 });
+
+test('typed journal events and omitted-run counts keep checkpoint parsing', () => {
+  const failed = run(2, {
+    status: 'completed',
+    conclusion: 'failure',
+    run_started_at: stamp,
+  });
+  const marker = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    reason: 'CI 자동 수정 한도(1회)에 도달했습니다.',
+  });
+  const actions = `https://github.com/${commitTrail.slug}/actions/runs/${failed.id}/attempts/1`;
+  const link = `[PR #${pull.number}](${pull.html_url})`;
+  function journal(typed: boolean) {
+    const type = (code: string) => (typed ? `:${code}` : '');
+    return [
+      `**3차 실행 · 사람 확인 필요** · ${link}`,
+      '',
+      'CI 자동 수정 한도(1회)에 도달했습니다.',
+      '',
+      '**진행 기록**',
+      '이전 기록 일부 생략 · 자세한 내용은 Actions 실행을 확인하세요.',
+      ...(typed
+        ? [
+            '생략된 1~2차: CI 수정 1, 사람 확인 2 <!-- omitted:1-2:ci_repair=1,human_check=2 -->',
+          ]
+        : []),
+      '',
+      `### 3차 실행 · [Actions](${actions})`,
+      `- 2026-11-19T10:01:00.000Z · CI 실패 · e2e/layout.spec.ts:7 ${link} <!-- event:${'1'.repeat(24)}${type('ci_ui')} -->`,
+      `- 2026-11-19T10:02:00.000Z · CI 자동 수정 한도(1회)에 도달했습니다. ${link} <!-- event:${'2'.repeat(24)}${type('limit_reached')} -->`,
+      '',
+      marker.body,
+    ].join('\n');
+  }
+  const typed = { ...marker, body: journal(true) };
+  const legacy = { ...marker, body: journal(false) };
+  assert.equal(readState(typed, commitTrail)?.status, 'needs_human');
+  assert.deepEqual(
+    readState(typed, commitTrail),
+    readState(legacy, commitTrail),
+  );
+  const observe = (bot: Comment) =>
+    makeQuests(commitTrail, [issue(2)], [pull], [failed], [bot], new Map(), []);
+  assert.deepEqual(observe(typed), observe(legacy));
+  assert.equal(observe(typed)[0].stage, observe(marker)[0].stage);
+});

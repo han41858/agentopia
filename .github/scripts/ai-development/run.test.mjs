@@ -239,6 +239,10 @@ function registerRecoveryCase(group, testCase) {
       JSON.parse(
         Buffer.from(last.match(/agentopia-ai-state:([^ ]+)/)[1], 'base64'),
       );
+    const eventTypes = () =>
+      [...last.matchAll(/<!-- event:[a-f0-9]{24}:([a-z_]+) -->/g)].map(
+        ([, type]) => type,
+      );
     let head,
       pr,
       developmentCalls = 0,
@@ -892,6 +896,7 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(saved().recovery.modelRecoveries, 2);
       assert.equal(developmentCalls, 3);
       assert.equal(commits, 0);
+      assert.equal(eventTypes().at(-1), 'model_error');
       return;
     }
     if (scenario === 'repeated-stale-edit' || scenario === 'blocked-edit') {
@@ -1134,6 +1139,9 @@ function registerRecoveryCase(group, testCase) {
           saved().reason,
           /^리뷰 전 자동 수정 한도\(1회\)에 도달했습니다\. src\/main\.tsx:42 Property does not exist · /,
         );
+        assert.ok(eventTypes().includes('pre_review_failed'));
+        assert.ok(eventTypes().includes('ci_repair'));
+        assert.equal(eventTypes().at(-1), 'limit_reached');
         await import(runner + '?duplicate-ci');
         assert.equal(developmentCalls, 2);
       } else {
@@ -1177,6 +1185,7 @@ function registerRecoveryCase(group, testCase) {
     if (scenario === 'timeout-stop') {
       assert.equal(saved().status, 'needs_human');
       assert.equal(saved().failureCode, 'stop_requested');
+      assert.equal(eventTypes().at(-1), 'manual_stop');
       assert.equal(developmentCalls, 1);
       assert.equal(commits, 0);
       return;
@@ -1213,8 +1222,10 @@ function registerRecoveryCase(group, testCase) {
         developmentCalls,
         commits + Number(scenario === 'review-no-change'),
       );
-      if (scenario === 'review-limit')
+      if (scenario === 'review-limit') {
         assert.match(saved().reason, /수정 한도/);
+        assert.equal(eventTypes().at(-1), 'limit_reached');
+      }
       if (scenario === 'review-no-change')
         assert.match(saved().reason, /적용할 변경/);
       const calls = developmentCalls + reviewCalls;
@@ -1391,6 +1402,7 @@ function registerRecoveryCase(group, testCase) {
       pr.merge_commit_sha = 'b'.repeat(40);
       await manualResume();
       assert.match(saved().reason, /머지/);
+      assert.equal(eventTypes().at(-1), 'manual_resume');
       assert.equal(developmentCalls, 1);
       assert.equal(reviewCalls, 1);
       return;
@@ -1478,6 +1490,8 @@ function registerRecoveryCase(group, testCase) {
       ['manual-head', 'edited-issue', 'edited-pr'].includes(scenario)
     ) {
       assert.equal(saved().status, 'needs_human');
+      if (scenario !== 'edited-issue' && !uncertain)
+        assert.equal(eventTypes().at(-1), 'manual_change');
       return;
     }
     assert.equal(saved().status, 'ready');
