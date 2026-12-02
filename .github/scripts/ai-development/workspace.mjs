@@ -85,8 +85,45 @@ export class EditConflict extends CorrectableEditError {
   }
 }
 
+function applyEdit(current, path, index, before, after) {
+  if (before === null) {
+    if (current !== null || after === null)
+      throw new EditConflict(
+        path,
+        index,
+        '새 파일 편집이 기존 파일 또는 다른 편집과 충돌했습니다.',
+      );
+    return after;
+  }
+  if (after === null) {
+    if (current !== before)
+      throw new EditConflict(
+        path,
+        index,
+        '삭제할 파일 내용이 최신 HEAD와 정확히 일치하지 않습니다.',
+      );
+    return null;
+  }
+  const first = current?.indexOf(before) ?? -1;
+  if (!before || first < 0)
+    throw new EditConflict(
+      path,
+      index,
+      '편집할 원문을 찾을 수 없습니다. 파일의 실제 내용을 다시 확인하세요.',
+    );
+  if (current.indexOf(before, first + 1) !== -1)
+    throw new EditConflict(
+      path,
+      index,
+      '같은 원문이 여러 곳에 있습니다. 앞뒤 문맥을 포함해 한 곳을 지정하세요.',
+    );
+  return current.slice(0, first) + after + current.slice(first + before.length);
+}
+
 export function resolveEdits(edits, { files, read }) {
   const updated = new Map();
+  const conflicts = new Map();
+  const skipped = [];
   for (const [index, { path, before, after }] of edits.entries()) {
     if (!isEditable(path))
       throw new WorkspaceError(
@@ -112,47 +149,23 @@ export function resolveEdits(edits, { files, read }) {
         '일반 파일 이외의 경로 또는 기존 폴더를 변경하려 했습니다. 수동 검토가 필요합니다.',
       );
     }
+    if (conflicts.has(path)) {
+      skipped.push(index + 1);
+      continue;
+    }
     const current = updated.has(path)
       ? updated.get(path)
       : mode
         ? read(path)
         : null;
-    if (before === null) {
-      if (current !== null || after === null)
-        throw new EditConflict(
-          path,
-          index,
-          '새 파일 편집이 기존 파일 또는 다른 편집과 충돌했습니다.',
-        );
-      updated.set(path, after);
-    } else if (after === null) {
-      if (current !== before)
-        throw new EditConflict(
-          path,
-          index,
-          '삭제할 파일 내용이 최신 HEAD와 정확히 일치하지 않습니다.',
-        );
-      updated.set(path, null);
-    } else {
-      const first = current?.indexOf(before) ?? -1;
-      if (!before || first < 0)
-        throw new EditConflict(
-          path,
-          index,
-          '편집할 원문을 찾을 수 없습니다. 파일의 실제 내용을 다시 확인하세요.',
-        );
-      if (current.indexOf(before, first + 1) !== -1)
-        throw new EditConflict(
-          path,
-          index,
-          '같은 원문이 여러 곳에 있습니다. 앞뒤 문맥을 포함해 한 곳을 지정하세요.',
-        );
-      updated.set(
-        path,
-        current.slice(0, first) + after + current.slice(first + before.length),
-      );
+    let content;
+    try {
+      content = applyEdit(current, path, index, before, after);
+    } catch (error) {
+      if (!(error instanceof EditConflict)) throw error;
+      conflicts.set(path, error);
+      continue;
     }
-    const content = updated.get(path);
     if (
       content !== null &&
       (content.includes('\0') || Buffer.byteLength(content) > maxFileBytes)
@@ -160,6 +173,24 @@ export function resolveEdits(edits, { files, read }) {
       throw new WorkspaceError(
         '편집 결과가 일반 텍스트 파일의 크기 제한을 벗어났습니다.',
       );
+    updated.set(path, content);
+  }
+  if (conflicts.size) {
+    const errors = [...conflicts.values()];
+    if (errors.length === 1 && !skipped.length) throw errors[0];
+    const unavailable = skipped.length
+      ? `앞선 편집이 실패한 파일에서 ${skipped.join(', ')}번째 편집을 확인하지 못했습니다.`
+      : '';
+    const diagnostic = [
+      ...errors.map(({ diagnostic }) => diagnostic),
+      unavailable,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const message = [...errors.map(({ message }) => message), unavailable]
+      .filter(Boolean)
+      .join('\n');
+    throw Object.assign(new CorrectableEditError(message), { diagnostic });
   }
   const changes = [...updated].filter(
     ([path, value]) => value !== (files.has(path) ? read(path) : null),
