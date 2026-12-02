@@ -3,6 +3,7 @@ import type { PullQuest, Quest } from '../server/model.ts';
 import {
   added,
   alpha,
+  alphaHeritage,
   alphaReport,
   denied,
   empty,
@@ -720,6 +721,148 @@ for (const width of [320, 390, 1280]) {
       reducedMotion: 'reduce',
     });
 
+    for (const busy of [false, true]) {
+      test(`${busy ? '콘텐츠가 많은' : '작은'} 왕국 두 개의 줄바꿈`, async ({
+        page,
+      }, testInfo) => {
+        const repositories = [alpha, noPlaza];
+        await mockGitHub(page);
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          const repo = params.get('repo');
+          if (!repo || !repositories.includes(repo)) return route.fallback();
+          if (params.has('heritage')) {
+            return route.fulfill({ json: alphaHeritage });
+          }
+          if (
+            ['owner', 'repository', 'summary', 'activity'].some((key) =>
+              params.has(key),
+            )
+          ) {
+            return route.fallback();
+          }
+
+          const report = busy
+            ? alphaReport
+            : {
+                ...emptyReport,
+                branchInventory: {
+                  defaultBranch: 'dev',
+                  names: ['dev', 'main'],
+                  partial: false,
+                },
+                branchPulls: [
+                  { number: 7, base: 'main', head: 'dev', merged: true },
+                ],
+              };
+          const quests = Array.from({ length: busy ? 8 : 1 }, (_, index) => {
+            const number = index + 1;
+            return {
+              number,
+              title: `배치 확인 이슈 ${number}`,
+              url: `https://github.com/${repo}/issues/${number}`,
+              stage: 'idle',
+              state: 'open',
+              pulls: [],
+              runs: [],
+            } satisfies Quest;
+          });
+          return route.fulfill({ json: { ...report, quests } });
+        });
+        await seedSettings(page, repositories, 'world');
+        await page.goto('/');
+        await settled(page);
+
+        const regions = page.locator('.kingdom-region');
+        const areas = regions.locator('.kingdom-area');
+        const walls = areas.locator('.kingdom-wall');
+        await expect(regions).toHaveCount(2);
+        await expect(areas).toHaveCount(2);
+        await expect(walls).toHaveCount(2);
+        for (const region of [regions.first(), regions.last()]) {
+          const area = region.locator('.kingdom-area');
+          await expect(area.locator('.heritage-slot')).toHaveCount(3);
+          await expect(area.locator('button.kingdom')).toBeVisible();
+          await expect(area.locator('.branch-bridge')).toBeVisible();
+          await expect(area.locator('[data-road-role="plaza"]')).toBeVisible();
+          await expect(area.locator('.facility-marker')).toHaveCount(
+            busy ? 3 : 0,
+          );
+          await expect(
+            region.locator('.kingdom-fields .monster-marker'),
+          ).toHaveCount(busy ? 8 : 1);
+        }
+
+        for (const mode of ['world', 'simple']) {
+          if (mode === 'simple') await switchToSimple(page, touch);
+          await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+            'data-display-mode',
+            mode,
+          );
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          const regionBoxes = await boxes(regions);
+          const areaBoxes = await boxes(areas);
+          const wallBoxes = await boxes(walls);
+          const viewport = await page.evaluate(() => ({
+            width: document.documentElement.clientWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+          }));
+          const contentSizing = await regions.evaluateAll((nodes) =>
+            nodes.map((region) => {
+              const area = region.querySelector('.kingdom-area');
+              const map = region.closest('.map-viewport');
+              const kingdoms = region.closest('.kingdoms');
+              if (!area || !map || !kingdoms) {
+                throw new Error('왕국 또는 지도 영역을 찾지 못했습니다.');
+              }
+              const widths = (selector: string) =>
+                Array.from(
+                  region.querySelectorAll(selector),
+                  (element) => element.getBoundingClientRect().width,
+                );
+              return {
+                mapPaddingInline: getComputedStyle(map).paddingInline,
+                columnGap: getComputedStyle(kingdoms).columnGap,
+                areaPaddingInline: getComputedStyle(area).paddingInline,
+                heritage: widths('.heritage-arc'),
+                heritageSlots: widths('.heritage-slot'),
+                palace: widths('button.kingdom'),
+                bridge: widths('.branch-bridge'),
+                plaza: widths('[data-road-role="plaza"]'),
+                workshops: widths('.kingdom-workshops'),
+                issues: widths('.kingdom-fields .monster-marker'),
+              };
+            }),
+          );
+          await testInfo.attach(`${width}px ${mode}: 왕국 두 개의 배치`, {
+            body: JSON.stringify(
+              { viewport, regionBoxes, areaBoxes, wallBoxes, contentSizing },
+              null,
+              2,
+            ),
+            contentType: 'application/json',
+          });
+
+          expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.width);
+          for (const bounds of [regionBoxes, areaBoxes, wallBoxes]) {
+            for (const box of bounds) {
+              expect(box.x).toBeGreaterThanOrEqual(0);
+              expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+            }
+            expect(overlappingPairs(bounds)).toEqual([]);
+            const [first, second] = bounds;
+            if (!busy && (width === 390 || !touch)) {
+              expect(first.y).toBeCloseTo(second.y, 1);
+              const [left, right] = [...bounds].sort((a, b) => a.x - b.x);
+              expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+            } else if (busy && touch) {
+              expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+            }
+          }
+        }
+      });
+    }
+
     test('유산 4개와 여러 PR의 배치가 모드를 전환해도 유지된다', async ({
       page,
     }, testInfo) => {
@@ -852,7 +995,8 @@ for (const width of [1280, 390, 320]) {
 
   test.describe(`${width}px에서 스크롤하는 월드맵`, () => {
     test.use({
-      viewport: { width, height: mobile ? 700 : 550 },
+      // The compact mobile map still needs room for a full 220px scroll.
+      viewport: { width, height: 550 },
       hasTouch: mobile,
       reducedMotion: 'reduce',
     });
