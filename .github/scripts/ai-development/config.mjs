@@ -6,6 +6,7 @@ export const config = {
     edits: 25,
     toolCallsPerTurn: 4,
     toolCallsTotal: 24,
+    prepublishRepairs: 2,
     idleTimeout: 120_000,
     requestTimeout: 180_000,
     codexEffort: 'medium',

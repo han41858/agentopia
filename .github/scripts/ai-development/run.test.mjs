@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { CheckUnavailable, prepublish } from './prepublish-check.mjs';
 
 const recoveryCases = {
   development: [
@@ -27,6 +28,9 @@ const recoveryCases = {
     'first-guard',
     'initial-stop',
     'merged-resume',
+    'prepublish-repair',
+    'prepublish-limit',
+    'prepublish-unavailable',
   ],
   publication: [
     'journal-before-write',
@@ -254,6 +258,32 @@ function registerRecoveryCase(group, testCase) {
           : timeout(ms),
       );
     }
+    const checks = [];
+    const typeError =
+      "e2e/layout.spec.ts:7 타입 검사 — TS2339: Property 'remove' does not exist on type 'Node'.";
+    t.mock.method(prepublish, 'createChecker', () => ({
+      async check(input) {
+        checks.push(input);
+        if (scenario === 'prepublish-unavailable')
+          throw new CheckUnavailable(
+            '격리 검사 컨테이너를 실행하지 못했습니다.',
+          );
+        return scenario === 'prepublish-limit' ||
+          (scenario === 'prepublish-repair' && checks.length === 1)
+          ? {
+              ok: false,
+              durationMs: 4_200,
+              summary: '타입 검사',
+              headline: typeError,
+              diagnostic: typeError,
+            }
+          : {
+              ok: true,
+              durationMs: 61_000,
+              summary: '타입 검사·UI 테스트 3개',
+            };
+      },
+    }));
     let journalPosts = 0;
     let prPosts = 0;
     let reviewPosts = 0;
@@ -386,6 +416,15 @@ function registerRecoveryCase(group, testCase) {
             before: commits === 1 ? 'Updated' : 'Revision' + (commits - 1),
             after: 'Revision' + commits,
           });
+        }
+        if (scenario.startsWith('prepublish-') && developmentCalls > 1) {
+          // The diagnostic returns to the same conversation before anything is published.
+          assert.match(
+            body.input.at(-1).content,
+            /게시 전 격리 검사\(타입 검사\)/,
+          );
+          assert.match(body.input.at(-1).content, /TS2339/);
+          assert.equal(commits, 0);
         }
         if (scenario === 'blocked-edit')
           edits[0].path = '.github/workflows/ci.yml';
@@ -1000,6 +1039,50 @@ function registerRecoveryCase(group, testCase) {
       assert.deepEqual(saved(), stoppedAgain);
       assert.equal(developmentCalls, 2);
       assert.equal(commits, 2);
+      return;
+    }
+    if (scenario.startsWith('prepublish-')) {
+      const summary = readFileSync(stepSummary, 'utf8');
+      // Check repairs stay in one development conversation (the review adds one more).
+      assert.equal(
+        saved().recovery.modelSessions,
+        scenario === 'prepublish-repair' ? 2 : 1,
+      );
+      if (scenario === 'prepublish-repair') {
+        assert.equal(saved().status, 'ready');
+        assert.equal(developmentCalls, 2);
+        assert.equal(commits, 1);
+        assert.equal(checks.length, 2);
+        assert.deepEqual(
+          checks[1].changes.map(({ path }) => path),
+          ['README.md'],
+        );
+        assert.match(
+          last,
+          /게시 전 검사 실패 · 타입 검사 · 4초 · e2e\/layout\.spec\.ts:7/,
+        );
+        assert.match(
+          last,
+          /게시 전 검사 통과 · 타입 검사·UI 테스트 3개 · 61초/,
+        );
+        assert.match(summary, /게시 전 검사 통과/);
+      } else {
+        assert.equal(saved().status, 'needs_human');
+        assert.equal(commits, 0);
+        assert.equal(creations, 0);
+        if (scenario === 'prepublish-limit') {
+          assert.equal(developmentCalls, 3);
+          assert.equal(checks.length, 3);
+          assert.match(
+            saved().reason,
+            /게시 전 검사를 통과하지 못했습니다\(수정 2\/2회\).*TS2339/,
+          );
+        } else {
+          assert.equal(developmentCalls, 1);
+          assert.match(saved().reason, /게시 전 검사를 실행하지 못했습니다/);
+        }
+        assert.match(summary, /사람 확인 필요/);
+      }
       return;
     }
     if (scenario === 'pre-review-cancelled') {
