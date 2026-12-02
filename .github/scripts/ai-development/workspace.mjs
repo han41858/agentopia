@@ -188,9 +188,25 @@ export async function formatChanges(changes, work) {
           .filter((value) => value != null)
           .join(':');
         const message = `${location} — Prettier가 파일의 문법을 해석하지 못했습니다.`;
-        throw Object.assign(new CorrectableEditError(message), {
+        const candidateExcerpt =
+          path.endsWith('.css') && line >= 1
+            ? text
+                .split('\n')
+                .slice(Math.max(0, line - 2), line + 1)
+                .map((value, index) => {
+                  const number = Math.max(1, line - 1) + index;
+                  const offset =
+                    number === line ? Math.max(0, (column ?? 1) - 80) : 0;
+                  return [number, value.slice(offset, offset + 160)];
+                })
+            : undefined;
+        const failure = Object.assign(new CorrectableEditError(message), {
           diagnostic: message,
         });
+        Object.defineProperty(failure, 'candidateExcerpt', {
+          value: candidateExcerpt,
+        });
+        throw failure;
       }
     }
     if (formatted !== (work.files.has(path) ? work.read(path) : null))
