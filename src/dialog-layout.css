@@ -249,8 +249,9 @@
   grid-template-columns: max-content max-content minmax(0, 1fr);
 }
 .palace-dialog .release-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .heritage-dialog .heritage-total {
   display: block;
