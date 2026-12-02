@@ -773,11 +773,14 @@ for (const width of [320, 390, 1280]) {
         await page.goto('/');
         await settled(page);
 
-        const areas = page.locator('.kingdom-area');
+        const regions = page.locator('.kingdom-region');
+        const areas = regions.locator('.kingdom-area');
         const walls = areas.locator('.kingdom-wall');
+        await expect(regions).toHaveCount(2);
         await expect(areas).toHaveCount(2);
         await expect(walls).toHaveCount(2);
-        for (const area of [areas.first(), areas.last()]) {
+        for (const region of [regions.first(), regions.last()]) {
+          const area = region.locator('.kingdom-area');
           await expect(area.locator('.heritage-slot')).toHaveCount(3);
           await expect(area.locator('button.kingdom')).toBeVisible();
           await expect(area.locator('.branch-bridge')).toBeVisible();
@@ -785,7 +788,9 @@ for (const width of [320, 390, 1280]) {
           await expect(area.locator('.facility-marker')).toHaveCount(
             busy ? 3 : 0,
           );
-          if (!busy) await expect(area.locator('.expedition')).toHaveCount(1);
+          await expect(
+            region.locator('.kingdom-fields .monster-marker'),
+          ).toHaveCount(busy ? 8 : 1);
         }
 
         for (const mode of ['world', 'simple']) {
@@ -795,6 +800,7 @@ for (const width of [320, 390, 1280]) {
             mode,
           );
           await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          const regionBoxes = await boxes(regions);
           const areaBoxes = await boxes(areas);
           const wallBoxes = await boxes(walls);
           const viewport = await page.evaluate(() => ({
@@ -802,12 +808,16 @@ for (const width of [320, 390, 1280]) {
             scrollWidth: document.documentElement.scrollWidth,
           }));
           await testInfo.attach(`${width}px ${mode}: 왕국 두 개의 배치`, {
-            body: JSON.stringify({ viewport, areaBoxes, wallBoxes }, null, 2),
+            body: JSON.stringify(
+              { viewport, regionBoxes, areaBoxes, wallBoxes },
+              null,
+              2,
+            ),
             contentType: 'application/json',
           });
 
           expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.width);
-          for (const bounds of [areaBoxes, wallBoxes]) {
+          for (const bounds of [regionBoxes, areaBoxes, wallBoxes]) {
             for (const box of bounds) {
               expect(box.x).toBeGreaterThanOrEqual(0);
               expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
@@ -958,7 +968,8 @@ for (const width of [1280, 390, 320]) {
 
   test.describe(`${width}px에서 스크롤하는 월드맵`, () => {
     test.use({
-      viewport: { width, height: mobile ? 700 : 550 },
+      // The compact mobile map still needs room for a full 220px scroll.
+      viewport: { width, height: 550 },
       hasTouch: mobile,
       reducedMotion: 'reduce',
     });
