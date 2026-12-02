@@ -62,6 +62,11 @@ const tools = {
       'Git이 추적하는 텍스트 파일에서 UI 라벨이나 심벌을 입력한 문자열 그대로 찾습니다. read_file로 해당 위치를 읽을 수 있도록 일치하는 줄 번호를 반환합니다.',
     input: object({ path: string, text: string }),
   },
+  search_files: {
+    description:
+      '읽기가 허용된 Git 추적 파일에서 문자열 그대로 검색해 경로와 줄 번호를 최대 16건 반환합니다. 경로를 모르거나 심벌이 여러 파일에 걸쳐 있을 때 사용하세요.',
+    input: object({ text: string }),
+  },
   read_file: {
     description:
       'Git이 추적하는 UTF-8 텍스트를 줄 번호와 함께 읽습니다. line에 시작 줄을 지정하세요. 다음 페이지는 결과의 ‘다음 줄’을, 파일 끝은 -1을 사용하세요.',
@@ -497,7 +502,7 @@ export function createModels({
         instructions +
         '\n' +
         (mode === 'review' ? reviewFormat : developmentFormat) +
-        '\n긴 파일은 find_in_file로 관련 위치를 찾은 뒤 필요한 부분만 read_file로 읽으세요. 끝부분이 필요하면 line=-1로 바로 확인하세요. 허용된 파일의 미확인 구간은 사용자에게 붙여 달라고 요청하기 전에 직접 조회하세요.';
+        '\n관련 경로를 모르면 search_files로 문자열을 검색하세요. 긴 파일은 find_in_file로 관련 위치를 찾은 뒤 필요한 부분만 read_file로 읽으세요. 끝부분이 필요하면 line=-1로 바로 확인하세요. 허용된 파일의 미확인 구간은 사용자에게 붙여 달라고 요청하기 전에 직접 조회하세요.';
       let correction;
       let specReadTurn;
       let reviewCanPass = true;

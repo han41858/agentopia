@@ -25,6 +25,27 @@ function outputPage(text, start, span, fromEnd = false) {
   return result.join('\n');
 }
 
+const maxSearchResults = 16;
+
+function findLines(source, text, limit) {
+  const hits = [];
+  for (const [index, line] of source.split('\n').entries()) {
+    if (line.includes(text))
+      hits.push(`${index + 1}: ${line.trim().slice(0, 220)}`);
+    if (hits.length === limit) break;
+  }
+  return hits;
+}
+
+function searchResult(hits) {
+  if (!hits.length) return '일치하는 줄이 없습니다.';
+  if (hits.length > maxSearchResults) {
+    hits.length = maxSearchResults;
+    hits.push('일치하는 줄이 더 있습니다. 검색어를 더 구체적으로 입력하세요.');
+  }
+  return hits.join('\n');
+}
+
 function isEditable(path) {
   return (
     path.length <= 250 &&
@@ -290,18 +311,37 @@ export function snapshot(base, head) {
         if (name === 'find_in_file') {
           if (!input.text.trim())
             return '검색할 문자열을 한 글자 이상 입력하세요.';
-          const hits = [];
-          for (const [index, line] of source.split('\n').entries()) {
-            if (line.includes(input.text))
-              hits.push(`${index + 1}: ${line.trim().slice(0, 220)}`);
-            if (hits.length === 16) break;
-          }
-          return hits.join('\n') || '일치하는 줄이 없습니다.';
+          return searchResult(
+            findLines(source, input.text, maxSearchResults + 1),
+          );
         }
         const page = outputPage(source, input.line, 120, input.line === -1);
         if (uiSpecPath.test(input.path) && /^\d+: [^\n]*\S/m.test(page))
           readUiSpecs.add(input.path);
         return page;
+      }
+      if (name === 'search_files') {
+        if (!input.text.trim() || /[\r\n]/.test(input.text))
+          return '한 줄의 검색 문자열을 입력하세요.';
+        const hits = [];
+        for (const [path, mode] of files) {
+          if (mode !== '100644' || !isInspectable(path)) continue;
+          let source;
+          try {
+            source = read(path);
+          } catch (error) {
+            if (error instanceof WorkspaceError) continue;
+            throw error;
+          }
+          const matches = findLines(
+            source,
+            input.text,
+            maxSearchResults + 1 - hits.length,
+          );
+          hits.push(...matches.map((match) => `${path}:${match}`));
+          if (hits.length > maxSearchResults) break;
+        }
+        return searchResult(hits);
       }
       const paths = [...files.keys()].filter(
         (path) =>
