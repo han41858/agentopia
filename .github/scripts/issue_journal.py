@@ -51,7 +51,8 @@ def checkpoint(issue):
     return None, None
 
 
-OUTCOMES = {"autonomous": "무개입 완료", "resumed": "재개 후 자동 완료", "manual": "수동 완료"}
+OUTCOMES = {"autonomous": "무개입 완료", "resumed": "재개 후 자동 완료", "manual": "수동 완료",
+            "unclassified": "판정 불가"}
 ACTIONS_GIT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
 # Untyped events written before type codes, recognized by their fixed text.
 LEGACY_EVENTS = {"수동 재개 요청과 게시 상태를 확인했습니다.": "manual_resume", " 수동 머지 · 이슈 #": "manual_merge"}
@@ -63,9 +64,10 @@ def event_id(key):
 
 
 def event_counts(body):
-    """Count event types in a progress comment, including omitted runs."""
+    """Count event types in a progress comment, including omitted and reduced runs."""
     counts = Counter()
-    for omitted in re.finditer(r"<!-- omitted:\d+-\d+:([a-z_=0-9,]*) -->", body):
+    stored = r"<!-- (?:omitted:\d+-\d+|history-full):([a-z_=0-9,]*) -->"
+    for omitted in re.finditer(stored, body):
         for pair in filter(None, omitted[1].split(",")):
             kind, _, count = pair.partition("=")
             counts[kind] += int(count)
@@ -110,7 +112,18 @@ def completion_outcome(issue, number, pull, body, *, automatic_merge):
             "externalCommits": external, "manualMerge": manual_merge, "mergedBy": merged_by}
 
 
+def classify_completion(issue, number, pull, body, *, automatic_merge):
+    """Classify without blocking the completion record when the evidence cannot be read."""
+    try:
+        return completion_outcome(issue, number, pull, body, automatic_merge=automatic_merge)
+    except (GitHubError, KeyError, TypeError, ValueError) as error:
+        reason = str(error) if isinstance(error, GitHubError) else f"{type(error).__name__} in PR data"
+        return {"result": "unclassified", "pullNumber": number, "reason": reason[:200]}
+
+
 def outcome_text(outcome):
+    if outcome["result"] == "unclassified":
+        return f"결과: {OUTCOMES['unclassified']} ({outcome['reason']})"
     details = []
     if outcome["manualResumes"]:
         details.append(f"수동 재개 {outcome['manualResumes']}")

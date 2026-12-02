@@ -205,8 +205,9 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 
 자동 개발의 성공은 `autonomous`(무개입 완료)뿐입니다. `ai:develop` 라벨을 붙인 뒤 개발, 리뷰, 머지, 이슈 종료까지 운영자 개입 없이 끝난 경우입니다. `resumed`와 `manual`은 개입이 있었던 완료로 집계합니다.
 
-- 수동 재개는 진행 기록의 `manual_resume` 이벤트 수입니다. AI development와 AI completion을 운영자가 수동으로 실행한 경우가 모두 포함됩니다. 생략 집계 줄의 건수와 유형 코드 도입 전의 ‘수동 재개 요청과 게시 상태를 확인했습니다.’ 기록도 포함합니다.
+- 수동 재개는 진행 기록의 `manual_resume` 이벤트 수입니다. AI development와 AI completion을 운영자가 수동으로 실행한 경우가 모두 포함됩니다. 생략 집계 줄과 축약된 실행(`history-full`)의 건수와 유형 코드 도입 전의 ‘수동 재개 요청과 게시 상태를 확인했습니다.’ 기록도 포함합니다.
 - 자동화 커밋은 PR 커밋 중 이슈 표시(`<!-- agentopia-ai-issue:번호 -->`)가 독립된 줄로 있는 커밋입니다. 개발 게시 커밋은 GitHub API(`createCommitOnBranch`)가 만들어 커미터가 `GitHub <noreply@github.com>`이고 서명 검증을 통과해야 합니다. dev 기준 갱신 병합 커밋은 작성자와 커미터가 `github-actions[bot]`이고 제목이 `dev 기준 갱신`이어야 합니다. 그 밖의 커밋은 채팅 세션 작업 등 자동화 외 커밋이며, 자동화 밖에서 작업 브랜치에 dev를 병합한 커밋도 포함합니다.
 - 게시 토큰이 저장소 소유자 계정의 토큰이면 자동 머지와 자동화 밖의 머지가 같은 계정으로 표시됩니다. 따라서 AI completion은 머지 요청 직전에 실행 번호와 HEAD로 식별되는 `auto_merge` 이벤트를 기록합니다. 완료 시 같은 검토 실행의 이 기록이 있어야 자동 머지로 판정합니다. 수동 머지 동기화 경로, `manual_merge` 이벤트, PR 작성자와 다른 계정의 머지는 수동 머지입니다.
 - 결과에는 근거로 `manualResumes`, `externalCommits`, `manualMerge`, `mergedBy`, `pullNumber`를 함께 기록합니다. 이슈가 다시 열리면 현재 결과를 `outcomeHistory`로 옮기고, 다시 완료되면 새 결과를 판정합니다.
+- 머지와 이슈 종료를 확인한 뒤 판정 근거(진행 댓글·PR 커밋)를 조회하지 못하면 결과를 추정하지 않고 `unclassified`(판정 불가)와 조회 오류를 `reason`에 남깁니다. 이 경우에도 완료 기록과 상위 이슈 인계(`child_closed`)는 그대로 진행합니다.
 - AI PR을 머지하지 않고 이슈를 완료로 종료한 경우는 두 완료 경로가 기록하지 않으므로 판정하지 않습니다.

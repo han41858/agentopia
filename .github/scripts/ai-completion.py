@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from issue_journal import (REPO, GitHubError, api, checkpoint, completion_outcome, event_id, outcome_text,
+from issue_journal import (REPO, GitHubError, api, checkpoint, classify_completion, event_id, outcome_text,
                            record_event, repo)
 from sequential_development import gate
 
@@ -199,10 +199,15 @@ def merge_key(state):
 
 
 def classify(issue, state, number, pull):
-    comment, _ = checkpoint(issue)
+    try:
+        comment, _ = checkpoint(issue)
+    except GitHubError as error:
+        # The merge and closure are already confirmed; record them without a guessed result.
+        return {"result": "unclassified", "pullNumber": number, "reason": str(error)[:200]}
+    body = (comment or {}).get("body", "")
     # Only this reviewed run's merge request shows that the automation merged the PR.
-    automatic = event_id(merge_key(state)) in (comment or {}).get("body", "")
-    return completion_outcome(issue, number, pull, (comment or {}).get("body", ""), automatic_merge=automatic)
+    automatic = event_id(merge_key(state)) in body
+    return classify_completion(issue, number, pull, body, automatic_merge=automatic)
 
 
 def complete(issue, run_id):

@@ -188,6 +188,21 @@ class ProgressSyncTest(unittest.TestCase):
             self.assertEqual(writes[-2:], ["issues/comments/17", "issues/comments/19"])
             self.assertEqual(len(writes), 4)
 
+    def test_manual_merge_completes_when_classification_lookup_fails(self):
+        source = {"state": "closed", "state_reason": "completed", "closed_at": "time"}
+        pull = {"merged_at": "time", "head": {"sha": "b" * 40},
+                "base": {"ref": "dev", "repo": {"full_name": progress.journal.REPO}}}
+        failure = progress.journal.GitHubError("GitHub GET pulls/9/commits: HTTP 502")
+        with patch.object(progress, "repo", side_effect=[source, pull, source]), patch.object(
+            progress.journal, "repo", side_effect=failure
+        ), patch.object(progress.journal, "checkpoint", return_value=({"body": ""}, {})), patch.object(
+            progress.journal, "record_event"
+        ) as write:
+            self.assertTrue(progress.reconcile_lifecycle(7, {"issue": 7, "pullNumber": 9, "status": "needs_human"}, 9))
+        self.assertEqual(write.call_args.kwargs["status"], "merged")
+        self.assertEqual(write.call_args.kwargs["outcome"], {"result": "unclassified", "pullNumber": 9, "reason": str(failure)})
+        self.assertIn(f"결과: 판정 불가 ({failure})", write.call_args.args[4])
+
     def test_preserves_automatic_completion_and_checks_latest_issue_state(self):
         source = {"state": "closed", "state_reason": "completed", "closed_at": "time"}
         reopened = {"state": "open", "state_reason": "reopened"}

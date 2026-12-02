@@ -95,7 +95,7 @@ def reconcile_lifecycle(issue, state, merged_pull):
             or not current.get("closed_at")):
         return False
     comment, _ = journal.checkpoint(issue)
-    outcome = journal.completion_outcome(issue, number, pull, comment["body"], automatic_merge=False)
+    outcome = journal.classify_completion(issue, number, pull, comment["body"], automatic_merge=False)
     journal.record_event(issue, state, number, f"manual-completion:{number}:{current['closed_at']}",
                          f"PR #{number} 수동 머지 · 이슈 #{issue} 해결 완료 · {journal.outcome_text(outcome)}",
                          status="merged", event_head=pull["head"]["sha"], kind="manual_merge", outcome=outcome)

@@ -4,6 +4,7 @@ import json
 import importlib.util
 import subprocess
 import unittest
+from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,7 +15,7 @@ spec.loader.exec_module(completion)
 
 
 class CompletionTest(unittest.TestCase):
-    def run_case(self, ci="success", merged=False, changed=False, status="completed", stale_head=False, merge_error=False, stop_after_undraft=False, wrong_close=False, rerunning=False, dispatched=False):
+    def run_case(self, ci="success", merged=False, changed=False, status="completed", stale_head=False, merge_error=False, stop_after_undraft=False, wrong_close=False, rerunning=False, dispatched=False, lookup_error=False):
         calls = []
         mutations = []
         retried = merge_error
@@ -60,9 +61,21 @@ class CompletionTest(unittest.TestCase):
 
         outcome = {"result": "autonomous", "pullNumber": 2, "manualResumes": 0, "externalCommits": 0,
                    "manualMerge": False, "mergedBy": "publisher"}
-        with patch.object(completion, "record_event") as journal, patch.object(
-            completion, "classify", return_value=outcome
-        ) as classify, patch.object(completion, "eligible", side_effect=lambda *_, **kwargs: not (stop_after_undraft and mutations)), patch.object(
+        text = "결과: 무개입 완료"
+        evidence = ExitStack()
+        if lookup_error:
+            # The PR commit lookup fails only after the merge and closure are confirmed.
+            failure = completion.GitHubError("GitHub GET pulls/2/commits: HTTP 502")
+            evidence.enter_context(patch.object(completion, "checkpoint", return_value=({"body": ""}, state)))
+            evidence.enter_context(patch.object(issue_journal, "repo", side_effect=failure))
+            classifier = patch.object(completion, "classify", wraps=completion.classify)
+            outcome = {"result": "unclassified", "pullNumber": 2, "reason": str(failure)}
+            text = f"결과: 판정 불가 ({failure})"
+        else:
+            classifier = patch.object(completion, "classify", return_value=outcome)
+        output = evidence.enter_context(TemporaryDirectory())
+        evidence.enter_context(patch.dict(completion.os.environ, GITHUB_OUTPUT=f"{output}/out"))
+        with evidence, patch.object(completion, "record_event") as journal, classifier as classify, patch.object(completion, "eligible", side_effect=lambda *_, **kwargs: not (stop_after_undraft and mutations)), patch.object(
             completion, "ready_state", return_value=state
         ), patch.object(completion, "repo", side_effect=repo), patch.object(completion, "api", side_effect=mutation), patch.object(
             completion.time, "sleep"
@@ -100,7 +113,8 @@ class CompletionTest(unittest.TestCase):
                     self.assertEqual(journal.call_args_list[0].args[3], f"auto-merge:7:{head}")
                 classify.assert_called_once_with(1, state, 2, pull)
                 self.assertEqual(journal.call_args.kwargs["outcome"], outcome)
-                self.assertEqual(journal.call_args.args[4], "이슈 #1 해결 완료 · 결과: 무개입 완료")
+                self.assertEqual(journal.call_args.args[4], f"이슈 #1 해결 완료 · {text}")
+                self.assertEqual(Path(output, "out").read_text(), "child_closed=true\n")
         return calls
 
     def test_interruption_notice_only_for_same_ready_run(self):
@@ -289,6 +303,9 @@ class CompletionTest(unittest.TestCase):
     def test_resume_after_merge(self):
         self.assertEqual(self.run_case(merged=True), ["issues/1"])
 
+    def test_classification_lookup_error_after_merge_still_completes(self):
+        self.assertEqual(self.run_case(lookup_error=True), ["pulls/2/merge", "issues/1"])
+
     def test_manual_completion_dispatch_records_resume(self):
         self.assertEqual(self.run_case(dispatched=True), ["pulls/2/merge", "issues/1"])
 
@@ -386,6 +403,7 @@ class CompletionOutcomeTest(unittest.TestCase):
             ("unsigned API-like commit", [api_commit(verified=False)], "", True, "manual"),
             ("legacy resume text", [api_commit()], event(text="수동 재개 요청과 게시 상태를 확인했습니다."), True, "resumed"),
             ("omitted resume", [api_commit()], "생략된 1~2차: 수동 재개 1 <!-- omitted:1-2:manual_resume=1 -->", True, "resumed"),
+            ("reduced run resume", [api_commit()], "세부 기록 생략: 진행 1500, 수동 재개 1 <!-- history-full:progress=1500,manual_resume=1 -->", True, "resumed"),
             ("other progress only", [api_commit()], event("ci_repair") + "\n" + event(), True, "autonomous"),
         ]
         for name, commits, body, automatic, result in cases:
