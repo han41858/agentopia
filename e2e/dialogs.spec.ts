@@ -101,10 +101,11 @@ test.describe('상세 창', () => {
         const history = report.forges!.find(({ merged }) => merged)!;
         pull.title = `🐛 도로: ${'가'.repeat(1250)}`;
         issue.title = `경로 겹침: ${'나'.repeat(1250)}`;
+        issue.url = `https://github.com/${repo}/issues/2`;
         issue.runs = pull.runs;
         issue.automationStatus = {
           title: 'GitHub Actions 상태 기록',
-          url: `https://github.com/${repo}/issues/2#issuecomment-120`,
+          url: `${issue.url}#issuecomment-120`,
           status: 'needs_human',
         };
         issue.evidence = issue.automationStatus;
@@ -1730,7 +1731,10 @@ test.describe('상세 창', () => {
       reason,
     });
     const recovery = checkpoint(2, { status: 'developing', runId: retry.id });
-    const needsHuman = checkpoint(3, { status: 'needs_human' });
+    const needsHuman = checkpoint(3, {
+      status: 'needs_human',
+      runId: failed.id,
+    });
     let current = failure;
     await mockGitHub(page);
     await seedSettings(page, [alpha]);
