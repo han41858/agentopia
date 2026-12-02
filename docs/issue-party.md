@@ -4,7 +4,7 @@
 
 현재 담당자는 구조화된 GitHub Actions 상태 기록을 우선합니다. 담당자가 비어 있으면 같은 이슈·실행·시도의 상태 댓글이 그 시도 시작 이후에 작성된 경우에만, 진행 목록에서 현재 단계와 일치하는 마지막 명시적 담당자를 사용합니다. 시도 번호가 없는 마커는 첫 실행 시도로만 해석합니다. 이전에 작성된 댓글을 수정하거나 작성 시각을 확인할 수 없는 경우의 진행 목록은 참여 이력에만 사용합니다.
 
-개발에서 리뷰로 넘어가면 개발 AI는 대기하고 리뷰 AI만 활성화됩니다. CI 대기와 실행 종료 시 개발·리뷰 AI는 참여 이력으로만 남습니다. GitHub 캐릭터는 연결된 PR의 현재 HEAD에서 CI가 실행 중일 때만 움직입니다. CI가 대기 중이거나 종료된 경우, 또는 PR을 만들기 전에 자동 개발이 종료된 경우에도 참여 기록이 있으면 대기 상태로 남습니다. 이전 HEAD의 CI는 참여 이력으로만 표시합니다. 열린 이슈가 CI를 통과해 병합을 기다리면 ‘CI 성공’으로 표시합니다.
+개발에서 리뷰로 넘어가면 개발 AI는 대기하고 리뷰 AI만 활성화됩니다. 리뷰를 재시도해도 같은 작업 PR에 연결된 이전 봇 실행 기록에서 개발 참여가 확인되면 개발 AI는 이슈와 PR에 대기 상태로 남습니다. CI 대기와 실행 종료 시 개발·리뷰 AI는 참여 이력으로만 남습니다. GitHub 캐릭터는 연결된 PR의 현재 HEAD에서 CI가 실행 중일 때만 움직입니다. CI가 대기 중이거나 종료된 경우, 또는 PR을 만들기 전에 자동 개발이 종료된 경우에도 참여 기록이 있으면 대기 상태로 남습니다. 이전 HEAD의 CI는 참여 이력으로만 표시합니다. 열린 이슈가 CI를 통과해 병합을 기다리면 ‘CI 성공’으로 표시합니다.
 
 ## 이슈 팝업의 서브 이슈
 
@@ -16,7 +16,7 @@ World and Simple modes use the same rules. An open issue or pull request shows t
 
 Structured GitHub Actions assignments take precedence. If an assignment is missing, the map uses the last explicit entry for the current phase only if the checkpoint matches the issue, run, and attempt and the comment was created at or after the attempt started. A marker without an attempt only matches the first attempt. Progress from a reused comment or a comment with no known creation time is used only as participation history.
 
-During review, only the reviewer is active and the developer remains visible at rest. While waiting for CI or after the run ends, developers and reviewers are shown only as participants. The GitHub character moves only while CI is running on the linked pull request’s current HEAD. When CI is queued or finished, or when development ends before a pull request exists, the character remains at rest if participation was recorded. CI for an older HEAD counts only as history. An open issue that has passed CI and is ready to merge shows CI success.
+During review, only the reviewer is active and the developer remains visible at rest. During a review retry, confirmed development from an earlier bot run tied to the same work PR keeps the developer visible at rest on both the issue and the PR. While waiting for CI or after the run ends, developers and reviewers are shown only as participants. The GitHub character moves only while CI is running on the linked pull request’s current HEAD. When CI is queued or finished, or when development ends before a pull request exists, the character remains at rest if participation was recorded. CI for an older HEAD counts only as history. An open issue that has passed CI and is ready to merge shows CI success.
 
 ### Sub-issues in the issue dialog
 

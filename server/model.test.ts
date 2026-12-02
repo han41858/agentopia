@@ -2191,6 +2191,81 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   );
 });
 
+test('Money Flow keeps Codex on a linked PR after development gives way to a review retry', () => {
+  const region = repositoryRegion('han41858/money-flow');
+  const issueNumber = 198;
+  const work = {
+    ...pull,
+    number: 203,
+    body: 'Closes #198',
+    html_url: `https://github.com/${region.slug}/pull/203`,
+    head: { ref: 'ai/issue-198', sha, repo: { full_name: region.slug } },
+  };
+  const active = run(issueNumber, {
+    id: 46852916299,
+    display_title: 'AI development · refresh · Issue #198',
+    event: 'workflow_dispatch',
+  });
+  const marker = comment(
+    issueNumber,
+    'reviewing',
+    { developer: undefined, runId: undefined, run: active.id, pr: work.number },
+    'money-flow',
+  );
+  const state = {
+    ...marker,
+    body: [
+      '**AI 개발 · 3차 실행 · 리뷰 중**',
+      '',
+      '기존 PR의 격리 검증과 Claude 리뷰를 다시 실행합니다.',
+      '',
+      '**진행 기록**',
+      '',
+      `**1차 실행** · [Actions](https://github.com/${region.slug}/actions/runs/46850048087/attempts/1)`,
+      '',
+      '- 18:27 개발 중 · 격리 검사 test:e2e 실패를 Codex가 보완합니다 (1/2회).',
+      `- 18:33 리뷰 중 · PR #203의 현재 HEAD를 Claude가 검토합니다. · [PR #203](${work.html_url})`,
+      '',
+      `**3차 실행** · [Actions](https://github.com/${region.slug}/actions/runs/${active.id}/attempts/1)`,
+      '',
+      '- 18:38 리뷰 중 · 기존 PR의 격리 검증과 Claude 리뷰를 다시 실행합니다.',
+      '',
+      marker.body,
+    ].join('\n'),
+  };
+  const observe = (bot: Comment) =>
+    makeQuests(
+      region,
+      [issue(issueNumber)],
+      [work],
+      [active],
+      [bot],
+      new Map(),
+      [],
+    );
+  const quests = observe(state);
+  const codex = { agent: 'codex', roles: ['develop'] };
+  assert.deepEqual(quests[0].adventurers, [codex]);
+  assert.deepEqual(
+    makeForges(region, [work], [active], new Map(), quests)[0].adventurers,
+    [codex],
+  );
+  assert.deepEqual(
+    observe({
+      ...state,
+      body: state.body.replace(
+        work.html_url,
+        'https://github.com/another/project/pull/203',
+      ),
+    })[0].adventurers,
+    [],
+  );
+  assert.deepEqual(
+    observe({ ...state, user: { login: 'guest' } })[0].adventurers,
+    [],
+  );
+});
+
 test('only a matching bot checkpoint assigns the active issue role', () => {
   const startedAt = '2026-11-19T15:50:00Z';
   const checkpointCreatedAt = '2026-11-19T15:51:00Z';
