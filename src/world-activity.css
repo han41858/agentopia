@@ -68,6 +68,17 @@
   min-width: 0;
   max-width: min(100%, 720px);
 }
+/* Kingdom art follows the land hue: roofs stay lighter than the courtyard,
+   and accents stay darker or more saturated than the light stone and
+   plaques they sit on. */
+.kingdom-region,
+.kingdom-theme {
+  --kingdom-roof: oklch(78% 0.13 var(--kingdom-hue));
+  --kingdom-roof-shadow: oklch(54% 0.12 var(--kingdom-hue));
+  --kingdom-roof-highlight: oklch(90% 0.07 var(--kingdom-hue));
+  --kingdom-accent: oklch(64% 0.16 var(--kingdom-hue));
+  --kingdom-accent-shadow: oklch(52% 0.14 var(--kingdom-hue));
+}
 .kingdom-fields {
   width: 100%;
   position: relative;

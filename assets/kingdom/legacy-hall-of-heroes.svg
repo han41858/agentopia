@@ -4,6 +4,12 @@
     * {
       vector-effect: non-scaling-stroke;
     }
+    .kingdom-accent {
+      fill: var(--kingdom-accent, #f2b84b);
+    }
+    .kingdom-accent-shadow {
+      fill: var(--kingdom-accent-shadow, #c98a26);
+    }
   </style>
   <g stroke="#231a3d" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">
     <rect x="3" y="39.500" width="42" height="3.500" rx="1" fill="#b3aa9c" />
@@ -13,10 +19,10 @@
     <rect x="32" y="24" width="6" height="12" fill="#f1ece2" />
     <rect x="7" y="20.500" width="34" height="3.500" fill="#d9d2c5" />
     <polygon points="5,20.500 24,6 43,20.500" fill="#f1ece2" />
-    <circle cx="24" cy="15" r="2.500" fill="#f2b84b" />
+    <circle class="kingdom-accent" cx="24" cy="15" r="2.500" fill="#f2b84b" />
   </g>
   <polygon points="24,7.300 40.800,19.800 24,19.800" fill="#8f8572" opacity=".3" />
-  <path d="M24 12.500a2.500 2.500 0 0 1 0 5z" fill="#c98a26" />
+  <path class="kingdom-accent-shadow" d="M24 12.500a2.500 2.500 0 0 1 0 5z" fill="#c98a26" />
   <g fill="#8f8572" opacity=".45">
     <rect x="13.500" y="24.800" width="1.700" height="10.400" />
     <rect x="24.500" y="24.800" width="1.700" height="10.400" />

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useDisplayMode } from './display-mode.tsx';
 import { heritageSize } from './object-sizes.ts';
 import { simpleFacility, simpleHeritage, simpleSprites } from './simple-art.ts';
@@ -25,6 +26,11 @@ import legacySageLibrary from '../assets/kingdom/legacy-sage-library.svg';
 import plaza from '../assets/kingdom/plaza.svg';
 import moatBridge from '../assets/kingdom/moat-bridge.svg';
 import palace from '../assets/kingdom/palace.svg';
+import legacyArchiveSource from '../assets/kingdom/legacy-archive.svg?raw';
+import legacyHallOfHeroesSource from '../assets/kingdom/legacy-hall-of-heroes.svg?raw';
+import legacyMonumentSource from '../assets/kingdom/legacy-monument.svg?raw';
+import legacySageLibrarySource from '../assets/kingdom/legacy-sage-library.svg?raw';
+import palaceSource from '../assets/kingdom/palace.svg?raw';
 
 const images = {
   adventurerClaude,
@@ -63,6 +69,81 @@ const diagramImages: Partial<Record<WorldSprite, string>> = {
   legacyMonument: simpleHeritage[2].src,
 };
 
+// Kingdom-themed art is inlined so its classes can read the kingdom's
+// palette variables; every other sprite stays an image.
+const inlineSources: Partial<Record<WorldSprite, string>> = {
+  palace: palaceSource,
+  legacyArchive: legacyArchiveSource,
+  legacyHallOfHeroes: legacyHallOfHeroesSource,
+  legacyMonument: legacyMonumentSource,
+  legacySageLibrary: legacySageLibrarySource,
+};
+
+const instanceToken = '__world_art__';
+
+function inlineTemplate(source: string) {
+  const [, attributes, body] = source.match(/<svg([^>]*)>([\s\S]*)<\/svg>/)!;
+  const viewBox = attributes.match(/viewBox="([^"]+)"/)![1];
+  const content = body
+    // The decorative art keeps the image's empty accessible name and has
+    // no tooltip of its own.
+    .replace(/<title>[\s\S]*?<\/title>/g, '')
+    // Inline style sheets apply to the whole document, so each rule is
+    // limited to its own instance.
+    .replace(/<style>([\s\S]*?)<\/style>/g, (_, css: string) => {
+      const scoped = css.replace(
+        /([^{}]+)\{/g,
+        (_rule, selectors: string) =>
+          `${selectors
+            .split(',')
+            .map((selector) => `#${instanceToken} ${selector.trim()}`)
+            .join(', ')} {`,
+      );
+      return `<style>${scoped}</style>`;
+    })
+    // References stay within the instance when several copies are shown.
+    .replace(/\bid="([^"]+)"/g, `id="${instanceToken}-$1"`)
+    .replace(/url\(#([^)]+)\)/g, `url(#${instanceToken}-$1)`);
+  return { viewBox, content };
+}
+
+const inlineTemplates = Object.fromEntries(
+  Object.entries(inlineSources).map(([sprite, source]) => [
+    sprite,
+    inlineTemplate(source),
+  ]),
+) as Partial<Record<WorldSprite, ReturnType<typeof inlineTemplate>>>;
+
+function InlineArt({
+  sprite,
+  template,
+  size,
+  className,
+}: {
+  sprite: WorldSprite;
+  template: ReturnType<typeof inlineTemplate>;
+  size: number;
+  className?: string;
+}) {
+  const id = `world-art-${useId().replace(/[^\w-]/g, '')}`;
+  return (
+    <svg
+      id={id}
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox={template.viewBox}
+      data-sprite={sprite}
+      width={size}
+      height={size}
+      className={className}
+      aria-hidden="true"
+      focusable="false"
+      dangerouslySetInnerHTML={{
+        __html: template.content.replaceAll(instanceToken, id),
+      }}
+    />
+  );
+}
+
 export function spriteUrl(sprite: WorldSprite, mode: 'simple' | 'world') {
   return mode === 'world'
     ? images[sprite]
@@ -88,6 +169,16 @@ export function WorldArt({
       : undefined;
   const spriteSize =
     heritageTier === undefined ? size : heritageSize(heritageTier);
+  const template = mode === 'world' ? inlineTemplates[sprite] : undefined;
+  if (template)
+    return (
+      <InlineArt
+        sprite={sprite}
+        template={template}
+        size={spriteSize}
+        className={className}
+      />
+    );
   return (
     <img
       src={bar?.src ?? spriteUrl(sprite, mode)}
