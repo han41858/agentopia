@@ -3,6 +3,7 @@ import type { PullQuest, Quest } from '../server/model.ts';
 import {
   added,
   alpha,
+  alphaHeritage,
   alphaReport,
   denied,
   empty,
@@ -719,6 +720,111 @@ for (const width of [320, 390, 1280]) {
       hasTouch: touch,
       reducedMotion: 'reduce',
     });
+
+    for (const busy of [false, true]) {
+      test(`${busy ? '콘텐츠가 많은' : '작은'} 왕국 두 개의 줄바꿈`, async ({
+        page,
+      }, testInfo) => {
+        const repositories = [alpha, noPlaza];
+        await mockGitHub(page);
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          const repo = params.get('repo');
+          if (!repo || !repositories.includes(repo)) return route.fallback();
+          if (params.has('heritage')) {
+            return route.fulfill({ json: alphaHeritage });
+          }
+          if (
+            ['owner', 'repository', 'summary', 'activity'].some((key) =>
+              params.has(key),
+            )
+          ) {
+            return route.fallback();
+          }
+
+          const report = busy
+            ? alphaReport
+            : {
+                ...emptyReport,
+                branchInventory: {
+                  defaultBranch: 'dev',
+                  names: ['dev', 'main'],
+                  partial: false,
+                },
+                branchPulls: [
+                  { number: 7, base: 'main', head: 'dev', merged: true },
+                ],
+              };
+          const quests = Array.from({ length: busy ? 8 : 1 }, (_, index) => {
+            const number = index + 1;
+            return {
+              number,
+              title: `배치 확인 이슈 ${number}`,
+              url: `https://github.com/${repo}/issues/${number}`,
+              stage: 'idle',
+              state: 'open',
+              pulls: [],
+              runs: [],
+            } satisfies Quest;
+          });
+          return route.fulfill({ json: { ...report, quests } });
+        });
+        await seedSettings(page, repositories, 'world');
+        await page.goto('/');
+        await settled(page);
+
+        const areas = page.locator('.kingdom-area');
+        const walls = areas.locator('.kingdom-wall');
+        await expect(areas).toHaveCount(2);
+        await expect(walls).toHaveCount(2);
+        for (const area of [areas.first(), areas.last()]) {
+          await expect(area.locator('.heritage-slot')).toHaveCount(3);
+          await expect(area.locator('button.kingdom')).toBeVisible();
+          await expect(area.locator('.branch-bridge')).toBeVisible();
+          await expect(area.locator('[data-road-role="plaza"]')).toBeVisible();
+          await expect(area.locator('.facility-marker')).toHaveCount(
+            busy ? 3 : 0,
+          );
+          if (!busy) await expect(area.locator('.expedition')).toHaveCount(1);
+        }
+
+        for (const mode of ['world', 'simple']) {
+          if (mode === 'simple') await switchToSimple(page, touch);
+          await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+            'data-display-mode',
+            mode,
+          );
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          const areaBoxes = await boxes(areas);
+          const wallBoxes = await boxes(walls);
+          const viewport = await page.evaluate(() => ({
+            width: document.documentElement.clientWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+          }));
+          await testInfo.attach(`${width}px ${mode}: 왕국 두 개의 배치`, {
+            body: JSON.stringify({ viewport, areaBoxes, wallBoxes }, null, 2),
+            contentType: 'application/json',
+          });
+
+          expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.width);
+          for (const bounds of [areaBoxes, wallBoxes]) {
+            for (const box of bounds) {
+              expect(box.x).toBeGreaterThanOrEqual(0);
+              expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+            }
+            expect(overlappingPairs(bounds)).toEqual([]);
+            const [first, second] = bounds;
+            if (!busy && (width === 390 || !touch)) {
+              expect(first.y).toBeCloseTo(second.y, 1);
+              const [left, right] = [...bounds].sort((a, b) => a.x - b.x);
+              expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+            } else if (busy && touch) {
+              expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+            }
+          }
+        }
+      });
+    }
 
     test('유산 4개와 여러 PR의 배치가 모드를 전환해도 유지된다', async ({
       page,
