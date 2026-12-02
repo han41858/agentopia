@@ -1,6 +1,6 @@
 import type { PullQuest, Quest } from '../server/model.ts';
-import { alpha, alphaReport } from './fixtures.ts';
-import { openWorld } from './github.ts';
+import { alpha, alphaReport, noPlaza } from './fixtures.ts';
+import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import { expect, labels, test } from './test.ts';
 
 test.describe('왕국 기본 표시', () => {
@@ -925,3 +925,130 @@ for (const viewport of ['desktop', 'mobile']) {
     }
   });
 }
+
+test.describe('왕국 테마', () => {
+  const fallback = { gold: 'rgb(242, 184, 75)', shade: 'rgb(201, 138, 38)' };
+  const heritage = [
+    '완공 기념비',
+    '영웅의 전당',
+    '현자의 서고',
+    '기록 보관소',
+  ] as const;
+
+  test('왕궁과 유산 장식만 왕국마다 다른 색으로 칠한다', async ({ page }) => {
+    await mockGitHub(page);
+    // 네 유산을 모두 가장 작은 등급으로 짓습니다.
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (!params.has('heritage')) {
+        await route.fallback();
+        return;
+      }
+      const record = { count: 1, source: 'github' };
+      await route.fulfill({
+        json: {
+          mergedPulls: record,
+          resolvedIssues: record,
+          reviews: record,
+          comments: record,
+        },
+      });
+    });
+    await seedSettings(page, [alpha, noPlaza]);
+    await page.goto('/');
+    await settled(page);
+
+    const palettes = [];
+    for (const name of ['alpha', 'noplaza']) {
+      const kingdom = page.getByRole('region', { name, exact: true });
+      await expect(
+        kingdom
+          .getByRole('group', { name: `${name}의 유산` })
+          .getByRole('button'),
+      ).toHaveCount(4);
+      const palette = await kingdom.evaluate((node) => {
+        const fills = (selector: string) =>
+          [...node.querySelectorAll(selector)].map(
+            (element) => getComputedStyle(element).fill,
+          );
+        const art = (metric: string) =>
+          `.heritage-slot[data-metric="${metric}"] svg`;
+        return {
+          roof: fills('.kingdom-crest .kingdom-roof'),
+          roofShadow: fills('.kingdom-crest .kingdom-roof-shadow'),
+          // 지붕 외의 금색 띠는 기존 색을 유지합니다.
+          band: fills('.kingdom-crest rect[fill="#f2b84b"]'),
+          monument: fills(`${art('mergedPulls')} [class^="kingdom-"]`),
+          hall: fills(`${art('resolvedIssues')} [class^="kingdom-"]`),
+          sage: fills(`${art('reviews')} [class^="kingdom-"]`),
+          archive: fills(`${art('comments')} [class^="kingdom-"]`),
+        };
+      });
+      expect(palette.roof).toHaveLength(3);
+      expect(new Set(palette.roof).size).toBe(1);
+      expect(palette.roofShadow).toHaveLength(2);
+      expect(new Set(palette.roofShadow).size).toBe(1);
+      expect(palette.roof[0]).not.toBe(fallback.gold);
+      expect(palette.roofShadow[0]).not.toBe(fallback.shade);
+      expect(palette.band).toEqual([fallback.gold]);
+      for (const decoration of [
+        palette.monument,
+        palette.hall,
+        palette.sage,
+        palette.archive,
+      ]) {
+        expect(decoration.length).toBeGreaterThan(0);
+        expect(decoration).not.toContain(fallback.gold);
+        expect(decoration).not.toContain(fallback.shade);
+      }
+      palettes.push(palette);
+    }
+    expect(palettes[0].roof[0]).not.toBe(palettes[1].roof[0]);
+    expect(palettes[0].monument).not.toEqual(palettes[1].monument);
+
+    // 왕궁마다 자기 문 그라디언트를 참조합니다.
+    const gates = await page
+      .locator('svg[data-sprite="palace"]')
+      .evaluateAll((svgs) =>
+        svgs.map((svg) => {
+          const reference = svg
+            .querySelector('[fill^="url(#"]')
+            ?.getAttribute('fill')
+            ?.slice(5, -1);
+          return {
+            reference,
+            own: Boolean(reference && svg.querySelector(`#${reference}`)),
+          };
+        }),
+      );
+    expect(gates).toHaveLength(3);
+    expect(gates.every(({ own }) => own)).toBe(true);
+    expect(new Set(gates.map(({ reference }) => reference)).size).toBe(3);
+
+    // 왕국 밖의 머리글 왕궁은 기존 색을 사용합니다.
+    await expect(page.locator('.crest .kingdom-roof').first()).toHaveCSS(
+      'fill',
+      fallback.gold,
+    );
+
+    // 상세 화면의 유산은 같은 왕국의 월드맵과 같은 색입니다.
+    const kingdom = page.getByRole('region', { name: 'noplaza', exact: true });
+    await kingdom.getByRole('button', { name: '완공 기념비' }).click();
+    const dialog = page.getByRole('dialog', { name: '완공 기념비' });
+    await expect(dialog).toBeVisible();
+    expect(
+      await dialog
+        .locator('.facility-detail [class^="kingdom-"]')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => getComputedStyle(node).fill),
+        ),
+    ).toEqual(palettes[1].monument);
+  });
+
+  test('간단 모드는 기존 등급별 유산 아이콘을 유지한다', async ({ page }) => {
+    await openWorld(page, [alpha], 'simple');
+    const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+    await expect(kingdom.locator('.heritage-slot img')).toHaveCount(3);
+    await expect(kingdom.locator('.heritage-slot svg')).toHaveCount(0);
+  });
+});

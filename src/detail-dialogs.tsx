@@ -14,7 +14,12 @@ import { heritageBuildings } from './heritage-arc.tsx';
 import type { HeritageMetric, HeritageRecord } from '../server/heritage.ts';
 import type { Snapshot } from './snapshot.ts';
 import { alerts } from './snapshot.ts';
-import { pullMarkerBadge, pullStatus, Badge } from './map-markers.tsx';
+import {
+  pullMarkerBadge,
+  pullStatus,
+  Badge,
+  kingdomTheme,
+} from './map-markers.tsx';
 import { releaseTime, OutLink, ResultLink, Dialog } from './dialog.tsx';
 import {
   useActivityBrowser,
@@ -596,7 +601,10 @@ export function HeritageDetail({
         {metric === 'comments' && record && (
           <p>이슈·PR 대화 댓글과 PR 코드 리뷰 댓글을 합산합니다.</p>
         )}
-        <div className="facility-detail">
+        <div
+          className="facility-detail kingdom-theme"
+          style={kingdomTheme(region.slug)}
+        >
           <WorldArt
             sprite={sprite}
             heritageTier={heritageTier(metric, record?.count)}
