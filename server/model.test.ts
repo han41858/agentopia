@@ -2060,6 +2060,26 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
     ).adventurers,
     [{ agent: 'claude', roles: ['develop'], active: 'develop' }],
   );
+  const failedCheck = (runId: number, attempt: number) =>
+    `- 실패한 검사: CI (https://github.com/${region.slug}/actions/runs/${runId}/attempts/${attempt})`;
+  const revising = observe(
+    current,
+    checkpoint(
+      'revising',
+      'CI 실패 수정 진행',
+      [
+        failedCheck(id + 1, 1),
+        '- 15:53 수정 중 · Codex 개발 후보 1회차입니다.',
+      ],
+      { pullNumber: observedPull.number, head: observedPull.head.sha },
+    ),
+    [observedPull],
+  );
+  assert.equal(revising.stage, 'revising');
+  assert.deepEqual(revising.adventurers, [
+    { agent: 'codex', roles: ['develop'], active: 'develop' },
+  ]);
+
   const entries = [
     '- 15:52 개발 중 · Codex 개발 후보 1회차입니다.',
     reviewLine,
@@ -2096,6 +2116,15 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   assert.deepEqual(
     observe(retry, checkpoint('developing', candidate, entries, { attempt: 2 }))
       .adventurers,
+    [],
+  );
+  assert.deepEqual(
+    observe(
+      retry,
+      checkpoint('developing', candidate, [...entries, failedCheck(id, 2)], {
+        attempt: 2,
+      }),
+    ).adventurers,
     [],
   );
   assert.deepEqual(

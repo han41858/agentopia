@@ -399,7 +399,7 @@ function attemptRoleProgress(
   const executionHeading =
     /^[ \t]*(?:#{1,6}[ \t]+|<summary>|\*\*)[^\r\n]*(?:실행|Actions|\bRun\b|\d+\s*차)/i;
   const attemptLink =
-    /(?:^|[ \t(<])https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)\/attempts\/(\d+)(?=[)\s>]|$)/gm;
+    /(?:^|[ \t(<])https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)\/attempts\/(\d+)(?=[)\s>]|$)/m;
   const firstExecution = sections.findIndex((section) =>
     executionHeading.test(section),
   );
@@ -407,17 +407,18 @@ function attemptRoleProgress(
 
   const blocks = sections.slice(firstExecution).flatMap((section) => {
     if (!executionHeading.test(section)) return [];
-    const links = [...section.matchAll(attemptLink)];
-    return links.length ? [{ section, links }] : [];
+    // The first link identifies the execution. Later links can cite failed CI.
+    const link = attemptLink.exec(section);
+    if (!link) return [];
+    const [, repository, runId, attempt] = link;
+    return [{ section, repository, runId, attempt }];
   });
   if (!blocks.length) return;
-  const matching = blocks.filter(({ links }) =>
-    links.every(
-      ([, repository, runId, attempt]) =>
-        repository.toLowerCase() === slug.toLowerCase() &&
-        Number(runId) === state.runId &&
-        Number(attempt) === (state.attempt ?? 1),
-    ),
+  const matching = blocks.filter(
+    ({ repository, runId, attempt }) =>
+      repository.toLowerCase() === slug.toLowerCase() &&
+      Number(runId) === state.runId &&
+      Number(attempt) === (state.attempt ?? 1),
   );
   if (!matching.length) return [];
 
