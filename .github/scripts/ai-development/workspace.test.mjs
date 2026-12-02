@@ -176,7 +176,11 @@ test('cross-file lookup searches only readable snapshot files and caps literal m
   for (const path of ['src', 'e2e', '.github']) mkdirSync(path);
   writeFileSync('src/a.ts', '// moatBridge.map\n// moatBridgeXmap\n');
   writeFileSync('e2e/map.spec.ts', '// moatBridge.map\n');
-  writeFileSync('src/z.css', '// common\n'.repeat(20));
+  writeFileSync(
+    'src/z.css',
+    '// common exact across\n'.repeat(16) + '// common\n'.repeat(4),
+  );
+  writeFileSync('src/zz.css', '// across\n');
   writeFileSync('src/.env.ts', '// moatBridge.map hidden\n');
   writeFileSync('.github/private.md', '// moatBridge.map hidden\n');
   writeFileSync('src/large.md', 'moatBridge.map' + 'x'.repeat(1024 * 1024));
@@ -189,9 +193,21 @@ test('cross-file lookup searches only readable snapshot files and caps literal m
     'e2e/map.spec.ts:1: // moatBridge.map\nsrc/a.ts:1: // moatBridge.map',
   );
   assert.match(work.missingUiSpec(['src/a.ts']), /e2e\/map\.spec\.ts/);
-  const common = work.inspect('search_files', { text: 'common' }).split('\n');
-  assert.equal(common.length, 16);
-  assert.match(common.at(-1), /^src\/z\.css:16:/);
+  for (const [tool, path] of [
+    ['search_files', undefined],
+    ['find_in_file', 'src/z.css'],
+  ]) {
+    const common = work.inspect(tool, { path, text: 'common' }).split('\n');
+    assert.equal(common.length, 17);
+    assert.match(common[15], /(?:^|:)16: \/\/ common/);
+    assert.match(common[16], /일치하는 줄이 더 있습니다/);
+    const exact = work.inspect(tool, { path, text: 'exact' }).split('\n');
+    assert.equal(exact.length, 16);
+    assert.match(exact[15], /(?:^|:)16: \/\/ common exact/);
+  }
+  const across = work.inspect('search_files', { text: 'across' });
+  assert.match(across, /일치하는 줄이 더 있습니다/);
+  assert.doesNotMatch(across, /src\/zz\.css/);
   assert.equal(
     work.inspect('search_files', { text: 'missing' }),
     '일치하는 줄이 없습니다.',

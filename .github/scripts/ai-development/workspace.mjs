@@ -36,6 +36,15 @@ function findLines(source, text, limit) {
   return hits;
 }
 
+function searchResult(hits) {
+  if (!hits.length) return '일치하는 줄이 없습니다.';
+  if (hits.length > maxSearchResults) {
+    hits.length = maxSearchResults;
+    hits.push('일치하는 줄이 더 있습니다. 검색어를 더 구체적으로 입력하세요.');
+  }
+  return hits.join('\n');
+}
+
 function isEditable(path) {
   return (
     path.length <= 250 &&
@@ -273,8 +282,9 @@ export function snapshot(base, head) {
         if (name === 'find_in_file') {
           if (!input.text.trim())
             return '검색할 문자열을 한 글자 이상 입력하세요.';
-          const hits = findLines(source, input.text, maxSearchResults);
-          return hits.join('\n') || '일치하는 줄이 없습니다.';
+          return searchResult(
+            findLines(source, input.text, maxSearchResults + 1),
+          );
         }
         const page = outputPage(source, input.line, 120, input.line === -1);
         if (uiSpecPath.test(input.path) && /^\d+: [^\n]*\S/m.test(page))
@@ -297,12 +307,12 @@ export function snapshot(base, head) {
           const matches = findLines(
             source,
             input.text,
-            maxSearchResults - hits.length,
+            maxSearchResults + 1 - hits.length,
           );
           hits.push(...matches.map((match) => `${path}:${match}`));
-          if (hits.length === maxSearchResults) break;
+          if (hits.length > maxSearchResults) break;
         }
-        return hits.join('\n') || '일치하는 줄이 없습니다.';
+        return searchResult(hits);
       }
       const paths = [...files.keys()].filter(
         (path) =>
