@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlencode, quote
 
 from issue_journal import REPO, checkpoint, repo
@@ -25,9 +26,19 @@ def labels(issue):
     return {label["name"] for label in issue["labels"]}
 
 
+def read_repo(path, **options):
+    for attempt in range(3):
+        try:
+            return repo(path, **options)
+        except RuntimeError as error:
+            if attempt == 2 or not re.search(r": HTTP 5[0-9]{2}$", str(error)):
+                raise
+            time.sleep(attempt + 1)
+
+
 def missing_ok(path):
     try:
-        return repo(path)
+        return read_repo(path)
     except RuntimeError as error:
         if str(error).endswith(": HTTP 404"):
             return None
@@ -46,7 +57,7 @@ def can_write(login):
 
 
 def authorized_label(number, label):
-    events = repo(f"issues/{number}/events?per_page=100", pages=True)
+    events = read_repo(f"issues/{number}/events?per_page=100", pages=True)
     for event in reversed(events):
         if (event.get("event") in {"labeled", "unlabeled"}
                 and (event.get("label") or {}).get("name") == label):
@@ -56,7 +67,7 @@ def authorized_label(number, label):
 
 def read_sequence(number):
     matches = []
-    for comment in repo(f"issues/{number}/comments?per_page=100", pages=True):
+    for comment in read_repo(f"issues/{number}/comments?per_page=100", pages=True):
         if comment["user"]["login"] != "github-actions[bot]":
             continue
         if match := MARKER.search(comment["body"]):
@@ -82,7 +93,7 @@ def save_sequence(number, comment, state, status, message):
 
 def plan_for(parent):
     number = parent["number"]
-    children = repo(f"issues/{number}/sub_issues?per_page=100", pages=True)
+    children = read_repo(f"issues/{number}/sub_issues?per_page=100", pages=True)
     if not children or len(children) != (parent.get("sub_issues_summary") or {}).get("total"):
         raise Hold("GitHub에 직접 연결된 서브 이슈 목록을 확인할 수 없습니다.")
     ids = [child["number"] for child in children]
@@ -96,7 +107,7 @@ def plan_for(parent):
         child_number = child["number"]
         if (child.get("sub_issues_summary") or {}).get("total") != 0 or SEQUENTIAL in labels(child):
             raise Hold(f"서브 이슈 #{child_number}의 중첩 조율을 확인하세요.")
-        dependencies = repo(f"issues/{child_number}/dependencies/blocked_by?per_page=100", pages=True)
+        dependencies = read_repo(f"issues/{child_number}/dependencies/blocked_by?per_page=100", pages=True)
         if any(dep.get("repository_url") != REPOSITORY_URL or dep["number"] not in seen
                for dep in dependencies):
             raise Hold(f"서브 이슈 #{child_number}의 선행 관계가 직접 서브 이슈 순서와 맞지 않습니다.")
@@ -113,24 +124,32 @@ def verified_completion(child):
     pull_number = state.get("pullNumber") if state else None
     if type(pull_number) is not int or pull_number < 1:
         return False
-    pr = repo(f"pulls/{pull_number}")
+    pr = read_repo(f"pulls/{pull_number}")
     base = pr.get("base") or {}
-    head = (pr.get("head") or {}).get("sha")
+    source = pr.get("head") or {}
+    head, branch = source.get("sha"), source.get("ref")
     if (pr.get("number") != pull_number or not pr.get("merged_at")
             or base.get("ref") != "dev" or (base.get("repo") or {}).get("full_name") != REPO
             or not re.fullmatch(r"[a-f0-9]{40}", pr.get("merge_commit_sha") or "")
             or not re.fullmatch(r"[a-f0-9]{40}", head or "")
+            or not branch or (source.get("repo") or {}).get("full_name") != REPO
             or not any(review.get("head") == head and (review.get("result") or {}).get("status") == "pass"
                        for review in state.get("reviews", []))):
         return False
-    query = urlencode({"event": "pull_request", "head_sha": head, "per_page": 20})
-    runs = repo(f"actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
-    latest = next((run for run in runs if run.get("head_sha") == head and any(
-        link.get("number") == pr["number"] for link in run.get("pull_requests", [])
-    )), None)
+    query = urlencode({"event": "pull_request", "head_sha": head, "branch": branch, "per_page": 20})
+    runs = read_repo(f"actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
+    # GitHub can clear the PR association from Actions runs after a merge.
+    # If it is present, it must still identify this PR.
+    latest = next((run for run in runs if
+                   run.get("event") == "pull_request" and run.get("head_sha") == head
+                   and run.get("head_branch") == branch
+                   and (run.get("head_repository") or {}).get("full_name") == REPO
+                   and (run.get("pull_requests") == [] or any(
+                       link.get("number") == pull_number for link in (run.get("pull_requests") or [])
+                   ))), None)
     if not latest or (latest.get("status"), latest.get("conclusion")) != ("completed", "success"):
         return False
-    jobs = repo(f"actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100")["jobs"]
+    jobs = read_repo(f"actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100")["jobs"]
     return {"Test and build", "UI test"} <= {
         job["name"] for job in jobs if job.get("conclusion") == "success"
     }
@@ -153,7 +172,7 @@ def dispatch(number, parent):
 
 
 def reconcile(number, *, confirm=False, actor=None):
-    parent = repo(f"issues/{number}")
+    parent = read_repo(f"issues/{number}")
     if SEQUENTIAL not in labels(parent) or parent["state"] != "open":
         return "independent"
     if confirm and not can_write(actor):
@@ -176,15 +195,15 @@ def reconcile(number, *, confirm=False, actor=None):
             raise Hold("쓰기 권한이 있는 운영자의 순차 실행 라벨을 확인하세요.")
         active = state["active"]
         if state["plan"] is not None and (state["plan"] != plan or state.get("reconfirm")):
-            if not confirm or (active and not verified_completion(repo(f"issues/{active}"))):
+            if not confirm or (active and not verified_completion(read_repo(f"issues/{active}"))):
                 state = dict(state, reconfirm=True)
                 raise Hold("서브 이슈 구성이나 순서가 바뀌었습니다. 기존 예약을 확인하고 계획을 재확인하세요.")
         target = next_child(children)
         if active and (not target or target["number"] != active):
-            if not verified_completion(repo(f"issues/{active}")):
+            if not verified_completion(read_repo(f"issues/{active}")):
                 raise Hold(f"예약된 서브 이슈 #{active}의 완료를 확인하세요.")
             active = None
-        latest_parent = repo(f"issues/{number}")
+        latest_parent = read_repo(f"issues/{number}")
         latest_labels = labels(latest_parent)
         if (latest_parent["state"] != "open" or SEQUENTIAL not in latest_labels
                 or latest_labels & (DEVELOPERS | {"ai:stop"})
@@ -224,7 +243,7 @@ def reconcile(number, *, confirm=False, actor=None):
 
 
 def gate(number, *, initial=False, sequence_parent=None):
-    issue = repo(f"issues/{number}")
+    issue = read_repo(f"issues/{number}")
     if SEQUENTIAL in labels(issue):
         return False, None
     parent = parent_of(number)
@@ -255,7 +274,7 @@ def gate(number, *, initial=False, sequence_parent=None):
 
 def can_close_sequence(number):
     try:
-        parent = repo(f"issues/{number}")
+        parent = read_repo(f"issues/{number}")
         _, state = read_sequence(number)
         if (not state or state["status"] != "검증 완료" or state["active"] or state.get("reconfirm")
                 or labels(parent) & (DEVELOPERS | {"ai:stop"}) or parent_of(number) is not None):

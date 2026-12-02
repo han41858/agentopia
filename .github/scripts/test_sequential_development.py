@@ -172,22 +172,37 @@ class EvidenceTest(unittest.TestCase):
         child = dict(issue(21), state="closed", state_reason="completed")
         state = {"pullNumber": 30, "reviews": [{"head": head, "result": {"status": "pass"}}]}
         pr = {"number": 30, "merged_at": "2026-12-02T05:00:00Z",
-              "merge_commit_sha": "c" * 40, "head": {"sha": head},
+              "merge_commit_sha": "c" * 40,
+              "head": {"sha": head, "ref": "ai/issue-21-codex", "repo": {"full_name": sequence.REPO}},
               "base": {"ref": "dev", "repo": {"full_name": sequence.REPO}}}
         run = {"id": 31, "run_attempt": 2, "head_sha": head, "status": "completed",
-               "conclusion": "success", "pull_requests": [{"number": 30}]}
+               "head_branch": "ai/issue-21-codex", "event": "pull_request",
+               "head_repository": {"full_name": sequence.REPO},
+               "conclusion": "success", "pull_requests": []}
         jobs = [{"name": name, "conclusion": "success"} for name in ("Test and build", "UI test")]
 
         def repo(path):
             if path == "pulls/30":
                 return pr
             if path.startswith("actions/workflows/ci.yml/runs?"):
+                self.assertIn("branch=ai%2Fissue-21-codex", path)
                 return {"workflow_runs": [run, dict(run, conclusion="success")]}
             self.assertEqual(path, "actions/runs/31/attempts/2/jobs?per_page=100")
             return {"jobs": jobs}
 
         with patch.object(sequence, "checkpoint", return_value=(None, state)), patch.object(sequence, "repo", side_effect=repo):
             self.assertTrue(sequence.verified_completion(child))
+            for field, wrong in (
+                ("head_branch", "another-branch"),
+                ("head_repository", {"full_name": "other/fork"}),
+                ("event", "push"),
+                ("pull_requests", [{"number": 99}]),
+                ("pull_requests", None),
+            ):
+                with self.subTest(field=field), patch.dict(run, {field: wrong}):
+                    self.assertFalse(sequence.verified_completion(child))
+            with patch.dict(run, {"pull_requests": [{"number": 30}]}):
+                self.assertTrue(sequence.verified_completion(child))
             pr["head"]["sha"] = other
             self.assertFalse(sequence.verified_completion(child))
             pr["head"]["sha"] = head
@@ -199,6 +214,22 @@ class EvidenceTest(unittest.TestCase):
             run["conclusion"] = "success"
             jobs.pop()
             self.assertFalse(sequence.verified_completion(child))
+
+    def test_retries_reads_for_server_errors_without_retrying_permanent_errors(self):
+        error = RuntimeError("GitHub GET issues/21: HTTP 503")
+        with patch.object(sequence, "repo", side_effect=[error, error, issue(21)]) as repo, patch.object(
+            sequence.time, "sleep"
+        ) as sleep:
+            self.assertEqual(sequence.read_repo("issues/21"), issue(21))
+            self.assertEqual(repo.call_count, 3)
+            self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
+        with patch.object(sequence, "repo", side_effect=error) as repo, patch.object(sequence.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "503"):
+                sequence.gate(21)
+            self.assertEqual(repo.call_count, 3)
+        with patch.object(sequence, "repo", side_effect=RuntimeError("GitHub GET issues/21/parent: HTTP 404")) as repo:
+            self.assertIsNone(sequence.parent_of(21))
+            repo.assert_called_once()
 
     def test_requires_latest_label_to_be_applied_by_a_writer(self):
         label = {"name": "ai:develop"}
