@@ -131,8 +131,10 @@ export type Quest = {
   subIssues?: SubIssueList;
   parent?: number;
   reason?: string;
+  reasonIsFallback?: true;
   detail?: string;
   evidence?: Source;
+  automationStatus?: Source & { status: string };
   developer?: Agent;
   reviewer?: Agent;
   review?: string;
@@ -982,7 +984,7 @@ export function makeQuests(
     const reviewer =
       assignedReviewer ?? (pull && pullLinks.get(pull.number)?.reviewer);
     let stage: Stage = state ? automationStages[state.status] : 'idle';
-    let evidence: Source | undefined =
+    const automationStatus: Quest['automationStatus'] =
       state && record
         ? {
             title: 'GitHub Actions 상태 기록',
@@ -990,10 +992,13 @@ export function makeQuests(
             status: state.status,
           }
         : undefined;
-    let reason = state?.reason;
-    if (state?.status === 'needs_human' && !/[\p{L}\p{N}]/u.test(reason ?? ''))
-      reason =
-        '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.';
+    let evidence: Source | undefined = automationStatus;
+    const fallbackReason =
+      state?.status === 'needs_human' &&
+      !/[\p{L}\p{N}]/u.test(state.reason ?? '')
+        ? '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.'
+        : undefined;
+    let reason = fallbackReason ?? state?.reason;
     let detail = state?.detail;
     const outcome = run && runStage(run);
     const review = state?.reviews?.findLast(
@@ -1303,8 +1308,11 @@ export function makeQuests(
         ) || undefined,
       parent: parents.get(issue.number),
       reason,
+      reasonIsFallback:
+        fallbackReason && reason === fallbackReason ? true : undefined,
       detail,
       evidence,
+      automationStatus,
       developer,
       reviewer,
       review,
