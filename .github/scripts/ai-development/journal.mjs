@@ -45,6 +45,7 @@ export const eventTypes = {
   manual_change: '수동 변경',
   manual_resume: '수동 재개',
   manual_merge: '수동 머지',
+  auto_merge: '자동 머지 요청',
   completion_interrupted: '완료 단계 중단',
   model_error: '모델 오류',
   github_error: 'GitHub 오류',

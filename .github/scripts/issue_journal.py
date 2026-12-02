@@ -1,5 +1,7 @@
 """GitHub access and trusted automation progress comments."""
 import base64
+from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -49,7 +51,78 @@ def checkpoint(issue):
     return None, None
 
 
-def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, event_head=None, kind=None):
+OUTCOMES = {"autonomous": "무개입 완료", "resumed": "재개 후 자동 완료", "manual": "수동 완료"}
+ACTIONS_GIT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
+# Untyped events written before type codes, recognized by their fixed text.
+LEGACY_EVENTS = {"수동 재개 요청과 게시 상태를 확인했습니다.": "manual_resume", " 수동 머지 · 이슈 #": "manual_merge"}
+
+
+def event_id(key):
+    """The hidden event key journal.mjs writes for this event key."""
+    return hashlib.sha256(str(key).encode()).hexdigest()[:24]
+
+
+def event_counts(body):
+    """Count event types in a progress comment, including omitted runs."""
+    counts = Counter()
+    for omitted in re.finditer(r"<!-- omitted:\d+-\d+:([a-z_=0-9,]*) -->", body):
+        for pair in filter(None, omitted[1].split(",")):
+            kind, _, count = pair.partition("=")
+            counts[kind] += int(count)
+    for line in body.splitlines():
+        for event in re.finditer(r"<!-- event:[a-f0-9]{24}(?::([a-z_]+))? -->", line):
+            kind = event[1] or next((kind for text, kind in LEGACY_EVENTS.items() if text in line), "other")
+            counts[kind] += 1
+    return counts
+
+
+def automation_commit(commit, issue):
+    """Whether a PR commit was written by the development automation for this issue."""
+    data = commit["commit"]
+    if f"<!-- agentopia-ai-issue:{issue} -->" not in data["message"].splitlines():
+        return False
+    author = (data["author"]["name"], data["author"]["email"])
+    committer = (data["committer"]["name"], data["committer"]["email"])
+    parents = len(commit.get("parents") or [])
+    # run.mjs publishes edits with createCommitOnBranch, which GitHub commits and signs.
+    if (committer == ("GitHub", "noreply@github.com") and parents == 1
+            and (data.get("verification") or {}).get("verified")):
+        return True
+    # run.mjs merges the latest dev locally with the Actions bot identity.
+    return (author == committer == ACTIONS_GIT and parents == 2
+            and data["message"].startswith("dev 기준 갱신\n"))
+
+
+def completion_outcome(issue, number, pull, body, *, automatic_merge):
+    """Classify a confirmed merge from journal events, work branch commits and the merge path."""
+    commits = repo(f"pulls/{number}/commits?per_page=100", pages=True)
+    human = sum(not automation_commit(commit, issue) for commit in commits)
+    counts = event_counts(body)
+    merged_by = (pull.get("merged_by") or {}).get("login")
+    author = (pull.get("user") or {}).get("login")
+    # The automation merges with the publishing token, which may be a person's account.
+    manual_merge = (not automatic_merge or counts["manual_merge"] > 0
+                    or bool(merged_by and author and merged_by != author))
+    resumes = counts["manual_resume"]
+    result = "manual" if human or manual_merge else "resumed" if resumes else "autonomous"
+    return {"result": result, "pullNumber": number, "manualResumes": resumes,
+            "humanCommits": human, "manualMerge": manual_merge, "mergedBy": merged_by}
+
+
+def outcome_text(outcome):
+    details = []
+    if outcome["manualResumes"]:
+        details.append(f"수동 재개 {outcome['manualResumes']}")
+    if outcome["humanCommits"]:
+        details.append(f"사람 커밋 {outcome['humanCommits']}")
+    if outcome["manualMerge"]:
+        details.append("수동 머지")
+    suffix = f" ({' · '.join(details)})" if details else ""
+    return f"결과: {OUTCOMES[outcome['result']]}{suffix}"
+
+
+def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, event_head=None, kind=None,
+                 outcome=None):
     # kind is the event type code stored in the hidden event marker (see journal.mjs eventTypes).
     comment, latest = checkpoint(issue)
     if not latest:
@@ -61,6 +134,13 @@ def record_event(issue, reviewed, number, key, text, *, ci=None, status=None, ev
         if status in {"merged", "reopened"}:
             state.pop("failureCode", None)
             state.pop("detail", None)
+        # A changed or withdrawn classification stays in the checkpoint as history.
+        previous = latest.get("outcome")
+        if previous and (status == "reopened" or (outcome and outcome != previous)):
+            state["outcomeHistory"] = [*latest.get("outcomeHistory", []), previous]
+            state.pop("outcome")
+        if outcome:
+            state["outcome"] = outcome
     payload = {"repository": REPO, "body": comment["body"], "previousAt": comment.get("updated_at"), "state": state,
                "eventState": dict(reviewed, pullNumber=number, head=event_head or reviewed.get("head")),
                "event": {"key": key, "text": text, "ci": ci, "type": kind}}

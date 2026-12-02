@@ -71,8 +71,12 @@ def reconcile_lifecycle(issue, state, merged_pull):
             return True  # A retry can still finish synchronizing the PR mirror.
         if state.get("status") != "merged":
             return False
+        previous = state.get("outcome")
+        text = f"이슈 #{issue} 다시 열림"
+        if previous:
+            text += f" · 이전 {journal.outcome_text(previous)}"
         journal.record_event(issue, state, number, f"reopened:{source['updated_at']}",
-                             f"이슈 #{issue} 다시 열림", status="reopened", kind="reopened")
+                             text, status="reopened", kind="reopened")
         return True
     if merged_pull is None and source.get("state_reason") == "not_planned":
         record_unplanned(issue, state, source)
@@ -90,9 +94,11 @@ def reconcile_lifecycle(issue, state, merged_pull):
     if (current["state"] != "closed" or current.get("state_reason") != "completed"
             or not current.get("closed_at")):
         return False
+    comment, _ = journal.checkpoint(issue)
+    outcome = journal.completion_outcome(issue, number, pull, comment["body"], automatic_merge=False)
     journal.record_event(issue, state, number, f"manual-completion:{number}:{current['closed_at']}",
-                         f"PR #{number} 수동 머지 · 이슈 #{issue} 해결 완료",
-                         status="merged", event_head=pull["head"]["sha"], kind="manual_merge")
+                         f"PR #{number} 수동 머지 · 이슈 #{issue} 해결 완료 · {journal.outcome_text(outcome)}",
+                         status="merged", event_head=pull["head"]["sha"], kind="manual_merge", outcome=outcome)
     return True
 
 

@@ -2,6 +2,7 @@ import issue_journal
 import base64
 import json
 import importlib.util
+import subprocess
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -13,9 +14,10 @@ spec.loader.exec_module(completion)
 
 
 class CompletionTest(unittest.TestCase):
-    def run_case(self, ci="success", merged=False, changed=False, status="completed", stale_head=False, merge_error=False, stop_after_undraft=False, wrong_close=False, rerunning=False):
+    def run_case(self, ci="success", merged=False, changed=False, status="completed", stale_head=False, merge_error=False, stop_after_undraft=False, wrong_close=False, rerunning=False, dispatched=False):
         calls = []
         mutations = []
+        retried = merge_error
         head = "a" * 40
         state = {"head": head, "base": "base", "runId": 7}
         pull = {"number": 2, "state": "closed" if merged else "open", "merged_at": merged,
@@ -56,7 +58,11 @@ class CompletionTest(unittest.TestCase):
             mutations.append(kwargs["query"])
             pull["draft"] = "convertPullRequestToDraft" in kwargs["query"]
 
-        with patch.object(completion, "record_event") as journal, patch.object(completion, "eligible", side_effect=lambda *_, **kwargs: not (stop_after_undraft and mutations)), patch.object(
+        outcome = {"result": "autonomous", "pullNumber": 2, "manualResumes": 0, "humanCommits": 0,
+                   "manualMerge": False, "mergedBy": "publisher"}
+        with patch.object(completion, "record_event") as journal, patch.object(
+            completion, "classify", return_value=outcome
+        ) as classify, patch.object(completion, "eligible", side_effect=lambda *_, **kwargs: not (stop_after_undraft and mutations)), patch.object(
             completion, "ready_state", return_value=state
         ), patch.object(completion, "repo", side_effect=repo), patch.object(completion, "api", side_effect=mutation), patch.object(
             completion.time, "sleep"
@@ -76,13 +82,25 @@ class CompletionTest(unittest.TestCase):
                 retryable = rerunning or ci in {"cancelled", "timed_out", "stale"} or status != "completed" or stale_head
                 with self.assertRaises(completion.RetryCompletion if retryable else RuntimeError):
                     completion.complete(1, 7)
+            elif dispatched:
+                with patch.dict(completion.os.environ, GITHUB_RUN_ID="99"):
+                    completion.complete(1, None)
+                resume = journal.call_args_list.pop(0)
+                self.assertEqual((resume.args[3], resume.kwargs["kind"]), ("completion-resume:99", "manual_resume"))
             else:
                 completion.complete(1, 7)
             if not wrong_close and issue_state["state"] == "closed":
-                self.assertEqual([c.args[3].split(":")[0] for c in journal.call_args_list], (["merge", "closed"] if merged else ["ci", "merge", "closed"]))
+                requests = ["auto-merge"] * (2 if retried else 0 if merged else 1)
+                self.assertEqual([c.args[3].split(":")[0] for c in journal.call_args_list],
+                                 requests + (["merge", "closed"] if merged else ["ci", "merge", "closed"]))
                 self.assertEqual(journal.call_args.kwargs["status"], "merged")
                 self.assertEqual([c.kwargs["kind"] for c in journal.call_args_list],
-                                 (["merged", "merged"] if merged else ["ci_passed", "merged", "merged"]))
+                                 ["auto_merge"] * len(requests) + (["merged", "merged"] if merged else ["ci_passed", "merged", "merged"]))
+                if requests:
+                    self.assertEqual(journal.call_args_list[0].args[3], f"auto-merge:7:{head}")
+                classify.assert_called_once_with(1, state, 2, pull)
+                self.assertEqual(journal.call_args.kwargs["outcome"], outcome)
+                self.assertEqual(journal.call_args.args[4], "이슈 #1 해결 완료 · 결과: 무개입 완료")
         return calls
 
     def test_interruption_notice_only_for_same_ready_run(self):
@@ -271,6 +289,9 @@ class CompletionTest(unittest.TestCase):
     def test_resume_after_merge(self):
         self.assertEqual(self.run_case(merged=True), ["issues/1"])
 
+    def test_manual_completion_dispatch_records_resume(self):
+        self.assertEqual(self.run_case(dispatched=True), ["pulls/2/merge", "issues/1"])
+
     def test_changed_ci_during_undraft(self):
         self.assertEqual(self.run_case(rerunning=True), [])
 
@@ -315,3 +336,85 @@ class CompletionTest(unittest.TestCase):
         # 어느 한 작업이 진행 중이거나 실패하면 머지하지 않습니다.
         self.assertEqual(self.run_case(status="in_progress"), [])
         self.assertEqual(self.run_case(ci="failure"), [])
+
+
+def api_commit(issue=1, verified=True, marker=True):
+    message = "✨ 기능: 변경" + (f"\n\n<!-- agentopia-ai-issue:{issue} -->" if marker else "") + "\n\nCo-authored-by: Codex <noreply@openai.com>"
+    return {"sha": "1" * 40, "parents": [{"sha": "0" * 40}], "commit": {
+        "message": message, "author": {"name": "Publisher", "email": "publisher@example.com"},
+        "committer": {"name": "GitHub", "email": "noreply@github.com"}, "verification": {"verified": verified}}}
+
+
+def merge_commit(name, email, message):
+    return {"sha": "2" * 40, "parents": [{"sha": "0" * 40}, {"sha": "3" * 40}], "commit": {
+        "message": message, "author": {"name": name, "email": email},
+        "committer": {"name": name, "email": email}, "verification": {"verified": False}}}
+
+
+BOT_MERGE = merge_commit(*issue_journal.ACTIONS_GIT, "dev 기준 갱신\n\n<!-- agentopia-ai-issue:1 -->")
+HUMAN_DEV_MERGE = merge_commit("Han", "han@example.com", "Merge branch 'dev' into ai/issue-1-codex")
+HUMAN_COMMIT = {"sha": "4" * 40, "parents": [{"sha": "0" * 40}], "commit": {
+    "message": "🐛 수정\n\nCo-authored-by: Codex <noreply@openai.com>",
+    "author": {"name": "Codex", "email": "noreply@openai.com"},
+    "committer": {"name": "Codex", "email": "noreply@openai.com"}, "verification": {"verified": False}}}
+
+
+def event(kind=None, text="기록"):
+    suffix = f":{kind}" if kind else ""
+    return f"- 2026-12-02T00:00:00Z · {text} <!-- event:{'a' * 24}{suffix} -->"
+
+
+class CompletionOutcomeTest(unittest.TestCase):
+    def outcome(self, commits, body="", automatic_merge=True, merged_by="publisher"):
+        pull = {"merged_by": {"login": merged_by}, "user": {"login": "publisher"}}
+        with patch.object(issue_journal, "repo", return_value=commits) as read:
+            outcome = issue_journal.completion_outcome(1, 2, pull, body, automatic_merge=automatic_merge)
+        read.assert_called_once_with("pulls/2/commits?per_page=100", pages=True)
+        return outcome
+
+    def test_three_results_and_edge_cases(self):
+        resumed = event("manual_resume", "수동 재개 요청과 게시 상태를 확인했습니다.")
+        cases = [
+            ("no intervention", [api_commit(), BOT_MERGE], "", True, "autonomous"),
+            ("manual resume only", [api_commit()], resumed, True, "resumed"),
+            ("resume with human commit", [api_commit(), HUMAN_COMMIT], resumed, True, "manual"),
+            ("human dev merge only", [api_commit(), HUMAN_DEV_MERGE], "", True, "manual"),
+            ("manual merge only", [api_commit()], "", False, "manual"),
+            ("manual merge event", [api_commit()], event("manual_merge"), True, "manual"),
+            ("web edit without marker", [api_commit(marker=False)], "", True, "manual"),
+            ("other issue marker", [api_commit(issue=9)], "", True, "manual"),
+            ("unsigned API-like commit", [api_commit(verified=False)], "", True, "manual"),
+            ("legacy resume text", [api_commit()], event(text="수동 재개 요청과 게시 상태를 확인했습니다."), True, "resumed"),
+            ("omitted resume", [api_commit()], "생략된 1~2차: 수동 재개 1 <!-- omitted:1-2:manual_resume=1 -->", True, "resumed"),
+            ("other progress only", [api_commit()], event("ci_repair") + "\n" + event(), True, "autonomous"),
+        ]
+        for name, commits, body, automatic, result in cases:
+            with self.subTest(name):
+                self.assertEqual(self.outcome(commits, body, automatic)["result"], result)
+
+    def test_evidence_fields_and_text(self):
+        body = event("manual_resume") + "\n" + event("manual_resume")
+        outcome = self.outcome([api_commit(), HUMAN_COMMIT], body, automatic_merge=False)
+        self.assertEqual(outcome, {"result": "manual", "pullNumber": 2, "manualResumes": 2, "humanCommits": 1,
+                                   "manualMerge": True, "mergedBy": "publisher"})
+        self.assertEqual(issue_journal.outcome_text(outcome), "결과: 수동 완료 (수동 재개 2 · 사람 커밋 1 · 수동 머지)")
+        self.assertEqual(self.outcome([api_commit()], merged_by="someone")["result"], "manual")
+        self.assertEqual(issue_journal.outcome_text(self.outcome([api_commit()])), "결과: 무개입 완료")
+
+    def test_automatic_merge_requires_this_runs_merge_request(self):
+        state = {"runId": 7, "head": "a" * 40}
+        pull = {"merged_by": {"login": "publisher"}, "user": {"login": "publisher"}}
+        for key, result in [(f"auto-merge:7:{'a' * 40}", "autonomous"), (f"auto-merge:6:{'a' * 40}", "manual")]:
+            body = f"- 기록 <!-- event:{issue_journal.event_id(key)}:auto_merge -->"
+            with self.subTest(key=key), patch.object(completion, "checkpoint", return_value=({"body": body}, state)), \
+                    patch.object(issue_journal, "repo", return_value=[api_commit()]):
+                self.assertEqual(completion.classify(1, state, 2, pull)["result"], result)
+
+    def test_event_id_matches_journal_renderer(self):
+        state = {"issue": 1, "runId": 7, "attempt": 1, "status": "ready", "reason": "CI 대기"}
+        renderer = Path(__file__).parent / "ai-development" / "journal.mjs"
+        payload = {"repository": completion.REPO, "state": state,
+                   "event": {"key": "auto-merge:7:" + "a" * 40, "text": "자동 머지 요청", "type": "auto_merge"}}
+        rendered = subprocess.run(["node", str(renderer)], input=json.dumps(payload),
+                                  text=True, capture_output=True, check=True).stdout
+        self.assertIn(f"<!-- event:{issue_journal.event_id(payload['event']['key'])}:auto_merge -->", rendered)

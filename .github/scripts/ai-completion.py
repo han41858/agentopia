@@ -8,7 +8,8 @@ import subprocess
 import sys
 import time
 
-from issue_journal import REPO, GitHubError, api, checkpoint, record_event, repo
+from issue_journal import (REPO, GitHubError, api, checkpoint, completion_outcome, event_id, outcome_text,
+                           record_event, repo)
 from sequential_development import gate
 
 
@@ -193,6 +194,17 @@ def merged_target(pull, head):
             and re.fullmatch(r"[0-9a-f]{40}", pull.get("merge_commit_sha") or ""))
 
 
+def merge_key(state):
+    return f"auto-merge:{state['runId']}:{state['head']}"
+
+
+def classify(issue, state, number, pull):
+    comment, _ = checkpoint(issue)
+    # Only this reviewed run's merge request shows that the automation merged the PR.
+    automatic = event_id(merge_key(state)) in (comment or {}).get("body", "")
+    return completion_outcome(issue, number, pull, (comment or {}).get("body", ""), automatic_merge=automatic)
+
+
 def complete(issue, run_id):
     # The merge and close may already have succeeded before the final comment write.
     closed = not eligible(issue)
@@ -219,6 +231,10 @@ def complete(issue, run_id):
     number = pull["number"]
     if closed and not merged_target(pull, head):
         return
+    if run_id is None and os.environ.get("GITHUB_RUN_ID"):
+        # AI completion is dispatched by hand only to resume the completion step.
+        record_event(issue, state, number, f"completion-resume:{os.environ['GITHUB_RUN_ID']}",
+                     "AI completion 수동 재개", kind="manual_resume")
     if not pull["merged_at"]:
         if pull["state"] != "open":
             return
@@ -266,6 +282,7 @@ def complete(issue, run_id):
                 allowed, current_parent = gate(issue, sequence_parent=expected_parent)
                 if not allowed or current_parent != expected_parent:
                     raise RuntimeError("순차 실행의 머지 예약 또는 선행 검증이 바뀌었습니다.")
+            record_event(issue, state, number, merge_key(state), "자동 머지 요청", kind="auto_merge")
             result = repo(f"pulls/{number}/merge", publisher=True, method="PUT",
                           sha=head, merge_method="squash", commit_title=f"{current['title']} (#{number})")
             if not result.get("merged"):
@@ -295,8 +312,9 @@ def complete(issue, run_id):
         data = repo(f"issues/{issue}")
     if (data["state"], data.get("state_reason")) != ("closed", "completed"):
         raise RuntimeError("PR merged, but completed issue closure is unconfirmed.")
-    record_event(issue, state, number, f"closed:{head}", f"이슈 #{issue} 해결 완료", status="merged",
-                 kind="merged")
+    outcome = classify(issue, state, number, confirmed)
+    record_event(issue, state, number, f"closed:{head}", f"이슈 #{issue} 해결 완료 · {outcome_text(outcome)}",
+                 status="merged", kind="merged", outcome=outcome)
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as handoff:
             print("child_closed=true", file=handoff)
