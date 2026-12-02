@@ -49,6 +49,7 @@ export function Dialog({
   titleHref,
   showLinkIcon = true,
   titleIcon,
+  headingStatus,
   headingActions,
   showCloseButton = true,
   className,
@@ -59,6 +60,7 @@ export function Dialog({
   titleHref?: string;
   showLinkIcon?: boolean;
   titleIcon?: ReactNode;
+  headingStatus?: ReactNode;
   headingActions?: ReactNode;
   showCloseButton?: boolean;
   className?: string;
@@ -201,6 +203,7 @@ export function Dialog({
             title
           )}
         </h2>
+        {headingStatus}
         {headingActions}
         {showCloseButton && (
           <button className="icon-button" aria-label="닫기" onClick={close}>

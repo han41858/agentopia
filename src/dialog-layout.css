@@ -193,6 +193,49 @@
   font-weight: 600;
   line-height: 16px;
 }
+.issue-dialog .dialog-heading {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(
+      max-content,
+      1fr
+    ) max-content;
+}
+.issue-dialog .dialog-heading h2 {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+.issue-dialog .dialog-heading > .workflow-run-status {
+  grid-area: 1 / 2;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  text-decoration: none;
+}
+.issue-dialog .dialog-heading > .workflow-run-status:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.issue-dialog .issue-heading-activity {
+  grid-area: 1 / 3;
+  justify-self: end;
+}
+.issue-dialog .dialog-heading > .icon-button {
+  grid-area: 1 / -2;
+}
+
+@media (max-width: 500px) {
+  .issue-dialog .dialog-heading {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+  .issue-dialog .issue-heading-activity {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: start;
+  }
+}
+
 .palace-dialog .release-history {
   max-height: none;
   overflow: visible;

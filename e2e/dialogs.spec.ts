@@ -102,6 +102,12 @@ test.describe('상세 창', () => {
         pull.title = `🐛 도로: ${'가'.repeat(1250)}`;
         issue.title = `경로 겹침: ${'나'.repeat(1250)}`;
         issue.runs = pull.runs;
+        issue.automationStatus = {
+          title: 'GitHub Actions 상태 기록',
+          url: `https://github.com/${repo}/issues/2#issuecomment-120`,
+          status: 'needs_human',
+        };
+        issue.evidence = issue.automationStatus;
         report.forges!.push(
           ...Array.from({ length: 20 }, (_, index) => ({
             ...history,
@@ -197,6 +203,73 @@ test.describe('상세 창', () => {
           await expect(title).toHaveCSS('text-align', 'left');
 
           const box = await detailAlignment(dialog);
+          if (dialog !== pr) {
+            const badge = dialog.getByRole('link', {
+              name: 'GitHub Actions 상태 기록 · needs_human',
+            });
+            await expect(badge).toHaveAttribute(
+              'href',
+              issue.automationStatus.url,
+            );
+            await expect(headerLink).toHaveAttribute(
+              'href',
+              `https://github.com/${repo}/issues/2`,
+            );
+            await headerLink.focus();
+            await page.keyboard.press('Tab');
+            await expect(badge).toBeFocused();
+            const layout = await dialog
+              .locator('.dialog-heading')
+              .evaluate((node) => {
+                function rect(selector: string) {
+                  const { top, left, right, bottom, height } = node
+                    .querySelector(selector)!
+                    .getBoundingClientRect();
+                  return {
+                    top,
+                    left,
+                    right,
+                    bottom,
+                    centerY: top + height / 2,
+                  };
+                }
+                return {
+                  title: rect('h2'),
+                  badge: rect('[data-automation-status]'),
+                  activity: rect('.issue-heading-activity'),
+                  close: rect('button[aria-label="닫기"]'),
+                  clientWidth: node.clientWidth,
+                  scrollWidth: node.scrollWidth,
+                };
+              });
+            await testInfo.attach(`이슈 제목줄 ${mode} ${width}px`, {
+              body: JSON.stringify({ ...layout, body: box }),
+              contentType: 'application/json',
+            });
+            expect(layout.scrollWidth).toBe(layout.clientWidth);
+            expect(box.bodyScrollWidth).toBe(box.bodyWidth);
+            expect(layout.title.right).toBeLessThanOrEqual(layout.badge.left);
+            expect(layout.badge.right).toBeLessThanOrEqual(layout.close.left);
+            expect(layout.badge.centerY).toBeCloseTo(layout.title.centerY, 0);
+            expect(layout.close.centerY).toBeCloseTo(layout.title.centerY, 0);
+            if (width === 320) {
+              expect(layout.activity.top).toBeGreaterThanOrEqual(
+                layout.close.bottom,
+              );
+              expect(layout.activity.left).toBeCloseTo(layout.title.left, 0);
+            } else {
+              expect(layout.activity.centerY).toBeCloseTo(
+                layout.title.centerY,
+                0,
+              );
+              expect(layout.badge.right).toBeLessThanOrEqual(
+                layout.activity.left,
+              );
+              expect(layout.activity.right).toBeLessThanOrEqual(
+                layout.close.left,
+              );
+            }
+          }
           expect(box.popupWidth).toBeCloseTo(plazaBox.popupWidth, 0);
           expect(box.closeInset).toBeCloseTo(plazaBox.closeInset, 0);
           expect(box.headerX).toBeCloseTo(plazaBox.headerX, 0);
@@ -221,6 +294,16 @@ test.describe('상세 창', () => {
             });
           expect(scrollTop).toBeGreaterThan(0);
           await expect(heading).toBeInViewport();
+          if (dialog !== pr) {
+            await expect(
+              dialog.getByRole('link', {
+                name: 'GitHub Actions 상태 기록 · needs_human',
+              }),
+            ).toBeInViewport({ ratio: 1 });
+            await expect(
+              dialog.getByRole('group', { name: '이슈 활동' }),
+            ).toBeInViewport({ ratio: 1 });
+          }
           await expect(
             dialog.getByRole('button', { name: '닫기' }),
           ).toBeInViewport();
@@ -1422,11 +1505,12 @@ test.describe('상세 창', () => {
       const report = structuredClone(alphaReport);
       const issue = report.quests.find((item) => item.number === 1)!;
       const repoUrl = `https://github.com/${alpha}`;
-      issue.evidence = {
+      issue.automationStatus = {
         title: 'GitHub Actions 상태 기록',
         url: `${repoUrl}/issues/1#issuecomment-120`,
         status,
       };
+      issue.evidence = issue.automationStatus;
       issue.runs = [
         {
           title: 'CI',
@@ -1447,12 +1531,17 @@ test.describe('상세 창', () => {
       await page.getByRole('button', { name: /^이슈 #1 / }).click();
 
       const dialog = page.getByRole('dialog', { name: '이슈 #1' });
-      const evidence = dialog.getByRole('link', {
-        name: new RegExp(`GitHub Actions 상태 기록.*${status}`),
+      const stage = dialog.locator('.dialog-heading').getByRole('link', {
+        name: `GitHub Actions 상태 기록 · ${status}`,
       });
-      await expect(evidence).toHaveAttribute('href', issue.evidence.url);
-      const stage = evidence.locator('.workflow-run-status');
+      await expect(stage).toHaveAttribute('href', issue.automationStatus.url);
+      await expect(stage).toHaveClass('workflow-run-status');
       await expect(stage).toHaveText(status);
+      await expect(
+        dialog.locator('.dialog-body').getByRole('link', {
+          name: /GitHub Actions 상태 기록/,
+        }),
+      ).toHaveCount(0);
       await expect(stage).toHaveCSS('background-color', 'rgb(23, 57, 84)');
       await expect(stage).toHaveCSS('color', 'rgb(197, 231, 255)');
       const runStatus = dialog
@@ -1479,6 +1568,7 @@ test.describe('상세 창', () => {
     const dialog = page.getByRole('dialog', { name: '이슈 #2' });
 
     await expect(dialog.getByText('품질 시험이 실패했습니다.')).toBeVisible();
+    await expect(dialog.locator('[data-automation-status]')).toHaveCount(0);
     await expect(dialog.getByRole('img', { name: '실행 실패' })).toHaveCount(0);
     // 이슈 집계(댓글 6개)가 활동량에 반영됩니다. PR 집계 값(5)이면 실패합니다.
     await expect(
@@ -1640,7 +1730,8 @@ test.describe('상세 창', () => {
       reason,
     });
     const recovery = checkpoint(2, { status: 'developing', runId: retry.id });
-    let resumed = false;
+    const needsHuman = checkpoint(3, { status: 'needs_human' });
+    let current = failure;
     await mockGitHub(page);
     await seedSettings(page, [alpha]);
     await page.route('**/api/github?**', async (route) => {
@@ -1652,8 +1743,10 @@ test.describe('상세 창', () => {
         repositoryRegion(alpha),
         [{ number: 78, state: 'open', title, html_url: issueUrl, labels: [] }],
         [],
-        resumed ? [retry, successful, failed] : [successful, failed],
-        resumed ? [recovery, failure] : [failure],
+        current === recovery
+          ? [retry, successful, failed]
+          : [successful, failed],
+        current === recovery ? [recovery, failure] : [current],
         new Map(),
         [],
       );
@@ -1683,12 +1776,16 @@ test.describe('상세 창', () => {
       has: page.getByText('failure', { exact: true }),
     });
     await expect(failureRow.getByText('근거', { exact: true })).toBeVisible();
-    await expect(
-      dialog.getByRole('link', { name: /GitHub Actions 상태 기록/ }),
-    ).toHaveCount(0);
+    const heading = dialog.locator('.dialog-heading');
+    const failureBadge = heading.getByRole('link', {
+      name: 'GitHub Actions 상태 기록 · failed',
+    });
+    await expect(failureBadge).toHaveText('failed');
+    await expect(failureBadge).toHaveAttribute('href', failure.html_url);
     await dialog.getByRole('button', { name: '닫기' }).click();
+    await expect(dialog).toBeHidden();
 
-    resumed = true;
+    current = recovery;
     await page.getByRole('button', { name: '새로 고침' }).click();
     await settled(page);
     await expect(marker).toHaveAccessibleName(/개발 중/);
@@ -1698,15 +1795,36 @@ test.describe('상세 창', () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('img', { name: '실행 실패' })).toHaveCount(0);
     await expect(dialog.getByText(reason)).toHaveCount(0);
-    const recoveryEvidence = dialog.getByRole('link', {
-      name: /GitHub Actions 상태 기록.*developing/,
+    const recoveryBadge = heading.getByRole('link', {
+      name: 'GitHub Actions 상태 기록 · developing',
     });
-    await expect(recoveryEvidence).toHaveAttribute('href', recovery.html_url);
-    await expect(recoveryEvidence.locator('.workflow-run-status')).toHaveText(
-      'developing',
-    );
+    await expect(recoveryBadge).toHaveAttribute('href', recovery.html_url);
+    await expect(recoveryBadge).toHaveText('developing');
     await expect(actions.locator('.workflow-run-status')).toHaveText([
       'in_progress',
+      'success',
+      'failure',
+    ]);
+    await dialog.getByRole('button', { name: '닫기' }).click();
+
+    current = needsHuman;
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await settled(page);
+    await marker.click();
+    const needsHumanBadge = heading.getByRole('link', {
+      name: 'GitHub Actions 상태 기록 · needs_human',
+    });
+    await expect(needsHumanBadge).toHaveAttribute('href', needsHuman.html_url);
+    await expect(needsHumanBadge).toHaveText('needs_human');
+    const body = dialog.locator('.dialog-body');
+    await expect(body.locator('.reason')).toHaveCount(0);
+    await expect(
+      body.getByText(/실행 기록에 구체적인 중단 사유가 없습니다/),
+    ).toHaveCount(0);
+    await expect(
+      body.getByRole('link', { name: /GitHub Actions 상태 기록/ }),
+    ).toHaveCount(0);
+    await expect(actions.locator('.workflow-run-status')).toHaveText([
       'success',
       'failure',
     ]);
