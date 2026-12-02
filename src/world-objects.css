@@ -38,8 +38,11 @@
     column-gap: 4px;
   }
   .kingdom-area {
-    --heritage-courtyard-padding-inline: 16px;
     padding-inline: 16px;
+  }
+  /* Four heritage buildings need the original clearance along the arch. */
+  .kingdom-area:not(:has(.heritage-arc > .heritage-slot:nth-child(4))) {
+    --heritage-courtyard-padding-inline: 16px;
   }
 }
 .kingdom-area:has(> .branch-roads .branch-bridge) {
