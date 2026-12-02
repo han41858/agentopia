@@ -14,6 +14,7 @@ UI_FILES = {
     "playwright.config.ts",
     ".github/workflows/ci.yml",
     ".github/scripts/ui_test_scope.py",
+    ".github/scripts/ui_test_summary.py",
 }
 NO_COMMIT = "0" * 40
 

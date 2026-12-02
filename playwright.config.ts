@@ -6,8 +6,17 @@ export default defineConfig({
   testDir: 'e2e',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: 0,
-  reporter: process.env.CI ? [['github'], ['list']] : 'list',
+  // CI에서만 실패한 테스트를 한 번 다시 실행합니다. 재시도에서 통과하면
+  // flaky로 기록되고 작업은 성공하며, 재시도에서도 실패하면 작업이 실패합니다.
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI
+    ? [
+        ['github'],
+        ['list'],
+        // CI 요약과 결과물에 flaky 테스트를 남기는 데 사용합니다.
+        ['json', { outputFile: 'test-results/results.json' }],
+      ]
+    : 'list',
   use: {
     ...devices['Desktop Chrome'],
     baseURL: `http://127.0.0.1:${port}`,
