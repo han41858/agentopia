@@ -13,7 +13,8 @@ spec.loader.exec_module(scope)
 class ScopeTest(unittest.TestCase):
     def test_screen_paths_need_ui_test(self):
         for path in ("src/main.tsx", "server/model.ts", "api/github.ts", "assets/kingdom/palace.svg",
-                     "e2e/fixtures.ts", "package-lock.json", "index.html", ".github/workflows/ci.yml"):
+                     "e2e/fixtures.ts", "package-lock.json", "index.html", ".github/workflows/ci.yml",
+                     "playwright.config.ts", ".github/scripts/ui_test_summary.py"):
             self.assertTrue(scope.affects_ui([path]), path)
         self.assertTrue(scope.affects_ui(["README.md", "src/styles.css"]))
 

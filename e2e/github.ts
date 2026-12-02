@@ -160,6 +160,11 @@ export async function settled(page: Page) {
   await page
     .locator('.refresh-button[aria-busy="false"]')
     .waitFor({ state: 'attached' });
+  // 웹 글꼴이 늦게 적용되면 글자 크기가 바뀌어 배치가 몇 픽셀 달라지므로,
+  // 화면에 쓰인 글꼴을 모두 받은 뒤의 배치를 기준으로 삼습니다.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
 }
 
 export async function openWorld(

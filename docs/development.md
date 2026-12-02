@@ -35,6 +35,8 @@ npm run test:ui
 
 `dev` 또는 `main` 대상 PR과 `dev` 푸시에서는 [CI](../.github/workflows/ci.yml)의 **UI test** 작업이 [변경 경로](../.github/scripts/ui_test_scope.py)를 보고, 화면에 영향을 주는 파일(`src/`, `server/`, `api/`, `assets/`, `e2e/`, 빌드 설정)이 바뀐 경우에만 브라우저 테스트를 실행합니다. 그 밖의 변경에서는 테스트 단계를 건너뛰고 성공으로 끝납니다. 테스트가 실패하면 Playwright JSON 결과(`test-results/report.json`, 실패 시 `ui-test-results` 아티팩트에 포함)에서 실패한 테스트마다 이름, 단언과 기대값·실제값, 파일·줄 번호, `testInfo.attach`로 남긴 JSON 측정 첨부를 담은 실패 주석을 [만듭니다](../.github/scripts/ai-development/ui-report.mjs). 첨부는 테스트당 두 개, 각 250자까지 싣고, 너무 크거나 JSON이 아닌 첨부는 생략 사유만 남깁니다. 주석은 작업당 최대 10건입니다. **Test and build**와 같은 워크플로이므로 AI completion은 두 작업이 모두 통과한 뒤에 머지합니다.
 
+CI(`CI` 환경 변수가 있는 실행)에서는 [Playwright 설정](../playwright.config.ts)에 따라 실패한 테스트를 한 번 재시도합니다. 재시도에서 통과한 테스트는 flaky로 기록되고 **UI test**는 성공으로 끝나므로, AI 개발과 AI completion도 이를 실패로 보지 않습니다. flaky 테스트는 작업 요약과 Playwright 주석에 표시되며, 첫 실행의 오류와 trace는 `ui-test-results` 결과물로 7일간 보관됩니다. 재시도에서도 실패하면 기존처럼 작업이 실패하고 같은 결과물을 남깁니다. 로컬 실행(`npm run test:ui`)은 바뀌지 않아 재시도 없이 한 번만 실행하므로, 간헐적인 실패도 그대로 드러납니다. 불안정한 테스트는 `npx playwright test --repeat-each 20 <파일>`처럼 반복 실행해 확인합니다.
+
 ## Vercel 배포
 
 GitHub 저장소를 Vercel에 연결하고 Node.js 24 기반 Vite 프로젝트로 배포합니다. 빌드 명령과 출력 경로는 [vercel.json](../vercel.json)에 있습니다. 별도 DB는 필요하지 않습니다.
