@@ -529,6 +529,12 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.branch-road-lines.branch-road-lines-highlight {
+  z-index: 4;
+}
+.branch-road-lines path[data-pr-issue='true'] {
+  stroke: #cbb581d6;
+}
 .branch-road-lines path[data-merged='true'] {
   stroke-dasharray: 3 3;
 }

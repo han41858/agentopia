@@ -260,13 +260,18 @@ export function BranchRoadMap({
         return path.from === active;
       return !path.secondary || isActive(path);
     })
-    .map((path) => ({ path, selected: isActive(path) }));
-  const dimOthers =
-    inspectingEndpoint &&
-    paths.some(
-      ({ path, selected }) =>
-        selected && path.pull !== undefined && path.issue !== undefined,
-    );
+    .map((path) => {
+      const selected = isActive(path);
+      const connection = path.pull !== undefined && path.issue !== undefined;
+      return {
+        path,
+        selected,
+        connection,
+        overlay: connection && selected && inspectingEndpoint,
+      };
+    });
+  const highlightedConnections = paths.filter(({ overlay }) => overlay);
+  const dimOthers = highlightedConnections.length > 0;
   if (dimOthers) paths.sort((a, b) => Number(a.selected) - Number(b.selected));
 
   function roadButton(road: BranchRoad) {
@@ -355,18 +360,40 @@ export function BranchRoadMap({
               </mask>
             </defs>
             <g mask={`url(#${mask})`}>
-              {paths.map(({ path, selected }) => (
+              {paths.map(({ path, selected, connection, overlay }) => (
                 <path
                   key={path.key}
-                  d={(selected && inspectingEndpoint && path.detour) || path.d}
+                  d={path.d}
                   strokeDasharray={path.guide ? '2 5' : undefined}
                   data-road-key={path.key}
+                  data-pr-issue={connection ? true : undefined}
                   data-merged={path.merged}
-                  data-active={selected}
+                  data-active={selected && !overlay}
                   data-dimmed={dimOthers && !selected ? true : undefined}
                 />
               ))}
             </g>
+          </svg>,
+          region,
+        )}
+      {layout &&
+        region &&
+        highlightedConnections.length > 0 &&
+        createPortal(
+          <svg
+            className="branch-road-lines branch-road-lines-highlight"
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {highlightedConnections.map(({ path }) => (
+              <path
+                key={path.key}
+                d={path.d}
+                data-road-highlight-key={path.key}
+                data-active="true"
+              />
+            ))}
           </svg>,
           region,
         )}
