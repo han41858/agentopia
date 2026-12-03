@@ -32,6 +32,14 @@ function escapeAnnotation(text) {
     .replaceAll('\n', '%0A');
 }
 
+function assertionLine(stack, file) {
+  if (typeof stack !== 'string') return undefined;
+  for (const frame of stack.split('\n')) {
+    const match = /(?:\(|\s)(file:\/\/[^)]+|\/[^)]+):(\d+):\d+\)?$/.exec(frame);
+    if (match?.[1].replace(/^file:\/\//, '') === file) return Number(match[2]);
+  }
+}
+
 export default async function* nodeTestReporter(source) {
   let count = 0;
   for await (const { type, data } of source) {
@@ -43,9 +51,12 @@ export default async function* nodeTestReporter(source) {
       .join('/');
     if (!sourcePath.test(path) || path.split('/').includes('..')) continue;
     if (data.details?.error?.failureType === 'subtestsFailed') continue;
+    const error = data.details?.error;
     const item = {
       path,
-      line: data.line || 1,
+      line:
+        assertionLine(error?.cause?.stack ?? error?.stack, data.file) ??
+        (data.line || 1),
       title: plainText(data.name, 180),
       message: plainText(
         data.details?.error?.cause?.message ??
