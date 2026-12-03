@@ -280,6 +280,54 @@ function isInspectable(path) {
   );
 }
 
+export function issueSourceContext(body, { files, read }) {
+  if (typeof body !== 'string') return [];
+  const headings = [...body.matchAll(/^#{1,6}\s+([^\r\n]+)$/gm)];
+  const selected = new Map();
+  for (const [index, heading] of headings.entries()) {
+    if (!/위치|구현 파일|관련 파일|implementation|test files/i.test(heading[1]))
+      continue;
+    const block = body.slice(
+      heading.index + heading[0].length,
+      headings[index + 1]?.index,
+    );
+    for (const match of block.matchAll(
+      /`([^ `\r\n]+?)(?::(\d+))?`(?:[ \t]*\((\d+)행[^)]*\))?/g,
+    )) {
+      const [, path, inline, following] = match;
+      if (
+        !/^(?:src|server|api|docs|e2e)\/[\w./-]+$/.test(path) ||
+        path
+          .split('/')
+          .some((part) => part === '.' || part === '..' || !part) ||
+        !isInspectable(path) ||
+        files.get(path) !== '100644'
+      )
+        continue;
+      const line = Number(inline ?? following ?? 1);
+      if (
+        Number.isSafeInteger(line) &&
+        line > 0 &&
+        (!selected.has(path) || (selected.get(path) === 1 && line > 1))
+      )
+        selected.set(path, line);
+    }
+  }
+  const excerpts = [];
+  for (const [path, line] of [...selected].slice(0, 6)) {
+    try {
+      const excerpt = outputPage(read(path), Math.max(1, line - 6), 20).slice(
+        0,
+        1000,
+      );
+      if (excerpt) excerpts.push({ path, excerpt });
+    } catch (error) {
+      if (!(error instanceof WorkspaceError)) throw error;
+    }
+  }
+  return excerpts;
+}
+
 export function snapshot(base, head) {
   const git = (...args) =>
     execFileSync('git', args, { encoding: 'utf8', maxBuffer, timeout: 30_000 });
