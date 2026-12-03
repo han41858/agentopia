@@ -14,6 +14,12 @@ import {
 import type { Comment, Issue, Pull, Report, Run } from './model.ts';
 import { githubResponse } from './github.ts';
 import { failedReportSnapshot, reportSnapshot } from '../src/snapshot.ts';
+import {
+  issueMarkerBadge,
+  partyLeaderState,
+  pullMarkerBadge,
+  recoveryLabel,
+} from '../src/stage-display.ts';
 import { facilityKind, isCurrentFacility } from '../src/facility-kind.ts';
 
 const commitTrail = repositoryRegion('han41858/commit-trail');
@@ -625,6 +631,374 @@ test('open issues show the gap between automation stages', () => {
     ),
     ['stopped', undefined],
   );
+});
+
+test('automation stage display matrix keeps issue and current PR feedback visible', () => {
+  const development = run(2);
+  const finished = {
+    ...development,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const ci = run(2, {
+    id: 500,
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const completion = run(2, {
+    id: 700,
+    path: '.github/workflows/ai-completion.yml',
+    display_title: 'AI completion for Issue #2',
+    event: 'workflow_dispatch',
+  });
+  const failedCI = { ...ci, conclusion: 'failure' };
+  const target = {
+    ...issue(2),
+    labels: [{ name: 'ai:develop' }],
+    updated_at: new Date().toISOString(),
+  };
+  const parent = { ...issue(1), labels: [{ name: 'ai:sequential' }] };
+  const checkpoint = (status: string, extra = {}) =>
+    comment(2, status, { pullNumber: pull.number, ...extra });
+  const retry = { ...development, run_attempt: 2 };
+  const newHead = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  const stopped = checkpoint('needs_human');
+  const previewUrl = 'https://commit-trail-preview.vercel.app';
+  const previewNotice = {
+    ...comment(pull.number, 'awaiting_preview'),
+    html_url: pull.html_url + '#issuecomment-20',
+    body: `커밋 ${sha}의 [Vercel 프리뷰](${previewUrl})가 준비됐습니다. AI PR은 확인 후 AI development의 preview_approved_head에 이 SHA를 입력해 주세요.
+
+<!-- commit-trail-ai-notice:vercel-preview-${sha} -->`,
+  };
+  type Scenario = {
+    name: string;
+    runs: Run[];
+    comments?: Comment[];
+    pull?: Pull;
+    sequential?: boolean;
+    preview?: boolean;
+    uncertain?: 'partial' | 'failure';
+    terminal?: boolean;
+    issue: string;
+    pr?: string;
+    noStalePR?: boolean;
+  };
+  const cases: Scenario[] = [
+    { name: '라벨 부착 직후', runs: [], issue: 'pending:실행 요청됨' },
+    {
+      name: '실행 대기열',
+      runs: [{ ...development, status: 'queued' }],
+      issue: 'pending',
+    },
+    {
+      name: '개발 중',
+      runs: [development],
+      comments: [checkpoint('developing')],
+      issue: 'claude:develop',
+      pr: 'claude:develop',
+    },
+    {
+      name: '수정 중',
+      runs: [development],
+      comments: [checkpoint('revising')],
+      issue: 'claude:develop',
+      pr: 'claude:develop',
+    },
+    {
+      name: '리뷰 전 CI 실행 중',
+      runs: [development, { ...ci, status: 'in_progress', conclusion: null }],
+      comments: [checkpoint('waiting_ci')],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '리뷰 대기',
+      runs: [development, ci],
+      comments: [checkpoint('waiting_ci')],
+      issue: 'waiting:리뷰 대기',
+      pr: 'waiting:리뷰 대기',
+    },
+    {
+      name: 'Claude 리뷰 중',
+      runs: [development],
+      comments: [
+        checkpoint('reviewing', { reviewer: 'claude', reviewInProgress: sha }),
+      ],
+      issue: 'claude:review',
+      pr: 'claude:review',
+    },
+    {
+      name: '리뷰 담당 미확인',
+      runs: [development],
+      comments: [checkpoint('reviewing', { reviewInProgress: sha })],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '머지 대기',
+      runs: [finished, ci],
+      comments: [checkpoint('ready')],
+      issue: 'waiting:머지 대기',
+      pr: 'waiting:머지 대기',
+    },
+    {
+      name: '머지 중',
+      runs: [development, ci],
+      comments: [checkpoint('merging')],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '독립 완료 실행 중',
+      runs: [finished, ci, completion],
+      comments: [checkpoint('ready')],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '독립 완료 실행 실패',
+      runs: [
+        finished,
+        ci,
+        { ...completion, status: 'completed', conclusion: 'failure' },
+      ],
+      comments: [checkpoint('ready')],
+      issue: 'stopped:완료 단계 실패',
+      pr: 'stopped:완료 단계 실패',
+    },
+    {
+      name: '최종 실패',
+      runs: [{ ...finished, conclusion: 'failure' }],
+      comments: [checkpoint('failed')],
+      issue: 'failed',
+      pr: 'failed',
+    },
+    {
+      name: 'CI 실패 처리 대기',
+      runs: [finished, failedCI],
+      comments: [checkpoint('ready')],
+      issue: 'waiting:재시도 대기',
+      pr: 'waiting:재시도 대기',
+    },
+    {
+      name: 'CI 수정 예약',
+      runs: [finished, failedCI],
+      comments: [
+        checkpoint('revising', { recovery: { pending: 'development' } }),
+      ],
+      issue: 'waiting:재시도 대기',
+      pr: 'waiting:재시도 대기',
+    },
+    {
+      name: '수정 실행 대기열',
+      runs: [finished, failedCI, { ...retry, status: 'queued' }],
+      comments: [checkpoint('failed')],
+      issue: 'waiting',
+      pr: 'waiting',
+    },
+    {
+      name: '이전 실패 뒤 재시도 실행',
+      runs: [finished, failedCI, retry],
+      comments: [
+        checkpoint('failed', { recovery: { pending: 'development' } }),
+      ],
+      issue: 'GitHub',
+      noStalePR: true,
+    },
+    {
+      name: '프리뷰 검사 전',
+      runs: [finished],
+      comments: [checkpoint('awaiting_preview')],
+      issue: 'waiting:프리뷰 준비 중',
+      pr: 'waiting:프리뷰 준비 중',
+    },
+    {
+      name: '프리뷰 승인 대기',
+      runs: [finished],
+      comments: [checkpoint('awaiting_preview'), previewNotice],
+      preview: true,
+      issue: 'preview',
+      pr: 'preview',
+    },
+    {
+      name: '프리뷰·체크포인트·연결 이슈 조회 한도',
+      runs: [finished],
+      comments: [checkpoint('awaiting_preview')],
+      uncertain: 'partial',
+      issue: 'unverified',
+      pr: 'unverified',
+    },
+    {
+      name: '순차 개발 대기',
+      runs: [finished],
+      sequential: true,
+      issue: 'waiting:순서 대기',
+    },
+    {
+      name: 'CI 시간 초과',
+      runs: [finished, { ...ci, conclusion: 'timed_out' }],
+      comments: [checkpoint('ready')],
+      issue: 'stopped:취소됨',
+      pr: 'stopped:취소됨',
+    },
+    {
+      name: '개발 취소',
+      runs: [{ ...finished, conclusion: 'cancelled' }],
+      issue: 'stopped:취소됨',
+    },
+    {
+      name: '종료 후 체크포인트 누락',
+      runs: [finished],
+      comments: [checkpoint('developing')],
+      issue: 'stopped:작업 종료 후 기록 없음',
+      pr: 'stopped:작업 종료 후 기록 없음',
+    },
+    {
+      name: '사람 확인',
+      runs: [finished],
+      comments: [stopped],
+      issue: 'stopped',
+      pr: 'stopped',
+    },
+    {
+      name: '이전 HEAD 중단과 최신 CI',
+      runs: [
+        finished,
+        { ...ci, head_sha: mergeSha, status: 'in_progress', conclusion: null },
+      ],
+      comments: [checkpoint('needs_human', { phase: '리뷰 전 CI' })],
+      pull: newHead,
+      issue: 'GitHub',
+      noStalePR: true,
+    },
+    {
+      name: '이전 CI 실패와 최신 HEAD 성공',
+      runs: [finished, failedCI, { ...ci, id: 501, head_sha: mergeSha }],
+      comments: [checkpoint('ready', { head: mergeSha })],
+      pull: newHead,
+      issue: 'waiting:머지 대기',
+      pr: 'waiting:머지 대기',
+    },
+    {
+      name: 'PR 병합 후 이슈 종료 전',
+      runs: [],
+      pull: { ...pull, state: 'closed', merged_at: stamp },
+      issue: 'waiting:이슈 종료 대기',
+    },
+    {
+      name: '조회 전체 실패',
+      runs: [development],
+      comments: [checkpoint('developing')],
+      uncertain: 'failure',
+      issue: 'unverified',
+      pr: 'unverified',
+    },
+    {
+      name: '종료 완료',
+      runs: [],
+      pull: { ...pull, state: 'closed', merged_at: stamp },
+      terminal: true,
+      issue: 'complete',
+    },
+  ];
+
+  const badgeKey = (badge: ReturnType<typeof issueMarkerBadge>) =>
+    badge &&
+    (badge.stageLabel ? `${badge.kind}:${badge.stageLabel}` : badge.kind);
+  const active = (members: Report['quests'][number]['adventurers']) =>
+    members
+      ?.filter(({ active, fallen }) => active && !fallen)
+      .map(({ agent, active }) => `${agent}:${active}`) ?? [];
+
+  for (const sample of cases) {
+    const current = sample.pull ?? pull;
+    const entry = sample.terminal ? { ...target, state: 'closed' } : target;
+    const links = new Map(
+      sample.preview
+        ? [[current.number, { issues: [target.number], previewReadyHead: sha }]]
+        : [],
+    );
+    const quests = makeQuests(
+      commitTrail,
+      sample.sequential ? [entry, parent] : [entry],
+      [current],
+      sample.runs,
+      sample.comments ?? [],
+      sample.sequential ? new Map([[2, 1]]) : new Map(),
+      [],
+      links,
+    );
+    const forges = makeForges(
+      commitTrail,
+      [current],
+      sample.runs,
+      links,
+      quests,
+    );
+    const report: Report = {
+      quests,
+      forges,
+      updatedAt: stamp,
+      warnings: [],
+      releases: [],
+    };
+    const normal = reportSnapshot(report);
+    const final =
+      sample.uncertain === 'failure'
+        ? failedReportSnapshot(normal).report!
+        : sample.uncertain === 'partial'
+          ? reportSnapshot(
+              {
+                ...report,
+                unverified: { issues: [2], pulls: [current.number] },
+              },
+              normal,
+            ).report!
+          : report;
+    const quest = final.quests[0];
+    const forge = final.forges![0];
+    const issueBadge = issueMarkerBadge(quest);
+    const prBadge = pullMarkerBadge(forge);
+    const issueFeedback = [
+      ...active(quest.adventurers),
+      quest.issueLeader === 'active' ? 'GitHub' : undefined,
+      badgeKey(issueBadge),
+    ].filter(Boolean);
+    const prFeedback = [
+      ...active(forge.adventurers),
+      partyLeaderState(forge) === 'active' ? 'GitHub' : undefined,
+      badgeKey(prBadge),
+    ].filter(Boolean);
+    if (sample.terminal) {
+      assert.equal(quest.stage, 'complete', sample.name);
+      assert.equal(forge.stage, 'complete', sample.name);
+      assert.deepEqual(issueFeedback, [], sample.name);
+      assert.deepEqual(prFeedback, [], sample.name);
+      continue;
+    }
+    assert.ok(issueFeedback.length, `${sample.name}: issue`);
+    assert.ok(
+      issueFeedback.includes(sample.issue),
+      `${sample.name}: issue has ${issueFeedback}`,
+    );
+    if (sample.pr) {
+      assert.ok(prFeedback.length, `${sample.name}: PR`);
+      assert.ok(
+        prFeedback.includes(sample.pr),
+        `${sample.name}: PR has ${prFeedback}`,
+      );
+    }
+    if (sample.noStalePR)
+      assert.notEqual(prBadge?.kind, 'stopped', sample.name);
+    if (sample.preview) {
+      assert.equal(recoveryLabel(issueBadge!), '프리뷰 확인 필요');
+      assert.equal(recoveryLabel(prBadge!), '프리뷰 확인 필요');
+    }
+  }
 });
 
 test('a failed completion job preserves approval only for the same attempt and PR HEAD', () => {

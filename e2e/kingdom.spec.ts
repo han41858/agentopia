@@ -907,7 +907,16 @@ for (const viewport of ['desktop', 'mobile']) {
                   adventurers: [],
                   quality: undefined,
                 }
-              : pull,
+              : pull.number === 12
+                ? {
+                    ...pull,
+                    stage: 'idle',
+                    recoveryBadge: {
+                      kind: 'preview',
+                      previewUrl: 'https://agentopia-preview.vercel.app',
+                    },
+                  }
+                : pull,
           ),
           quests: alphaReport.quests.map((quest) => {
             if (quest.number === 1)
@@ -916,9 +925,20 @@ for (const viewport of ['desktop', 'mobile']) {
                 stage: 'ci',
                 issueRecoveryBadge: {
                   kind: 'waiting',
-                  stageLabel: '머지 대기',
+                  stageLabel: '리뷰 대기',
                 },
               };
+            if (quest.number === 2)
+              return {
+                ...quest,
+                stage: 'idle',
+                issueRecoveryBadge: {
+                  kind: 'preview',
+                  previewUrl: 'https://agentopia-preview.vercel.app',
+                },
+              };
+            if (quest.number === 3)
+              return { ...quest, issueRecoveryBadge: { kind: 'unverified' } };
             if (quest.number === 4)
               return {
                 ...quest,
@@ -950,8 +970,13 @@ for (const viewport of ['desktop', 'mobile']) {
           name: /^PR #11 · .*GitHub Actions · 자동화 실행 중/,
         }),
       ).toBeVisible();
+      const previewPR = page.getByRole('button', { name: /^PR #12 · / });
+      await expect(previewPR).toHaveAccessibleName(/프리뷰 확인 필요/);
+      await expect(previewPR.locator('[data-glyph="preview"]')).toBeVisible();
       for (const [number, kind, label, icon] of [
-        [1, 'waiting', '머지 대기', /pause/],
+        [1, 'waiting', '리뷰 대기', /pause/],
+        [2, 'preview', '프리뷰 확인 필요', /search/],
+        [3, 'unverified', '확인 중', /circle-dashed/],
         [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
       ] as const) {
         const marker = page.getByRole('button', {
