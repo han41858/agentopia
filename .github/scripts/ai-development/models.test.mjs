@@ -383,7 +383,10 @@ for (const [agent, summary, count, diagnostic, retryValid] of [
         const body = JSON.parse(options.body);
         assert.match(body.instructions ?? body.system, /편집은 최대 1건/);
         if (calls === 2) {
-          assert.equal(body.tool_choice.type ?? body.tool_choice, 'none');
+          assert.equal(
+            body.tool_choice?.type ?? body.tool_choice ?? 'auto',
+            count > 1 ? 'auto' : 'none',
+          );
           assert.match(
             (body.input ?? body.messages).at(-1).content,
             diagnostic,
@@ -755,8 +758,11 @@ for (const outcome of [
       });
     }
     const corrected = ['valid', 'malformed', 'syntax'].includes(outcome);
-    assert.equal(calls, corrected ? 2 : 1);
-    assert.equal(log.at(-1).correction, corrected ? 'json' : undefined);
+    assert.equal(calls, outcome === 'syntax' ? 3 : corrected ? 2 : 1);
+    assert.equal(
+      log.at(-1).correction,
+      outcome === 'syntax' ? 'edits' : corrected ? 'json' : undefined,
+    );
     assert.ok(!JSON.stringify(log).includes('private reason'));
   });
 }

@@ -163,6 +163,20 @@ export function resolveEdits(edits, { files, read }) {
       content = applyEdit(current, path, index, before, after);
     } catch (error) {
       if (!(error instanceof EditConflict)) throw error;
+      const hint = before
+        ?.split('\n')
+        .find((line) => line.trim().length > 8)
+        ?.trim();
+      const lines = current?.split('\n') ?? [];
+      const found = hint ? lines.findIndex((line) => line.includes(hint)) : -1;
+      if (found >= 0) {
+        const start = Math.max(0, found - 2);
+        Object.defineProperty(error, 'candidateExcerpt', {
+          value: lines
+            .slice(start, start + 5)
+            .map((line, i) => [start + i + 1, line.slice(0, 160)]),
+        });
+      }
       conflicts.set(path, error);
       continue;
     }
@@ -190,7 +204,16 @@ export function resolveEdits(edits, { files, read }) {
     const message = [...errors.map(({ message }) => message), unavailable]
       .filter(Boolean)
       .join('\n');
-    throw Object.assign(new CorrectableEditError(message), { diagnostic });
+    const error = Object.assign(new CorrectableEditError(message), {
+      diagnostic,
+    });
+    Object.defineProperty(error, 'candidateExcerpt', {
+      value: [...conflicts]
+        .filter(([, failure]) => failure.candidateExcerpt)
+        .slice(0, 3)
+        .map(([path, failure]) => ({ path, lines: failure.candidateExcerpt })),
+    });
+    throw error;
   }
   const changes = [...updated].filter(
     ([path, value]) => value !== (files.has(path) ? read(path) : null),
