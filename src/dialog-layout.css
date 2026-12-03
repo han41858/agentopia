@@ -243,10 +243,10 @@
 .palace-dialog .release-history {
   max-height: none;
   overflow: visible;
+  column-gap: 8px;
 }
 .palace-dialog .release-row {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
+  padding-inline: 6px;
 }
 .palace-dialog .release-name {
   overflow: hidden;

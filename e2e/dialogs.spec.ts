@@ -1923,97 +1923,152 @@ test.describe('상세 창', () => {
     await expect(link).toBeFocused();
   });
 
-  test('왕궁: 좁은 화면에서도 배포 기록을 최신 순으로 10개씩 한 줄로 보여 준다', async ({
-    page,
-  }, testInfo) => {
-    await page.setViewportSize({ width: 320, height: 720 });
-    const longTag = 'main-0123456789abcdef0123456789abcdef01234567';
-    const report = structuredClone(alphaReport);
-    report.tags![1].name = longTag;
-    await mockGitHub(page);
-    await page.route('**/api/github?**', async (route) => {
-      const params = new URL(route.request().url()).searchParams;
-      if (
-        params.get('repo') !== alpha ||
-        ['summary', 'activity', 'heritage', 'repository', 'owner'].some((key) =>
-          params.has(key),
-        )
-      )
-        return route.fallback();
-      await route.fulfill({ json: report });
-    });
-    await seedSettings(page, [alpha], 'world');
-    await page.goto('/');
-    await settled(page);
-    await page.getByTitle('왕궁 · main').click();
-    const dialog = page.getByRole('dialog', { name: alpha });
-    const rows = dialog.locator('.release-row');
+  for (const width of [1280, 390, 320]) {
+    for (const count of [2, 12]) {
+      test(`왕궁: 배포 기록 ${count}개의 열 간격과 한 줄 표시 (${width}px)`, async ({
+        page,
+      }, testInfo) => {
+        await page.setViewportSize({ width, height: 720 });
+        const longTag = 'prod-0123456789abcdef0123456789abcdef01234567';
+        const report = structuredClone(alphaReport);
+        report.tags = report.tags!.slice(0, count);
+        report.tags[1].name = longTag;
+        await mockGitHub(page);
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            params.get('repo') !== alpha ||
+            ['summary', 'activity', 'heritage', 'repository', 'owner'].some(
+              (key) => params.has(key),
+            )
+          )
+            return route.fallback();
+          await route.fulfill({ json: report });
+        });
+        await seedSettings(page, [alpha], 'world');
+        await page.goto('/');
+        await settled(page);
+        await page.getByTitle('왕궁 · main').click();
+        const dialog = page.getByRole('dialog', { name: alpha });
+        const rows = dialog.locator('.release-row');
 
-    await expect(
-      dialog.getByRole('heading', { name: '배포 기록 (KST)', exact: true }),
-    ).toBeVisible();
-    await expect(rows).toHaveCount(10);
-    // 릴리스와 같은 이름의 태그는 한 줄로 합치고, 시각은 KST로 적습니다.
-    await expect(rows.nth(0)).toContainText('v1.3.0');
-    await expect(rows.nth(0)).toContainText('릴리스');
-    await expect(rows.nth(0).locator('time')).toHaveText(/11\. 22\. 10:00/);
-    const tagRow = rows.nth(1);
-    const longName = tagRow.locator('.release-name');
-    const shortName = rows.first().locator('.release-name');
-    await expect(longName).toHaveText(longTag);
-    await expect(tagRow).toHaveAttribute('title', `${longTag} · 태그`);
-    await expect(tagRow).toHaveAttribute(
-      'href',
-      `https://github.com/${alpha}/tree/${longTag}`,
-    );
-    await expect(tagRow.locator('.badge')).toHaveText('태그 · 커밋');
-    await expect(tagRow.locator('time')).toHaveText(/11\. 20\. 11:30/);
-    await expect(longName).toHaveCSS('white-space', 'nowrap');
-    await expect(longName).toHaveCSS('text-overflow', 'ellipsis');
-    await expect(longName).toHaveCSS('overflow-x', 'hidden');
+        await expect(
+          dialog.getByRole('heading', { name: '배포 기록 (KST)', exact: true }),
+        ).toBeVisible();
+        await expect(rows).toHaveCount(Math.min(count, 10));
+        // 릴리스와 같은 이름의 태그는 한 줄로 합치고, 시각은 KST로 적습니다.
+        const releaseRow = rows.first();
+        await expect(releaseRow.locator('.release-name')).toHaveText('v1.3.0');
+        await expect(releaseRow.locator('.badge')).toHaveText('릴리스');
+        await expect(releaseRow.locator('time')).toHaveText(/11\. 22\. 10:00/);
+        await expect(releaseRow).toHaveAttribute(
+          'href',
+          report.releases[0].url,
+        );
+        const tagRow = rows.nth(1);
+        const longName = tagRow.locator('.release-name');
+        await expect(longName).toHaveText(longTag);
+        await expect(tagRow).toHaveAttribute('title', `${longTag} · 태그`);
+        await expect(tagRow).toHaveAttribute(
+          'href',
+          `https://github.com/${alpha}/tree/${longTag}`,
+        );
+        await expect(tagRow.locator('.badge')).toHaveText('태그 · 커밋');
+        await expect(tagRow.locator('time')).toHaveText(/11\. 20\. 11:30/);
+        await expect(longName).toHaveCSS('white-space', 'nowrap');
+        await expect(longName).toHaveCSS('text-overflow', 'ellipsis');
+        await expect(longName).toHaveCSS('overflow-x', 'hidden');
 
-    const [short, long] = await Promise.all(
-      [shortName, longName].map((name) =>
-        name.evaluate((node) => ({
-          width: node.clientWidth,
-          scrollWidth: node.scrollWidth,
-          height: node.getBoundingClientRect().height,
-          lineHeight: parseFloat(getComputedStyle(node).lineHeight),
-        })),
-      ),
-    );
-    const body = await dialog.locator('.dialog-body').evaluate((node) => ({
-      width: node.clientWidth,
-      scrollWidth: node.scrollWidth,
-    }));
-    await testInfo.attach('모바일 배포 기록 너비와 줄 높이', {
-      body: JSON.stringify({
-        viewport: page.viewportSize(),
-        short,
-        long,
-        body,
-      }),
-      contentType: 'application/json',
-    });
-    expect(short.height).toBeCloseTo(short.lineHeight, 0);
-    expect(long.height).toBeCloseTo(long.lineHeight, 0);
-    expect(short.scrollWidth).toBeLessThanOrEqual(short.width);
-    expect(long.width).toBeGreaterThan(0);
-    expect(long.scrollWidth).toBeGreaterThan(long.width);
-    expect(body.scrollWidth).toBeLessThanOrEqual(body.width);
+        const measure = () =>
+          dialog.evaluate(async (node) => {
+            await document.fonts.ready;
+            const box = (element: Element) => {
+              const { left, right, height } = element.getBoundingClientRect();
+              return {
+                left,
+                right,
+                height,
+                lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+                width: element.clientWidth,
+                scrollWidth: element.scrollWidth,
+              };
+            };
+            const list = node.querySelector('.release-history')!;
+            return {
+              dialog: box(node),
+              body: box(node.querySelector('.dialog-body')!),
+              list: box(list),
+              rows: Array.from(
+                list.querySelectorAll('.release-row'),
+                (row) => ({
+                  row: box(row),
+                  date: box(row.querySelector('time')!),
+                  badge: box(row.querySelector('.badge')!),
+                  name: box(row.querySelector('.release-name')!),
+                }),
+              ),
+            };
+          });
 
-    await dialog.getByRole('button', { name: '더 보기 (10/12)' }).click();
-    await expect(rows).toHaveCount(12);
-    await expect(dialog.getByRole('button', { name: /더 보기/ })).toBeHidden();
+        const measurements = [await measure()];
+        if (count > 10) {
+          await dialog.getByRole('button', { name: '더 보기 (10/12)' }).click();
+          await expect(rows).toHaveCount(count);
+          measurements.push(await measure());
+        }
+        await expect(
+          dialog.getByRole('button', { name: /더 보기/ }),
+        ).toBeHidden();
 
-    const times = await rows
-      .locator('time')
-      .evaluateAll((nodes) =>
-        nodes.map((node) => node.getAttribute('datetime')),
-      );
-    expect(times).toHaveLength(12);
-    expect(times).toEqual([...times].sort().reverse());
-  });
+        await testInfo.attach('배포 기록 요소 경계와 가로 넘침', {
+          body: JSON.stringify({ viewport: page.viewportSize(), measurements }),
+          contentType: 'application/json',
+        });
+        for (const layout of measurements) {
+          for (const box of [layout.dialog, layout.body, layout.list]) {
+            expect(box.scrollWidth).toBeLessThanOrEqual(box.width);
+          }
+          for (const [
+            index,
+            { row, date, badge, name },
+          ] of layout.rows.entries()) {
+            expect(row.scrollWidth).toBeLessThanOrEqual(row.width);
+            expect(row.left).toBeCloseTo(layout.list.left, 0);
+            expect(row.right).toBeCloseTo(layout.list.right, 0);
+            expect(date.left - row.left).toBeCloseTo(6, 0);
+            expect(row.right - name.right).toBeCloseTo(6, 0);
+            expect(badge.left - date.right).toBeCloseTo(8, 0);
+            // 짧은 배지 뒤에는 공유 열의 남는 너비만큼 간격이 더 생깁니다.
+            expect(name.left - badge.right).toBeGreaterThanOrEqual(7.5);
+            expect(badge.left).toBeCloseTo(layout.rows[0].badge.left, 0);
+            expect(name.left).toBeCloseTo(layout.rows[0].name.left, 0);
+            expect(date.height).toBeCloseTo(date.lineHeight, 0);
+            expect(name.height).toBeCloseTo(name.lineHeight, 0);
+            for (const box of [date, badge]) {
+              expect(box.width).toBeGreaterThan(0);
+              expect(box.scrollWidth).toBeLessThanOrEqual(box.width);
+            }
+            expect(name.width).toBeGreaterThan(0);
+            if (index === 1) {
+              expect(name.left - badge.right).toBeCloseTo(8, 0);
+              if (width < 1280)
+                expect(name.scrollWidth).toBeGreaterThan(name.width);
+            } else {
+              expect(name.scrollWidth).toBeLessThanOrEqual(name.width);
+            }
+          }
+        }
+
+        const times = await rows
+          .locator('time')
+          .evaluateAll((nodes) =>
+            nodes.map((node) => node.getAttribute('datetime')),
+          );
+        expect(times).toHaveLength(count);
+        expect(times).toEqual([...times].sort().reverse());
+      });
+    }
+  }
 
   test('유산: 누적 합계와 집계 기준을 보여 준다', async ({ page }) => {
     await openWorld(page);
