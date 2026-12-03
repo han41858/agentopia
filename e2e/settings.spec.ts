@@ -20,6 +20,28 @@ test.describe('저장소 설정', () => {
     page,
   }) => {
     const github = await openWorld(page);
+    const order = page.getByRole('button', { name: '왕국 순서 조정' });
+    await expect(order).toBeDisabled();
+    const border = await order.evaluate(
+      (button) => getComputedStyle(button).borderColor,
+    );
+    const box = (await order.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    const cursor = await page.evaluate(
+      ({ x, y }) => {
+        const target = document.elementFromPoint(x, y);
+        return target ? getComputedStyle(target).cursor : undefined;
+      },
+      { x, y },
+    );
+    expect(cursor).toBe('not-allowed');
+    await expect(order).toHaveCSS('border-color', border);
+    await page.mouse.click(x, y);
+    await expect(
+      page.getByRole('dialog', { name: '왕국 순서 조정' }),
+    ).toHaveCount(0);
     await page.getByRole('button', { name: '저장소 추가' }).click();
     const dialog = page.getByRole('dialog', { name: '저장소 추가' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
@@ -29,6 +51,8 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
     expect(github.count('repository', added)).toBe(1);
     await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
+    await expect(order).toBeEnabled();
+    await expect(order).toHaveCSS('cursor', 'pointer');
 
     await page.reload();
     await settled(page);
@@ -129,6 +153,9 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'alpha' })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'noplaza' })).toBeVisible();
     await expect.poll(() => savedRepositories(page)).toEqual([noPlaza]);
+    const order = page.getByRole('button', { name: '왕국 순서 조정' });
+    await expect(order).toBeDisabled();
+    await expect(order).toHaveCSS('cursor', 'not-allowed');
   });
 });
 

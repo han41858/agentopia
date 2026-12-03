@@ -27,6 +27,7 @@ const recoveryCases = {
     'blocked-edit',
     'first-guard',
     'initial-stop',
+    'publisher-auth',
     'merged-resume',
     'prepublish-repair',
     'prepublish-limit',
@@ -596,8 +597,15 @@ function registerRecoveryCase(group, testCase) {
             ...(blocked ? [{ name: 'ai:stop' }] : []),
           ],
         });
-      if (path === '/git/ref/heads/dev')
+      if (path === '/git/ref/heads/dev') {
+        if (
+          scenario === 'publisher-auth' &&
+          options.headers.authorization === 'Bearer mock-publisher'
+        ) {
+          return Response.json({ message: 'Bad credentials' }, { status: 401 });
+        }
         return Response.json({ object: { sha: base } });
+      }
       if (path === '/git/ref/heads/' + branch) {
         if (head) head = git(remote, 'rev-parse', branch);
         if (pr) pr.head.sha = head;
@@ -897,6 +905,17 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(developmentCalls, 3);
       assert.equal(commits, 0);
       assert.equal(eventTypes().at(-1), 'model_error');
+      return;
+    }
+    if (scenario === 'publisher-auth') {
+      await import(runner + '?publisher-auth');
+      assert.equal(saved().status, 'needs_human');
+      assert.equal(saved().failureCode, 'publisher_auth');
+      assert.match(saved().reason, /AI_AUTOMATION_TOKEN/);
+      assert.equal(developmentCalls, 0);
+      assert.equal(checks.length, 0);
+      assert.equal(head, undefined);
+      assert.equal(saved().recovery.pending, undefined);
       return;
     }
     if (scenario === 'repeated-stale-edit' || scenario === 'blocked-edit') {
