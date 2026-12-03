@@ -419,17 +419,28 @@ test('왕국 순서는 드래그로 미리 보고 적용한 뒤에만 저장한�
   await expect(cards.first().locator('svg')).toHaveCount(1);
   const first = (await cards.nth(0).boundingBox())!;
   const second = (await cards.nth(1).boundingBox())!;
-  await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+  const startX = first.x + first.width / 2;
+  const startY = first.y + first.height / 2;
+  const endX = second.x + second.width * 0.8;
+  const endY = startY + 18;
+  await page.mouse.move(startX, startY);
   await page.mouse.down();
-  await page.mouse.move(
-    second.x + second.width * 0.8,
-    second.y + second.height / 2,
-    {
-      steps: 12,
-    },
-  );
+  await page.mouse.move(endX, endY, { steps: 12 });
   await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
+  const slot = cards.nth(1);
+  await expect(slot).toHaveAttribute('data-dragging', 'true');
+  await expect(slot).toHaveCSS('outline-style', 'dashed');
+  await expect(slot.locator('svg')).toBeHidden();
+  const overlay = dialog.locator('.kingdom-order-drag-card');
+  await expect(overlay).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = await overlay.boundingBox();
+      return box && [Math.round(box.x - first.x), Math.round(box.y - first.y)];
+    })
+    .toEqual([Math.round(endX - startX), Math.round(endY - startY)]);
   await page.mouse.up();
+  await expect(overlay).toHaveCount(0);
   await expect(apply).toBeEnabled();
   expect(await savedRepositories(page)).toEqual([alpha, noPlaza]);
   await dialog.getByRole('button', { name: '취소' }).click();

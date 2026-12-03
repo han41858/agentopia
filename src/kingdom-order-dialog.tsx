@@ -10,8 +10,11 @@ type Gesture = {
   slug: string;
   mode: 'pending' | 'scroll' | 'drag';
   startX: number;
+  startY: number;
+  cardBox: DOMRect;
   scrollStart: number;
   x: number;
+  y: number;
   started: number;
   before: Region[];
 };
@@ -21,6 +24,13 @@ function move(regions: Region[], from: number, to: number) {
   const next = [...regions];
   next.splice(to, 0, next.splice(from, 1)[0]);
   return next;
+}
+
+function positionDragCard(overlay: HTMLDivElement, active: Gesture) {
+  const origin = overlay.parentElement!.getBoundingClientRect();
+  const x = active.cardBox.left + active.x - active.startX - origin.left;
+  const y = active.cardBox.top + active.y - active.startY - origin.top;
+  overlay.style.translate = `${x}px ${y}px`;
 }
 
 export function KingdomOrderDialog({
@@ -37,8 +47,10 @@ export function KingdomOrderDialog({
   const [announcement, setAnnouncement] = useState('');
   const strip = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
+  const dragCard = useRef<HTMLDivElement | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const cardOffsets = useRef(new Map<HTMLButtonElement, number>());
+  const draggedRegion = draft.find(({ slug }) => slug === dragging);
   const changed = draft.some(
     ({ slug }, index) => slug !== regions[index]?.slug,
   );
@@ -88,6 +100,7 @@ export function KingdomOrderDialog({
       setDragging(active.slug);
     }
     if (active.mode === 'drag') {
+      if (dragCard.current) positionDragCard(dragCard.current, active);
       const { left, right } = list.getBoundingClientRect();
       const edge = 36;
       const speed =
@@ -138,8 +151,11 @@ export function KingdomOrderDialog({
       slug,
       mode: touch ? 'pending' : 'drag',
       startX: event.clientX,
+      startY: event.clientY,
+      cardBox: event.currentTarget.getBoundingClientRect(),
       scrollStart: list.scrollLeft,
       x: event.clientX,
+      y: event.clientY,
       started: performance.now(),
       before: draft,
     };
@@ -152,6 +168,7 @@ export function KingdomOrderDialog({
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
     active.x = event.clientX;
+    active.y = event.clientY;
     const delta = active.x - active.startX;
     if (active.mode === 'pending' && Math.abs(delta) >= 8)
       active.mode = 'scroll';
@@ -220,6 +237,25 @@ export function KingdomOrderDialog({
           </button>
         ))}
       </div>
+      {draggedRegion && (
+        <div className="kingdom-order-drag-layer" aria-hidden="true">
+          <div
+            className="kingdom-theme kingdom-order-card kingdom-order-drag-card"
+            style={kingdomTheme(draggedRegion.slug)}
+            ref={(card) => {
+              dragCard.current = card;
+              const active = gesture.current;
+              if (!card || !active) return;
+              card.style.width = `${active.cardBox.width}px`;
+              card.style.height = `${active.cardBox.height}px`;
+              positionDragCard(card, active);
+            }}
+          >
+            <WorldArt sprite="palace" size={52} />
+            <span>{draggedRegion.name}</span>
+          </div>
+        </div>
+      )}
       <span className="sr-only" role="status">
         {announcement}
       </span>
