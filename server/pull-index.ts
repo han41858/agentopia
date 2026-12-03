@@ -80,9 +80,21 @@ export function indexPulls(
       const entry = byNumber.get(pull.number)!;
       const current = run.head_sha === pull.head.sha;
       if (current) entry.relatedRuns.push(run);
-      if (run.path.split('@')[0] === '.github/workflows/ci.yml') {
+      const workflow = run.path.split('@')[0];
+      if (
+        (run.event === 'pull_request' || run.event === 'push') &&
+        workflow.startsWith('.github/workflows/') &&
+        !/^\.github\/workflows\/ai-(?:development|completion)(?:[-.]|$)/.test(
+          workflow,
+        )
+      ) {
         entry.ciHistory.push(run);
-        if (current) entry.ci ??= run;
+        if (
+          current &&
+          (!entry.ci ||
+            (run.id === entry.ci.id && run.run_attempt > entry.ci.run_attempt))
+        )
+          entry.ci = run;
       }
     }
   }

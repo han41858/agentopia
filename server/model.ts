@@ -128,6 +128,7 @@ export type Quest = {
   issueLeader?: 'active' | 'resting';
   issueAutomationRun?: Source & { label: string };
   workActive?: boolean;
+  lastConfirmedAt?: string;
   automationPulls?: number[];
   issueCIStatus?: 'waiting' | 'running' | 'passed' | 'finished';
   activities?: ActivityCounts;
@@ -172,7 +173,9 @@ export type PullQuest = Source & {
   ciParticipated?: boolean;
   automationParticipated?: boolean;
   automationActive?: boolean;
+  head?: string;
   workActive?: boolean;
+  lastConfirmedAt?: string;
   reason?: string;
   activity?: ActivityProfile;
   activities?: ActivityCounts;
@@ -204,6 +207,7 @@ export type Report = {
   tagsPartial?: boolean;
   releases: Release[];
   updatedAt: string;
+  unverified?: { issues: number[]; pulls: number[] };
   warnings: string[];
 };
 
@@ -973,6 +977,7 @@ export function makeForges(
                     : 'idle'));
       return {
         number: pull.number,
+        head: pull.head.sha,
         title: pull.title,
         url: pull.html_url,
         draft: pull.draft,

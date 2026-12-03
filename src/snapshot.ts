@@ -1,5 +1,11 @@
 import { withPublishedRelease } from '../server/model.ts';
-import type { Adventurer, Report, Stage } from '../server/model.ts';
+import type {
+  Adventurer,
+  PullQuest,
+  Quest,
+  Report,
+  Stage,
+} from '../server/model.ts';
 
 export function reportForges(report?: Report) {
   return report?.forges ?? report?.pullQuests ?? [];
@@ -87,8 +93,149 @@ export function withCachedHistory(report: Report, previous: Report): Report {
   };
 }
 
+function uncertainIssue(quest: Quest): Quest {
+  return {
+    ...quest,
+    adventurers: quest.adventurers?.map(({ active: _, ...member }) => member),
+    issueRecoveryBadge: { kind: 'unverified' },
+    recoveryBadge: undefined,
+    issueLeader: quest.issueLeader && 'resting',
+    issueAutomationRun: undefined,
+    issueCIStatus: undefined,
+    workActive: undefined,
+  };
+}
+
+function uncertainPull(pull: PullQuest): PullQuest {
+  return {
+    ...pull,
+    adventurers: pull.adventurers?.map(({ active: _, ...member }) => member),
+    recoveryBadge: { kind: 'unverified' },
+    automationActive: undefined,
+    quality: undefined,
+    ciQueued: undefined,
+    workActive: undefined,
+  };
+}
+
+function automationIssue(quest: Quest) {
+  return (
+    quest.state === 'open' &&
+    Boolean(
+      quest.issueLeader ||
+      quest.issueRecoveryBadge ||
+      quest.workPull ||
+      activeStages.has(quest.stage),
+    )
+  );
+}
+
+function automationPull(pull: PullQuest) {
+  return (
+    !pull.cancelled &&
+    !pull.merged &&
+    Boolean(
+      pull.ciParticipated ||
+      pull.automationParticipated ||
+      pull.recoveryBadge ||
+      activeStages.has(pull.stage),
+    )
+  );
+}
+
+function withObservation(
+  report: Report,
+  previous?: Report,
+  failed = false,
+): Report {
+  const oldIssues = new Map(
+    previous?.quests.map((quest) => [quest.number, quest]),
+  );
+  const oldPulls = new Map(
+    reportForges(previous).map((pull) => [pull.number, pull]),
+  );
+  const issueIds = new Set(report.unverified?.issues);
+  const currentPulls = new Map(
+    reportForges(report).map((pull) => [pull.number, pull]),
+  );
+  const pullIds = new Set(report.unverified?.pulls);
+  const partial = report.warnings.some((warning) =>
+    [
+      'Actions',
+      'PR',
+      '열린 PR',
+      'AI 상태 기록',
+      'PR 이슈 연결 및 리뷰',
+    ].includes(warning),
+  );
+  const quests = [...report.quests];
+  for (const quest of oldIssues.values()) {
+    if (
+      issueIds.has(quest.number) &&
+      !quests.some(({ number }) => number === quest.number)
+    )
+      quests.push(quest);
+  }
+  return {
+    ...report,
+    quests: quests.map((quest) => {
+      const old = oldIssues.get(quest.number);
+      const changedHead = quest.pulls.some(({ number }) => {
+        const current = currentPulls.get(number);
+        const prior = oldPulls.get(number);
+        return current?.head && prior?.head && current.head !== prior.head;
+      });
+      const preserve =
+        old?.state === quest.state && !quest.reopened && !changedHead;
+      if (
+        quest.state === 'open' &&
+        (issueIds.has(quest.number) ||
+          ((failed || partial) &&
+            (automationIssue(quest) || (preserve && automationIssue(old)))))
+      )
+        return uncertainIssue({
+          ...quest,
+          stage: preserve ? old.stage : quest.stage,
+          reason: preserve ? old.reason : quest.reason,
+          lastConfirmedAt: preserve
+            ? old.lastConfirmedAt
+            : quest.lastConfirmedAt,
+        });
+      return { ...quest, lastConfirmedAt: report.updatedAt };
+    }),
+    forges: reportForges(report).map((pull) => {
+      const old = oldPulls.get(pull.number);
+      const sameHead = old && pull.head === old.head;
+      if (
+        !pull.cancelled &&
+        !pull.merged &&
+        (pullIds.has(pull.number) ||
+          ((failed || partial) &&
+            (automationPull(pull) || (sameHead && automationPull(old)))))
+      )
+        return uncertainPull({
+          ...pull,
+          stage: sameHead ? old.stage : pull.stage,
+          reason: sameHead ? old.reason : pull.reason,
+          lastConfirmedAt: sameHead
+            ? old.lastConfirmedAt
+            : pull.lastConfirmedAt,
+        });
+      return { ...pull, lastConfirmedAt: report.updatedAt };
+    }),
+  };
+}
+
+export function failedReportSnapshot(previous?: Snapshot): Snapshot {
+  if (!previous?.report) return {};
+  return {
+    ...previous,
+    report: withObservation(previous.report, previous.report, true),
+  };
+}
+
 export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
-  if (!previous?.report) return { report };
+  if (!previous?.report) return { report: withObservation(report) };
   const oldReport = previous.report;
   const warnings = new Set(report.warnings);
   const missingPulls = warnings.has('PR') || warnings.has('열린 PR');
@@ -192,6 +339,7 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
         : quest;
     }),
   };
+  report = withObservation(report, oldReport);
   const priorStates = partyStates(previous.report);
   const pulses: Record<string, number> = {};
   for (const [key, state] of partyStates(report)) {

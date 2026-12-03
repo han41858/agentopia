@@ -8,6 +8,7 @@ import type {
   Quest,
   Region,
 } from '../server/model.ts';
+import { stages } from '../server/model.ts';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind, isCurrentFacility } from './facility-kind.ts';
 import { heritageBuildings } from './heritage-arc.tsx';
@@ -147,7 +148,13 @@ export function QuestDetail({
       <h3 className="issue-title">{quest.title}</h3>
       {quest.stage === 'failed' && <Badge stage={quest.stage} />}
       {badge && (
-        <RecoveryStatus label={recoveryLabel(badge)} previewUrl={previewUrl} />
+        <RecoveryStatus
+          label={recoveryLabel(badge)}
+          previewUrl={previewUrl}
+          unverified={badge.kind === 'unverified'}
+          lastConfirmedAt={quest.lastConfirmedAt}
+          lastStage={stages[quest.stage]}
+        />
       )}
       {quest.stateReason === 'not_planned' && (
         <p>GitHub 종료 사유 · 작업하지 않기로 함</p>
@@ -165,6 +172,7 @@ export function QuestDetail({
       {(reason || quest.detail) && (
         <div className={`reason ${alerts.has(quest.stage) ? 'danger' : ''}`}>
           {reason && <p>{reason}</p>}
+
           {quest.detail && <p>{quest.detail}</p>}
         </div>
       )}
@@ -217,12 +225,18 @@ function RecoveryStatus({
   label,
   previewUrl,
   reason,
+  unverified,
+  lastConfirmedAt,
+  lastStage,
 }: {
   label: string;
   previewUrl?: string;
   reason?: string;
+  unverified?: boolean;
+  lastConfirmedAt?: string;
+  lastStage?: string;
 }) {
-  if (!previewUrl && !reason) return <p>{label}</p>;
+  if (!previewUrl && !reason && !unverified) return <p>{label}</p>;
 
   return (
     <div className="reason">
@@ -231,6 +245,21 @@ function RecoveryStatus({
         <OutLink item={{ title: '프리뷰 열기', url: previewUrl }} />
       )}
       {reason && <p>{reason}</p>}
+      {unverified && lastConfirmedAt && lastStage && (
+        <p>마지막 상태 · {lastStage}</p>
+      )}
+      {unverified && (
+        <p>
+          마지막 확인{' '}
+          {lastConfirmedAt ? (
+            <time dateTime={lastConfirmedAt}>
+              {releaseTime.format(new Date(lastConfirmedAt))} KST
+            </time>
+          ) : (
+            '기록 없음'
+          )}
+        </p>
+      )}
     </div>
   );
 }
@@ -301,6 +330,9 @@ export function PullDetail({
           label={recoveryLabel(badge)}
           previewUrl={badge.kind === 'preview' ? badge.previewUrl : undefined}
           reason={intervention?.reason}
+          unverified={badge.kind === 'unverified'}
+          lastConfirmedAt={pull.lastConfirmedAt}
+          lastStage={stages[pull.stage]}
         />
       )}
       {pull.review && (
