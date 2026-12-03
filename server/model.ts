@@ -85,7 +85,15 @@ export type ActivityEntry = Source & {
 export type ActivityPage = { entries: ActivityEntry[]; next?: number };
 
 export type RecoveryBadge = {
-  kind: 'pending' | 'waiting' | 'repairing' | 'checking' | 'stopped' | 'failed';
+  kind:
+    | 'pending'
+    | 'waiting'
+    | 'repairing'
+    | 'checking'
+    | 'stopped'
+    | 'failed'
+    | 'preview';
+  previewUrl?: string;
   reason?: string;
   attempt?: number;
   limit?: number;
@@ -172,6 +180,7 @@ export type PullQuest = Source & {
 };
 
 export type PullLinks = {
+  previewReadyHead?: string;
   commitCoauthors?: Agent[];
   reviewParticipants?: Agent[];
   activity?: PullActivity;
@@ -282,6 +291,7 @@ const automationStages: Record<string, Stage> = {
   recovering: 'revising',
   reviewing: 'reviewing',
   waiting_ci: 'ci',
+  awaiting_preview: 'idle',
   ready: 'ci',
   merging: 'merging',
   merged: 'complete',
@@ -330,15 +340,17 @@ export function readState(comment: Comment, region: Region) {
     const {
       run: alias,
       pr,
+      pull,
       ...state
     } = JSON.parse(
       Buffer.from(marker[1], 'base64').toString('utf8'),
-    ) as AutomationState & { run?: unknown; pr?: unknown };
+    ) as AutomationState & { run?: unknown; pr?: unknown; pull?: unknown };
     const run =
       typeof alias === 'string' && String(Number(alias)) === alias
         ? Number(alias)
         : alias;
     const runId = state.runId === undefined ? run : state.runId;
+    const pullNumber = state.pullNumber ?? pr ?? pull;
     if (
       typeof runId === 'number' &&
       Number.isSafeInteger(runId) &&
@@ -354,10 +366,11 @@ export function readState(comment: Comment, region: Region) {
         ...state,
         runId,
         pullNumber:
-          state.pullNumber ??
-          (typeof pr === 'number' && Number.isSafeInteger(pr) && pr > 0
-            ? pr
-            : undefined),
+          typeof pullNumber === 'number' &&
+          Number.isSafeInteger(pullNumber) &&
+          pullNumber > 0
+            ? pullNumber
+            : undefined,
       };
   } catch {
     return;
@@ -715,6 +728,7 @@ const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
   repairing: 'revising',
   checking: 'ci',
   stopped: 'attention',
+  preview: 'idle',
 };
 
 function confirmedIntervention(
@@ -1000,6 +1014,30 @@ export function withPublishedRelease(quest: Quest, releases: Release[]): Quest {
     : { ...quest, released: true };
 }
 
+export function previewApprovalUrl(
+  comment: Comment,
+  pull: Pull,
+  region: Region,
+) {
+  if (
+    comment.user?.login !== 'github-actions[bot]' ||
+    !comment.html_url.startsWith(`${pull.html_url}#issuecomment-`)
+  )
+    return;
+  const head = pull.head.sha;
+  const marker = `<!-- ${region.slug.split('/')[1]}-ai-notice:vercel-preview-${head} -->`;
+  if (
+    !comment.body.includes(marker) ||
+    !comment.body.includes('preview_approved_head')
+  )
+    return;
+  const match =
+    /^커밋 ([a-f0-9]{40})의 \[Vercel 프리뷰\]\((https:\/\/[a-z0-9-]+\.vercel\.app)\)/.exec(
+      comment.body,
+    );
+  if (match?.[1] === head) return match[2];
+}
+
 export function makeQuests(
   region: Region,
   issues: Issue[],
@@ -1026,8 +1064,12 @@ export function makeQuests(
     childrenByIssue.set(parent, (childrenByIssue.get(parent) ?? 0) + 1);
 
   const discussion = new Map<number, Map<string, string>>();
+  const commentsByNumber = new Map<number, Comment[]>();
   for (const entry of comments) {
     const number = Number(entry.issue_url.split('/').pop());
+    const entries = commentsByNumber.get(number) ?? [];
+    entries.push(entry);
+    commentsByNumber.set(number, entries);
     const conversation = discussion.get(number) ?? new Map<string, string>();
     conversation.set(entry.html_url, entry.user?.login ?? '');
     discussion.set(number, conversation);
@@ -1291,9 +1333,29 @@ export function makeQuests(
                 : 'pending',
           }
         : undefined;
+    const previewUrl =
+      issue.state === 'open' &&
+      state?.status === 'awaiting_preview' &&
+      matchingRun &&
+      run?.status === 'completed' &&
+      run.conclusion === 'success' &&
+      recordedPull &&
+      recordedPull.draft &&
+      (!ci || (ci.status === 'completed' && ci.conclusion === 'success')) &&
+      pullLinks.get(recordedPull.number)?.previewReadyHead ===
+        recordedPull.head.sha
+        ? commentsByNumber
+            .get(recordedPull.number)
+            ?.map((entry) => previewApprovalUrl(entry, recordedPull, region))
+            .findLast(Boolean)
+        : undefined;
+    const previewBadge: RecoveryBadge | undefined = previewUrl
+      ? { kind: 'preview', previewUrl }
+      : undefined;
     const recoveryBadge =
       recordedPull && issue.state === 'open'
         ? (issueStop ??
+          previewBadge ??
           pullRecoveryBadge(state, recordedPull, ci, run) ??
           queuedBadge)
         : workPull

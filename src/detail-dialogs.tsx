@@ -93,7 +93,12 @@ export function QuestDetail({
   const { automationStatus, evidence, issueAutomationRun } = quest;
   const headingStatus = automationStatus ?? issueAutomationRun;
   const headingStatusLabel = issueAutomationRun?.label ?? headingStatus?.status;
-  const reason = quest.reasonIsFallback ? undefined : quest.reason;
+  const previewUrl =
+    quest.issueRecoveryBadge?.kind === 'preview'
+      ? quest.issueRecoveryBadge.previewUrl
+      : undefined;
+  const reason =
+    quest.reasonIsFallback || previewUrl ? undefined : quest.reason;
   const runsByUrl = new Map(quest.runs.map((run) => [run.url, run]));
   const evidenceRun = evidence && runsByUrl.get(evidence.url);
   const runs = [...runsByUrl.values()];
@@ -141,6 +146,7 @@ export function QuestDetail({
     >
       <h3 className="issue-title">{quest.title}</h3>
       {quest.stage === 'failed' && <Badge stage={quest.stage} />}
+      {previewUrl && <PreviewApprovalLink url={previewUrl} />}
       {quest.stateReason === 'not_planned' && (
         <p>GitHub 종료 사유 · 작업하지 않기로 함</p>
       )}
@@ -205,6 +211,15 @@ export function QuestDetail({
   );
 }
 
+function PreviewApprovalLink({ url }: { url: string }) {
+  return (
+    <div className="reason">
+      <p>프리뷰 확인 필요</p>
+      <OutLink item={{ title: '프리뷰 열기', url }} />
+    </div>
+  );
+}
+
 export function PullDetail({
   pull,
   region,
@@ -266,6 +281,9 @@ export function PullDetail({
       close={close}
     >
       <h3>{pull.title}</h3>
+      {badge?.kind === 'preview' && badge.previewUrl && (
+        <PreviewApprovalLink url={badge.previewUrl} />
+      )}
       {intervention && (
         <div className="reason">
           <p>사람 확인 필요</p>

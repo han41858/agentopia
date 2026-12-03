@@ -10,6 +10,7 @@ import {
   Trophy,
   Pause,
   CircleHelp,
+  Search,
   Play,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
@@ -103,6 +104,7 @@ function recoveryTooltip(title: string, badge?: RecoveryBadge) {
     repairing: '자동 수정 중',
     checking: '수정 후 CI 재검사 중',
     stopped: '사람 확인 필요',
+    preview: '프리뷰 확인 필요',
   }[badge.kind];
   return [
     title,
@@ -128,6 +130,7 @@ function RecoveryGlyph({
     waiting: Pause,
     failed: CircleHelp,
     stopped: CircleHelp,
+    preview: Search,
     repairing: null,
     checking: null,
   }[badge.kind];

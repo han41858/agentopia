@@ -3006,3 +3006,78 @@ test('typed journal events and omitted-run counts keep checkpoint parsing', () =
   assert.deepEqual(observe(typed), observe(legacy));
   assert.equal(observe(typed)[0].stage, observe(marker)[0].stage);
 });
+
+test('preview approval requires the current head, successful check and trusted request', () => {
+  const previewUrl = 'https://commit-trail-preview.vercel.app';
+  const checkpoint = comment(2, 'awaiting_preview', { pull: pull.number });
+  const notice: Comment = {
+    ...comment(pull.number, 'awaiting_preview'),
+    html_url: `${pull.html_url}#issuecomment-20`,
+    body: `커밋 ${sha}의 [Vercel 프리뷰](${previewUrl})가 준비됐습니다. AI PR은 확인 후 AI development의 preview_approved_head에 이 SHA를 입력해 주세요.\n\n<!-- commit-trail-ai-notice:vercel-preview-${sha} -->`,
+  };
+  const completed = run(2, { status: 'completed', conclusion: 'success' });
+  const links = new Map([
+    [pull.number, { issues: [2], previewReadyHead: sha }],
+  ]);
+  const quest = (
+    comments: Comment[],
+    runs = [completed],
+    prs = [pull],
+    pullLinks = links,
+  ) =>
+    makeQuests(
+      commitTrail,
+      [issue(2)],
+      prs,
+      runs,
+      comments,
+      new Map(),
+      [],
+      pullLinks,
+    )[0];
+  const ready = quest([checkpoint, notice]);
+  assert.deepEqual(ready.issueRecoveryBadge, { kind: 'preview', previewUrl });
+  assert.equal(ready.issueLeader, 'resting');
+  assert.deepEqual(
+    makeForges(commitTrail, [pull], [completed], links, [ready])[0]
+      .recoveryBadge,
+    { kind: 'preview', previewUrl },
+  );
+  for (const ignored of [
+    quest([checkpoint]),
+    quest([checkpoint, { ...notice, user: { login: 'contributor' } }]),
+    quest([
+      checkpoint,
+      { ...notice, body: notice.body.replace('preview_approved_head', 'wait') },
+    ]),
+    quest([checkpoint, notice], [completed], [{ ...pull, draft: false }]),
+    quest(
+      [checkpoint, notice],
+      [completed],
+      [{ ...pull, head: { ...pull.head, sha: mergeSha } }],
+    ),
+    quest([checkpoint, notice], [completed], [pull], new Map()),
+    quest([checkpoint, notice], [completed, run(2, { id: 200 })]),
+    quest(
+      [
+        checkpoint,
+        notice,
+        comment(2, 'ready', { pull: pull.number, runId: 200 }),
+      ],
+      [
+        completed,
+        run(2, { id: 200, status: 'completed', conclusion: 'success' }),
+      ],
+    ),
+  ])
+    assert.notEqual(ignored.issueRecoveryBadge?.kind, 'preview');
+
+  const stopped = quest([
+    comment(2, 'needs_human', { pull: pull.number, reason: '실패' }),
+    notice,
+  ]);
+  assert.deepEqual(stopped.issueRecoveryBadge, {
+    kind: 'stopped',
+    reason: '실패',
+  });
+});
