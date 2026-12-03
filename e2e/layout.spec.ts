@@ -3135,10 +3135,7 @@ for (const width of [1280, 390, 320]) {
             Math.round(centerY),
           );
           await expect(controls).toBeVisible();
-          await page.touchscreen.tap(
-            1,
-            Math.round(row[0].y + row[0].height + 8),
-          );
+          await page.touchscreen.tap(1, Math.round(toolsBottom + 30));
           await expect(controls).toBeHidden();
           await expect(usageValue).toBeHidden();
           expect(await boxes(open)).toEqual([collapsedHit]);
@@ -3218,7 +3215,7 @@ for (const width of [1280, 390, 320]) {
             page.locator('.branch-road-node[data-road-role="road"]'),
           )),
         ];
-        expect(targets).toHaveLength(5 + 4 + 3 + 4);
+        expect(targets).toHaveLength(6 + 4 + 3 + 4);
         for (const box of targets) {
           expect(Math.round(box.width)).toBeGreaterThanOrEqual(touchTarget);
           expect(Math.round(box.height)).toBeGreaterThanOrEqual(touchTarget);
@@ -3263,11 +3260,8 @@ for (const width of [1280, 390, 320]) {
               previous.x + previous.width,
             );
           }
-          if (name === '왕국 순서 조정') await expect(button).toBeDisabled();
-          else {
-            await page.keyboard.press('Tab');
-            await expect(button).toBeFocused();
-          }
+          await page.keyboard.press('Tab');
+          await expect(button).toBeFocused();
         }
         await expectUsageBelowRefresh(page);
         await page.getByRole('button', { name: '간단 모드' }).click();
