@@ -1803,6 +1803,12 @@ test('parallel cancellations stay in history without hiding development or its r
     ['cancelled', 'skipped', 'in_progress'],
   );
 
+  const ready = quest(
+    { ...current, status: 'completed', conclusion: 'success' },
+    comment(1, 'ready'),
+  );
+  assert.notEqual(ready.issueRecoveryBadge?.kind, 'stopped');
+
   for (const [conclusion, expected] of [
     ['failure', 'failed'],
     ['cancelled', 'attention'],
@@ -1818,11 +1824,7 @@ test('parallel cancellations stay in history without hiding development or its r
       );
     assert.equal(
       interrupted.issueRecoveryBadge?.kind,
-      conclusion === 'action_required'
-        ? 'stopped'
-        : conclusion === 'failure'
-          ? 'failed'
-          : undefined,
+      conclusion === 'failure' ? 'failed' : 'stopped',
     );
   }
   assert.equal(
@@ -2997,6 +2999,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     ci = failed,
     workflow = run(2),
     head = sha,
+    issueOnlyStage?: string,
   ) {
     const current = { ...pull, head: { ...pull.head, sha: head } };
     const runs = [workflow, ci];
@@ -3016,7 +3019,12 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
       new Map(),
       quests,
     )[0];
-    assert.deepEqual(quests[0].issueRecoveryBadge, facility.recoveryBadge);
+    assert.deepEqual(
+      quests[0].issueRecoveryBadge,
+      issueOnlyStage
+        ? { kind: 'waiting', stageLabel: issueOnlyStage }
+        : facility.recoveryBadge,
+    );
     return facility;
   }
   const active = forge('revising', {});
@@ -3064,6 +3072,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
       { ...checking, status: 'completed', conclusion: 'success' },
       run(2),
       mergeSha,
+      '머지 대기',
     ).recoveryBadge,
     undefined,
   );
@@ -3084,6 +3093,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     { ...checking, status: 'completed', conclusion: 'failure' },
     run(2),
     mergeSha,
+    '재시도 대기',
   );
   assert.equal(retryFailure.recoveryBadge, undefined);
   assert.equal(retryFailure.stage, 'failed');

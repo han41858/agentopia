@@ -1394,20 +1394,8 @@ export function makeQuests(
         return { kind: 'waiting', stageLabel: '이슈 종료 대기' };
       if (state?.status === 'reopened') return;
 
-      // Selection can retain an earlier meaningful checkpoint when a queued
-      // trigger is cancelled before it writes one. Check the observed attempts
-      // separately so that only the last interruption can leave this badge.
-      const latest = automation
-        .filter(({ conclusion }) => conclusion !== 'skipped')
-        .sort((a, b) => b.id - a.id || b.run_attempt - a.run_attempt)[0];
-      const latestInterrupted =
-        latest &&
-        interrupted(latest) &&
-        !automationRunning &&
-        (!state ||
-          state.runId < latest.id ||
-          (state.runId === latest.id &&
-            (state.attempt ?? 1) <= latest.run_attempt));
+      // A cancelled parallel trigger cannot override the selected attempt.
+      const developmentInterrupted = interrupted(run);
       const currentCI =
         pull?.state === 'open' && !pull.merged_at ? ci : undefined;
       const ciPassed =
@@ -1423,7 +1411,10 @@ export function makeQuests(
           (Number.isFinite(ciStarted) && Number.isFinite(developmentStarted)
             ? developmentStarted > ciStarted
             : run.id > currentCI.id));
-      if (latestInterrupted || (interrupted(currentCI) && !developmentAfterCI))
+      if (
+        developmentInterrupted ||
+        (interrupted(currentCI) && !developmentAfterCI)
+      )
         return { kind: 'stopped', stageLabel: '취소됨' };
 
       if (recordedPull && ciPassed) {
@@ -1440,7 +1431,7 @@ export function makeQuests(
         )
           return { kind: 'waiting', stageLabel: '머지 대기' };
       }
-      if (state?.status === 'awaiting_preview' && !previewBadge)
+      if (state?.status === 'awaiting_preview' && recordedPull && !previewBadge)
         return { kind: 'waiting', stageLabel: '프리뷰 준비 중' };
       if (
         (recordedPull &&
@@ -1652,7 +1643,7 @@ export function makeQuests(
       recoveryBadge,
       issueRecoveryBadge: issueStop
         ? { ...issueStop, reason: issueStop.reason || reason }
-        : (transitionBadge ?? recoveryBadge ?? queuedBadge),
+        : (previewBadge ?? transitionBadge ?? recoveryBadge ?? queuedBadge),
       workActive,
       issueLeader,
       issueAutomationRun,
