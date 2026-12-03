@@ -1134,15 +1134,19 @@ export function makeQuests(
                 (state.attempt ?? 1) < run.run_attempt),
           )?.state
         : undefined;
-    const retryPull =
-      pendingRetry?.status === 'failed'
-        ? issuePulls.find(
-            (item) =>
-              item.state === 'open' &&
-              item.number === pendingRetry.pullNumber &&
-              item.head.sha === pendingRetry.head,
-          )
+    const interruptedRetry =
+      pendingRetry?.status === 'failed' ||
+      pendingRetry?.status === 'needs_human'
+        ? pendingRetry
         : undefined;
+    const retryPull = interruptedRetry
+      ? issuePulls.find(
+          (item) =>
+            item.state === 'open' &&
+            item.number === interruptedRetry.pullNumber &&
+            item.head.sha === interruptedRetry.head,
+        )
+      : undefined;
     const workPull =
       recordedPull ??
       (runPulls.length === 1
@@ -1319,6 +1323,24 @@ export function makeQuests(
       stage = 'returned';
       evidence = runSource(run);
     }
+    const currentCIReplacesStop =
+      issue.state === 'open' &&
+      !automationRunning &&
+      record &&
+      pull?.number === state?.pullNumber &&
+      pull?.state === 'open' &&
+      !pull.merged_at &&
+      ci &&
+      (state?.status === 'needs_human' || state?.status === 'failed') &&
+      (runStage(ci) === 'queued' || runStage(ci) === 'developing') &&
+      Date.parse(ci.created_at) > Date.parse(record.comment.updated_at);
+    if (currentCIReplacesStop && ci) {
+      stage = 'ci';
+      evidence = runSource(ci);
+      reason = undefined;
+      detail = undefined;
+    }
+
     const manuallyStopped =
       issue.state === 'open' &&
       issue.labels.some(({ name }) => name === 'ai:stop');
@@ -1338,17 +1360,19 @@ export function makeQuests(
         ? undefined
         : manuallyStopped
           ? { kind: 'stopped' as const, reason }
-          : (confirmedIntervention(
-              state,
-              outcome === 'failed' &&
-                !interrupted(run) &&
-                stage === 'failed' &&
-                !approvedForCompletion,
-              reason,
-            ) ??
-            (stage === 'attention'
-              ? (approvalRequired(run) ?? approvalRequired(ci))
-              : undefined));
+          : currentCIReplacesStop
+            ? undefined
+            : (confirmedIntervention(
+                state,
+                outcome === 'failed' &&
+                  !interrupted(run) &&
+                  stage === 'failed' &&
+                  !approvedForCompletion,
+                reason,
+              ) ??
+              (stage === 'attention'
+                ? (approvalRequired(run) ?? approvalRequired(ci))
+                : undefined));
     const queuedBadge: RecoveryBadge | undefined =
       stage === 'queued' && issue.state === 'open'
         ? {
@@ -1359,7 +1383,7 @@ export function makeQuests(
                   (prior) =>
                     prior.id < run.id && prior.conclusion === 'failure',
                 ) ||
-                pendingRetry?.status === 'failed')
+                interruptedRetry)
                 ? 'waiting'
                 : 'pending',
           }
@@ -1664,7 +1688,10 @@ export function makeQuests(
         fallbackReason && reason === fallbackReason ? true : undefined,
       detail,
       evidence,
-      automationStatus,
+      automationStatus:
+        currentCIReplacesStop && !manuallyStopped
+          ? undefined
+          : automationStatus,
       developer,
       reviewer,
       review,

@@ -2903,6 +2903,51 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
     moved.forges.map((forge) => forge.recoveryBadge),
     [undefined, undefined],
   );
+  const ciRetry = run(2, {
+    id: 300,
+    path: '.github/workflows/ci.yml',
+    head_branch: pull.head.ref,
+    pull_requests: [{ number: pull.number }],
+    created_at: '2026-11-19T10:01:00Z',
+    status: 'queued',
+  });
+  const queued = observe(linked, [previous, ciRetry], [recorded]);
+  assert.equal(queued.quest.stage, 'ci');
+  assert.equal(queued.quest.issueCIStatus, 'waiting');
+  assert.equal(queued.quest.issueRecoveryBadge, undefined);
+  assert.equal(queued.forges[0].ciQueued, true);
+  assert.equal(queued.forges[0].recoveryBadge, undefined);
+  assert.equal(queued.quest.automationStatus, undefined);
+
+  const running = observe(
+    linked,
+    [previous, { ...ciRetry, status: 'in_progress' }],
+    [recorded],
+  );
+  assert.equal(running.quest.issueLeader, 'active');
+  assert.equal(running.quest.issueRecoveryBadge, undefined);
+  assert.equal(running.forges[0].quality, 'ci');
+  assert.equal(running.forges[0].ciQueued, false);
+
+  for (const ci of [
+    { ...ciRetry, status: 'action_required' },
+    { ...ciRetry, created_at: stamp },
+    { ...ciRetry, head_sha: mergeSha },
+    { ...ciRetry, pull_requests: [{ number: sibling.number }] },
+  ]) {
+    assert.equal(
+      observe(linked, [previous, ci], [recorded]).quest.issueRecoveryBadge
+        ?.kind,
+      'stopped',
+    );
+  }
+  const manualStop = { ...issue(2), labels: [{ name: 'ai:stop' }] };
+  assert.equal(
+    observe(linked, [previous, ciRetry], [recorded], manualStop).quest
+      .issueRecoveryBadge?.kind,
+    'stopped',
+  );
+
   const withoutPullNumber = observe(linked, [previous], [checkpoint]);
   assert.deepEqual(withoutPullNumber.quest.issueRecoveryBadge, stopped);
   assert.deepEqual(
@@ -2951,6 +2996,13 @@ test('only a confirmed queued retry marks the issue and its last verified PR as 
     'waiting',
     'waiting',
   ]);
+  assert.deepEqual(
+    observe(
+      [{ ...failed, conclusion: 'success' }, pending],
+      [comment(2, 'needs_human', { pullNumber: pull.number })],
+    ),
+    ['queued', 'waiting', 'waiting'],
+  );
   assert.deepEqual(observe([pending], []), ['queued', 'pending', undefined]);
   assert.deepEqual(
     observe([failed, pending], [checkpoint], {
