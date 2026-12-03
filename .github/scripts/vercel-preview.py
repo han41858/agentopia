@@ -52,10 +52,16 @@ def eligible(repo, pull):
     return False
 
 
+class MissingVercelToken(RuntimeError):
+    pass
+
+
 def vercel(path, params, body=None):
     token = os.environ.get("VERCEL_TOKEN")
     if not token:
-        raise RuntimeError("Set the VERCEL_TOKEN Actions secret for labeled previews.")
+        raise MissingVercelToken(
+            "Missing VERCEL_TOKEN in the GitHub Actions vercel-preview environment."
+        )
     url = "https://api.vercel.com/" + path + "?" + urlencode({"teamId": TEAM, **params})
     request = Request(url, data=json.dumps(body).encode() if body else None,
                       headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
@@ -124,6 +130,10 @@ def main():
                        "--silent")
             else:
                 summary.append(f"PR #{number} · 대상 아님")
+        except MissingVercelToken as error:
+            summary.append(f"PR #{number} · `vercel-preview` 환경의 `VERCEL_TOKEN` 누락")
+            print(f"PR #{number}: {error}", file=sys.stderr)
+            failed = True
         except Exception as error:
             summary.append(f"PR #{number} · 처리 실패")
             print(f"PR #{number}: {error}", file=sys.stderr)

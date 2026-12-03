@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("preview", Path(__file__).with_name("vercel-preview.py"))
@@ -73,3 +74,22 @@ class PreviewTest(unittest.TestCase):
             gh.reset_mock()
             self.assertEqual(list(preview.requested_pulls(REPO, event)), [])
             gh.assert_not_called()
+
+    def test_missing_preview_token_is_reported_for_eligible_pr(self):
+        event = {"repository": {"full_name": REPO}, "issue": {"number": 1}}
+        self.pull["labels"] = [{"name": "preview"}]
+        with TemporaryDirectory() as tmp:
+            event_file = Path(tmp) / "event.json"
+            summary = Path(tmp) / "summary.md"
+            event_file.write_text(preview.json.dumps(event), encoding="utf-8")
+            with patch.dict(preview.os.environ, {
+                "GITHUB_EVENT_PATH": str(event_file),
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "VERCEL_TOKEN": "",
+            }), patch.object(preview, "related", return_value=[10]), patch.object(
+                preview, "github", return_value=preview.json.dumps(self.pull)
+            ) as gh:
+                self.assertEqual(preview.main(), 1)
+            self.assertIn("PR #10 · `vercel-preview` 환경의 `VERCEL_TOKEN` 누락",
+                          summary.read_text(encoding="utf-8"))
+            gh.assert_called_once_with(f"repos/{REPO}/pulls/10")
