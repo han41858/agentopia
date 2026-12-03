@@ -1146,6 +1146,9 @@ test.describe('왕국 테마', () => {
         const art = (metric: string) =>
           `.heritage-slot[data-metric="${metric}"] svg`;
         return {
+          accent: getComputedStyle(node)
+            .getPropertyValue('--kingdom-accent')
+            .trim(),
           roof: fills('.kingdom-crest .kingdom-roof'),
           roofShadow: fills('.kingdom-crest .kingdom-roof-shadow'),
           // 지붕 외의 금색 띠는 기존 색을 유지합니다.
@@ -1215,6 +1218,53 @@ test.describe('왕국 테마', () => {
           nodes.map((node) => getComputedStyle(node).fill),
         ),
     ).toEqual(palettes[1].monument);
+
+    await page.reload();
+    await settled(page);
+    const simpleMode = page.getByRole('button', { name: '간단 모드' });
+    if (!(await simpleMode.isVisible())) {
+      await page.locator('.header-bookmark').click();
+    }
+    await simpleMode.click();
+    await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+      'data-display-mode',
+      'simple',
+    );
+    await expect(
+      page.locator('.crest img[data-sprite="palace"]').first(),
+    ).not.toHaveAttribute('srcset', /.+/);
+
+    expect(palettes[0].accent).not.toBe(palettes[1].accent);
+    for (const [index, name] of ['alpha', 'noplaza'].entries()) {
+      const region = page.getByRole('region', { name, exact: true });
+      const palace = region.locator('img[data-sprite="palace"]');
+      const heritage = region.locator('.heritage-slot img');
+      const symbols = region.locator('img[srcset]');
+      await expect(palace).toHaveCount(1);
+      await expect(heritage).toHaveCount(4);
+      await expect(symbols).toHaveCount(5);
+
+      const accent = palettes[index].accent;
+      expect(accent).not.toBe('');
+      for (const image of [palace, ...(await heritage.all())]) {
+        await expect(image).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+        const svg = await image.evaluate(async (node) => {
+          if (!(node instanceof HTMLImageElement)) {
+            throw new Error('왕궁과 유산 기호는 이미지여야 합니다.');
+          }
+          await node.decode();
+          return decodeURIComponent(
+            node.currentSrc.slice(node.currentSrc.indexOf(',') + 1),
+          );
+        });
+        expect(svg).toContain(
+          `fill: color-mix(in oklch, #294455 40%, ${accent});`,
+        );
+        expect(svg).toContain(
+          `stroke: color-mix(in oklch, #9cbbc9 55%, ${accent});`,
+        );
+      }
+    }
   });
 
   test('간단 모드는 기존 등급별 유산 아이콘을 유지한다', async ({ page }) => {
