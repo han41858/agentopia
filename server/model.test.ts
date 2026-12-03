@@ -13,6 +13,7 @@ import {
 } from './model.ts';
 import type { Comment, Issue, Pull, Report, Run } from './model.ts';
 import { githubResponse } from './github.ts';
+import { failedReportSnapshot, reportSnapshot } from '../src/snapshot.ts';
 import { facilityKind, isCurrentFacility } from '../src/facility-kind.ts';
 
 const commitTrail = repositoryRegion('han41858/commit-trail');
@@ -38,7 +39,8 @@ const run = (number: number, overrides: Partial<Run> = {}): Run => ({
   html_url: `https://github.com/han41858/commit-trail/actions/runs/${number + 100}`,
   head_sha: sha,
   head_branch: 'dev',
-  event: 'issues',
+  event:
+    overrides.path === '.github/workflows/ci.yml' ? 'pull_request' : 'issues',
   created_at: stamp,
   updated_at: stamp,
   pull_requests: [],
@@ -164,7 +166,11 @@ test('Actions history sorts mixed runs before limiting the issue and PR lists', 
       run_started_at: `2026-11-19T${time}Z`,
       ...overrides,
     });
-  const currentCI = ci(103, '01:23:05', { conclusion: 'failure' });
+  const currentCI = ci(103, '01:23:05', {
+    conclusion: 'failure',
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+  });
   const laterInMinute = ci(104, '01:23:45', {
     status: 'in_progress',
     conclusion: null,
@@ -424,7 +430,7 @@ test('the issue party leader moves only during current CI and rests after CI pas
   ]);
   assert.deepEqual(
     observe({ ...completedCI, conclusion: 'skipped' }, finishedDevelopment),
-    ['finished', 'resting'],
+    ['waiting', 'resting'],
   );
 });
 
@@ -902,7 +908,11 @@ test('review failure keeps its history while only the linked current CI controls
   for (const unrelated of [
     { ...ci, pull_requests: [{ number: 99 }] },
     { ...ci, head_sha: mergeSha },
-    { ...ci, path: '.github/workflows/preview.yml' },
+    {
+      ...ci,
+      path: '.github/workflows/preview.yml',
+      event: 'workflow_dispatch',
+    },
   ]) {
     assert.deepEqual(observe(unrelated), [undefined, 'resting']);
   }
@@ -3293,6 +3303,111 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     forge('needs_human', { reason: '자동 수정 한도 도달' }).recoveryBadge,
     { kind: 'stopped', reason: '자동 수정 한도 도달' },
   );
+});
+
+test('partial and failed reports retain the last verified stage without active actors', () => {
+  const links = new Map();
+  const check = run(2, {
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+    head_branch: pull.head.ref,
+  });
+  const quests = makeQuests(
+    commitTrail,
+    [issue(2)],
+    [pull],
+    [check],
+    [],
+    new Map(),
+    [],
+    links,
+  );
+  const forges = makeForges(commitTrail, [pull], [check], links, quests);
+  const report: Report = {
+    quests,
+    forges,
+    updatedAt: stamp,
+    releases: [],
+    warnings: [],
+  };
+  const first = reportSnapshot(report);
+  const failed = failedReportSnapshot(first).report!;
+  assert.equal(failed.quests[0].stage, first.report?.quests[0].stage);
+  assert.equal(failed.quests[0].issueRecoveryBadge?.kind, 'unverified');
+  assert.equal(failed.quests[0].issueCIStatus, undefined);
+  assert.equal(failed.forges?.[0].quality, undefined);
+  assert.equal(failed.forges?.[0].lastConfirmedAt, stamp);
+  const partial = {
+    ...report,
+    updatedAt: '2026-11-19T11:00:00Z',
+    unverified: { issues: [2], pulls: [pull.number] },
+  };
+  const second = reportSnapshot(partial, { report: failed });
+  assert.equal(second.report?.quests[0].lastConfirmedAt, stamp);
+  assert.equal(second.report?.forges?.[0].recoveryBadge?.kind, 'unverified');
+  const restored = reportSnapshot(
+    { ...report, updatedAt: partial.updatedAt },
+    second,
+  ).report!;
+  assert.equal(restored.quests[0].issueRecoveryBadge, undefined);
+  assert.equal(restored.quests[0].lastConfirmedAt, partial.updatedAt);
+  assert.equal(restored.forges?.[0].quality, 'ci');
+});
+
+test('PR checks accept differently named workflows only on a current push or PR head', () => {
+  const check = run(2, {
+    path: '.github/workflows/verify.yml',
+    head_branch: pull.head.ref,
+    event: 'push',
+  });
+  const find = (...runs: Run[]) =>
+    indexPulls(commitTrail, [pull], runs, new Map()).get(pull.number)?.ci;
+  assert.equal(find(check), check);
+  assert.equal(find({ ...check, head_sha: mergeSha }), undefined);
+  assert.equal(find({ ...check, event: 'schedule' }), undefined);
+  assert.equal(
+    find({ ...check, path: '.github/workflows/ai-completion.yml' }),
+    undefined,
+  );
+  const retry = { ...check, run_attempt: 2, status: 'queued' };
+  assert.equal(find(check, retry), retry);
+});
+
+test('successful preview requests cannot hide running or failing current checks', () => {
+  const preview = run(2, {
+    id: 120,
+    path: '.github/workflows/vercel-preview-request.yml',
+    event: 'pull_request',
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const check = { ...preview, id: 110, path: '.github/workflows/test.yml' };
+  function observe(checks: Run[]) {
+    const runs = [preview, ...checks];
+    const [quest] = makeQuests(
+      commitTrail,
+      [issue(2)],
+      [pull],
+      runs,
+      [],
+      new Map(),
+      [],
+    );
+    const [forge] = makeForges(commitTrail, [pull], runs, new Map(), [quest]);
+    return [quest.issueCIStatus, quest.stage, forge.stage];
+  }
+  assert.deepEqual(
+    observe([{ ...check, status: 'in_progress', conclusion: null }]),
+    ['running', 'ci', 'ci'],
+  );
+  const failure = { ...check, conclusion: 'failure' };
+  assert.deepEqual(observe([failure]), ['finished', 'failed', 'failed']);
+  assert.deepEqual(observe([failure, { ...check, run_attempt: 2 }]), [
+    'passed',
+    'idle',
+    'idle',
+  ]);
 });
 
 test('pull index keeps fork refs independent and retains CI history across head changes', () => {

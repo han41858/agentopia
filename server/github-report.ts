@@ -72,6 +72,8 @@ export async function getReport(
 ): Promise<Report> {
   const get = client(region, token, force);
   const warnings = new Set<string>();
+  const unverifiedIssues = new Set<number>();
+  const unverifiedPulls = new Set<number>();
   async function optional<T>(label: string, load: Promise<T>, fallback: T) {
     try {
       return await load;
@@ -272,6 +274,7 @@ export async function getReport(
       if (!issues.has(child.number)) issues.set(child.number, child);
     }
   });
+  for (const number of missing.slice(12)) unverifiedIssues.add(number);
   const issueTasks = missing.slice(0, 12).map(async (number) => {
     const issue = await optional(
       '연결 Issue',
@@ -279,6 +282,7 @@ export async function getReport(
       null,
     );
     if (issue && !issue.pull_request) issues.set(issue.number, issue);
+    if (!issue) unverifiedIssues.add(number);
   });
   const [, , comments] = await Promise.all([
     Promise.all(subIssueTasks),
@@ -295,6 +299,9 @@ export async function getReport(
         ? [{ number, run }]
         : [],
   );
+  for (const { number } of missingCheckpoints.slice(8))
+    unverifiedIssues.add(number);
+  if (missingCheckpoints.length > 8) warnings.add('이전 AI 상태 기록 일부');
   const targeted = await Promise.all(
     missingCheckpoints.slice(0, 8).map(async ({ number, run }) => {
       const recent = await optional(
@@ -302,9 +309,10 @@ export async function getReport(
         get<Comment[]>(
           `/issues/${number}/comments?per_page=100&since=${encodeURIComponent(run.created_at)}`,
         ),
-        [],
+        undefined,
       );
-      return recent.filter((entry) => {
+      if (!recent) unverifiedIssues.add(number);
+      return (recent ?? []).filter((entry) => {
         const state = readState(entry, region);
         return state && state.issue === number && stateMatchesRun(state, run);
       });
@@ -323,49 +331,50 @@ export async function getReport(
         : [],
     ),
   );
+  const previewCandidates = pulls.filter(
+    (pull) =>
+      pull.state === 'open' &&
+      pull.draft &&
+      /^[a-f0-9]{40}$/.test(pull.head.sha) &&
+      awaitingPreviews.get(pull.number) === pull.head.sha &&
+      comments.some((comment) => previewApprovalUrl(comment, pull, region)),
+  );
+  for (const { number } of previewCandidates.slice(4))
+    unverifiedPulls.add(number);
   await Promise.all(
-    pulls
-      .filter(
-        (pull) =>
-          pull.state === 'open' &&
-          pull.draft &&
-          /^[a-f0-9]{40}$/.test(pull.head.sha) &&
-          awaitingPreviews.get(pull.number) === pull.head.sha &&
-          comments.some((comment) => previewApprovalUrl(comment, pull, region)),
-      )
-      .slice(0, 4)
-      .map(async (pull) => {
-        const result = await optional(
-          'Vercel 프리뷰 검사',
-          get<{
-            check_runs: {
-              head_sha: string;
-              conclusion: string | null;
-              app?: { slug: string };
-            }[];
-          }>(
-            `/commits/${pull.head.sha}/check-runs?check_name=Vercel%20Preview&filter=latest&per_page=30`,
-            undefined,
-            45_000,
-          ),
+    previewCandidates.slice(0, 4).map(async (pull) => {
+      const result = await optional(
+        'Vercel 프리뷰 검사',
+        get<{
+          check_runs: {
+            head_sha: string;
+            conclusion: string | null;
+            app?: { slug: string };
+          }[];
+        }>(
+          `/commits/${pull.head.sha}/check-runs?check_name=Vercel%20Preview&filter=latest&per_page=30`,
           undefined,
-        );
-        const checks = result?.check_runs.filter(
-          (check) =>
-            check.head_sha === pull.head.sha &&
-            check.app?.slug === 'github-actions',
-        );
-        if (
-          checks?.length &&
-          checks.every(({ conclusion }) => conclusion === 'success')
-        ) {
-          const prior = pullLinks.get(pull.number) ?? { issues: [] };
-          pullLinks.set(pull.number, {
-            ...prior,
-            previewReadyHead: pull.head.sha,
-          });
-        }
-      }),
+          45_000,
+        ),
+        undefined,
+      );
+      if (!result) unverifiedPulls.add(pull.number);
+      const checks = result?.check_runs.filter(
+        (check) =>
+          check.head_sha === pull.head.sha &&
+          check.app?.slug === 'github-actions',
+      );
+      if (
+        checks?.length &&
+        checks.every(({ conclusion }) => conclusion === 'success')
+      ) {
+        const prior = pullLinks.get(pull.number) ?? { issues: [] };
+        pullLinks.set(pull.number, {
+          ...prior,
+          previewReadyHead: pull.head.sha,
+        });
+      }
+    }),
   );
   // Current-work lookups do not need publication history until attribution.
   const [releasePage, tagResult] = await Promise.all([history, tagsTask]);
@@ -430,6 +439,41 @@ export async function getReport(
     !warnings.has('Actions'),
   );
   const forges = makeForges(region, pulls, runs, pullLinks, quests, index);
+  for (const [number, entry] of index) {
+    if (entry.issues.some((issue) => unverifiedIssues.has(issue)))
+      unverifiedPulls.add(number);
+  }
+  for (const quest of quests) {
+    if (quest.pulls.some(({ number }) => unverifiedPulls.has(number)))
+      unverifiedIssues.add(quest.number);
+  }
+  if (
+    ['Actions', 'PR', '열린 PR', 'AI 상태 기록', 'PR 이슈 연결 및 리뷰'].some(
+      (warning) => warnings.has(warning),
+    )
+  ) {
+    for (const issue of issues.values()) {
+      if (
+        automation.has(issue.number) ||
+        issue.labels.some(
+          ({ name }) => name === 'ai:develop' || name === 'ai:develop:claude',
+        )
+      )
+        unverifiedIssues.add(issue.number);
+    }
+    for (const forge of forges) {
+      if (
+        forge.automationParticipated ||
+        forge.ciParticipated ||
+        forge.issues?.some((number) => unverifiedIssues.has(number))
+      )
+        unverifiedPulls.add(forge.number);
+    }
+  }
+  const unverified =
+    unverifiedIssues.size || unverifiedPulls.size
+      ? { issues: [...unverifiedIssues], pulls: [...unverifiedPulls] }
+      : undefined;
   return {
     quests: quests.map((quest) => ({
       ...quest,
@@ -467,6 +511,7 @@ export async function getReport(
     tagsPartial: tagResult?.partial,
     updatedAt: new Date().toISOString(),
     warnings: [...warnings].sort(),
+    unverified,
   };
 }
 

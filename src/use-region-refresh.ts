@@ -6,6 +6,7 @@ import { nextRefreshInterval, refreshDue } from './refresh.ts';
 import { RequestError, request } from './request.ts';
 import {
   activeStages,
+  failedReportSnapshot,
   partyStates,
   reportForges,
   reportSnapshot,
@@ -223,7 +224,9 @@ export function useRegionRefresh({
         setSnapshots((current) => ({
           ...current,
           [slug]: {
-            ...(denied ? { accessDenied: true } : current[slug]),
+            ...(denied
+              ? { accessDenied: true }
+              : failedReportSnapshot(current[slug])),
             error: (error as Error).message,
             httpStatus:
               error instanceof RequestError ? error.status : undefined,
