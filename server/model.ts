@@ -134,6 +134,7 @@ export type Quest = {
   activity?: ActivityProfile;
   reopened?: boolean;
   workPull?: number;
+  currentWorkPull?: number;
   recoveryBadge?: RecoveryBadge;
   issueRecoveryBadge?: RecoveryBadge;
   workReviewer?: Agent;
@@ -170,6 +171,7 @@ export type PullQuest = Source & {
   ciQueued?: boolean;
   ciParticipated?: boolean;
   automationParticipated?: boolean;
+  automationActive?: boolean;
   workActive?: boolean;
   reason?: string;
   activity?: ActivityProfile;
@@ -302,6 +304,15 @@ const automationStages: Record<string, Stage> = {
   needs_human: 'attention',
   failed: 'failed',
 };
+
+function completionWorkflow(run: Run) {
+  return run.path.split('@')[0] === '.github/workflows/ai-completion.yml';
+}
+
+function completionIssue(run: Run) {
+  const match = /^AI completion for Issue #([1-9]\d*)$/.exec(run.display_title);
+  return match ? Number(match[1]) : undefined;
+}
 
 export function runIssue(run: Run) {
   if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
@@ -854,9 +865,15 @@ export function makeForges(
 ): PullQuest[] {
   const work = new Map<number, Quest[]>();
   const automationPulls = new Set<number>();
+  const currentWork = new Map<number, Quest[]>();
   for (const quest of quests) {
     for (const number of quest.automationPulls ?? [])
       automationPulls.add(number);
+    if (quest.currentWorkPull !== undefined) {
+      const current = currentWork.get(quest.currentWorkPull) ?? [];
+      current.push(quest);
+      currentWork.set(quest.currentWorkPull, current);
+    }
     if (quest.workPull === undefined) continue;
     const current = work.get(quest.workPull) ?? [];
     current.push(quest);
@@ -876,10 +893,16 @@ export function makeForges(
       const cancelled = pull.state === 'closed' && !pull.merged_at;
       const relatedWork =
         pull.merged_at || cancelled ? [] : (work.get(pull.number) ?? []);
+      const currentQuests = currentWork.get(pull.number) ?? [];
+      const automationActive = currentQuests.some(
+        (quest) => quest.issueAutomationRun,
+      );
       const recoveryBadge =
         cancelled || pull.merged_at
           ? undefined
-          : (relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
+          : (currentQuests.find((quest) => quest.issueRecoveryBadge)
+              ?.issueRecoveryBadge ??
+            relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
             approvalRequired(ci));
       const workers = new Map<Agent, Adventurer>();
       for (const quest of relatedWork) {
@@ -966,6 +989,7 @@ export function makeForges(
               (ci && `CI · ${ci.conclusion ?? ci.status}`))
             : undefined,
         recoveryBadge,
+        automationActive: automationActive || undefined,
         workActive: relatedWork.some((quest) => quest.workActive) || undefined,
         ciQueued:
           (quality === 'ci' || recoveryBadge?.kind === 'checking') &&
@@ -1091,6 +1115,7 @@ export function makeQuests(
       .map(({ number }) => number),
   );
   const byIssue = selectIssueAutomation(region, runs, comments);
+  const completions = runs.filter(completionWorkflow);
 
   const pullsByIssue = new Map<number, Pull[]>();
   for (const pull of pulls) {
@@ -1275,6 +1300,36 @@ export function makeQuests(
     const review = state?.reviews?.findLast(
       (item) => item.head === (pull?.head.sha ?? state.head),
     )?.result?.status;
+    const latestCompletion = completions
+      .filter((candidate) => {
+        if (
+          (run && candidate.id < run.id) ||
+          (state && candidate.id < state.runId) ||
+          (checkpointPull?.state === 'open' && !recordedPull)
+        )
+          return false;
+        const target = completionIssue(candidate);
+        if (target !== undefined && target !== issue.number) return false;
+        if (candidate.pull_requests.length)
+          return (
+            recordedPull &&
+            candidate.head_sha === recordedPull.head.sha &&
+            candidate.pull_requests.some(
+              ({ number }) => number === recordedPull.number,
+            )
+          );
+        return target === issue.number;
+      })
+      .reduce<Run | undefined>(
+        (latest, candidate) =>
+          !latest ||
+          candidate.id > latest.id ||
+          (candidate.id === latest.id &&
+            candidate.run_attempt > latest.run_attempt)
+            ? candidate
+            : latest,
+        undefined,
+      );
     const approvedForCompletion =
       matchingRun &&
       state?.status === 'ready' &&
@@ -1385,24 +1440,53 @@ export function makeQuests(
       detail = undefined;
     }
 
+    const completion =
+      issue.state === 'open' &&
+      !manuallyStopped &&
+      !victory &&
+      state?.status !== 'reopened'
+        ? (latestCompletion ??
+          (approvedForCompletion || (matchingRun && state?.status === 'merging')
+            ? run
+            : undefined))
+        : undefined;
+    const completing = completion?.status === 'in_progress';
+    const completionFailed =
+      completion?.status === 'completed' &&
+      completion.conclusion === 'failure' &&
+      (completion === latestCompletion || ci?.conclusion === 'success');
     const issueStop =
       issue.state !== 'open'
         ? undefined
         : manuallyStopped
           ? { kind: 'stopped' as const, reason }
-          : currentCIReplacesStop
+          : completing
             ? undefined
-            : (confirmedIntervention(
-                state,
-                outcome === 'failed' &&
-                  !interrupted(run) &&
-                  stage === 'failed' &&
-                  !approvedForCompletion,
-                reason,
-              ) ??
-              (stage === 'attention'
-                ? (approvalRequired(run) ?? approvalRequired(ci))
-                : undefined));
+            : completionFailed
+              ? {
+                  kind: 'stopped' as const,
+                  stageLabel: '완료 단계 실패',
+                  reason: 'AI completion 실행이 실패했습니다.',
+                }
+              : currentCIReplacesStop
+                ? undefined
+                : (confirmedIntervention(
+                    state,
+                    outcome === 'failed' &&
+                      !interrupted(run) &&
+                      stage === 'failed' &&
+                      !approvedForCompletion,
+                    reason,
+                  ) ??
+                  (stage === 'attention'
+                    ? (approvalRequired(run) ?? approvalRequired(ci))
+                    : undefined));
+    if (completing || completionFailed) {
+      stage = completing ? 'merging' : 'attention';
+      evidence = runSource(completion!);
+      reason = issueStop?.reason;
+      detail = undefined;
+    }
     const queuedBadge: RecoveryBadge | undefined =
       stage === 'queued' && issue.state === 'open'
         ? {
@@ -1443,7 +1527,7 @@ export function makeQuests(
       ({ name }) => name === 'ai:develop',
     );
     const transitionBadge = ((): RecoveryBadge | undefined => {
-      if (issue.state !== 'open' || issueStop) return;
+      if (issue.state !== 'open' || issueStop || completing) return;
       if (reviewAfterCIStop)
         return { kind: 'waiting', stageLabel: '리뷰 대기' };
       if (victory && !automationRunning)
@@ -1518,8 +1602,9 @@ export function makeQuests(
       )
         return { kind: 'pending', stageLabel: '실행 요청됨' };
     })();
-    const recoveryBadge =
-      recordedPull && issue.state === 'open'
+    const recoveryBadge = completing
+      ? undefined
+      : recordedPull && issue.state === 'open'
         ? (issueStop ??
           previewBadge ??
           pullRecoveryBadge(state, recordedPull, ci, run) ??
@@ -1659,6 +1744,7 @@ export function makeQuests(
     };
 
     const workActive =
+      completing ||
       (automationRunning &&
         ['developing', 'reviewing', 'revising', 'merging'].includes(stage)) ||
       undefined;
@@ -1673,15 +1759,17 @@ export function makeQuests(
           )
         : [...adventurers.values()];
     const issueAutomationRun =
-      workActive &&
-      run &&
-      !issueStop &&
-      issueCIStatus !== 'running' &&
-      !visibleAdventurers.some(({ active, fallen }) => active && !fallen)
-        ? { ...runSource(run), label: '자동화 실행 중' }
-        : undefined;
+      completing && completion
+        ? { ...runSource(completion), label: '완료 단계 실행 중' }
+        : workActive &&
+            run &&
+            !issueStop &&
+            issueCIStatus !== 'running' &&
+            !visibleAdventurers.some(({ active, fallen }) => active && !fallen)
+          ? { ...runSource(run), label: '자동화 실행 중' }
+          : undefined;
     const issueLeader =
-      issue.state !== 'open' || !actionsParticipated
+      issue.state !== 'open' || (!actionsParticipated && !latestCompletion)
         ? undefined
         : (pull?.state === 'open' && issueCIStatus === 'running') ||
             issueAutomationRun
@@ -1711,10 +1799,16 @@ export function makeQuests(
         (matchingRun || recoveryBadge) && issue.state === 'open'
           ? workPull?.number
           : undefined,
+      currentWorkPull:
+        issue.state === 'open'
+          ? (recordedPull ?? retryPull)?.number
+          : undefined,
       recoveryBadge,
-      issueRecoveryBadge: issueStop
-        ? { ...issueStop, reason: issueStop.reason || reason }
-        : (previewBadge ?? transitionBadge ?? recoveryBadge ?? queuedBadge),
+      issueRecoveryBadge: completing
+        ? undefined
+        : issueStop
+          ? { ...issueStop, reason: issueStop.reason || reason }
+          : (previewBadge ?? transitionBadge ?? recoveryBadge ?? queuedBadge),
       workActive,
       issueLeader,
       issueAutomationRun,
@@ -1758,7 +1852,12 @@ export function makeQuests(
             : item.state,
       })),
       runs: latestWorkflowRuns(
-        [...automation, ...(ci ? [ci] : []), ...earlierCI].map(runSource),
+        [
+          ...automation,
+          ...(latestCompletion ? [latestCompletion] : []),
+          ...(ci ? [ci] : []),
+          ...earlierCI,
+        ].map(runSource),
       ),
     };
     return withPublishedRelease(quest, releases);

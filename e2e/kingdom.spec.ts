@@ -898,6 +898,17 @@ for (const viewport of ['desktop', 'mobile']) {
       await route.fulfill({
         json: {
           ...alphaReport,
+          forges: alphaReport.forges!.map((pull) =>
+            pull.number === 11
+              ? {
+                  ...pull,
+                  stage: 'merging',
+                  automationActive: true,
+                  adventurers: [],
+                  quality: undefined,
+                }
+              : pull,
+          ),
           quests: alphaReport.quests.map((quest) => {
             if (quest.number === 1)
               return {
@@ -934,6 +945,11 @@ for (const viewport of ['desktop', 'mobile']) {
         'data-display-mode',
         mode,
       );
+      await expect(
+        page.getByRole('button', {
+          name: /^PR #11 · .*GitHub Actions · 자동화 실행 중/,
+        }),
+      ).toBeVisible();
       for (const [number, kind, label, icon] of [
         [1, 'waiting', '머지 대기', /pause/],
         [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
