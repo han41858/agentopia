@@ -1393,6 +1393,66 @@ test('forges represent many-to-many links and activate only the uniquely matched
   );
 });
 
+test('PR commit coauthors and submitted reviewers merge into resting party members', () => {
+  const pulls = [
+    { ...pull, number: 20, state: 'open' },
+    { ...pull, number: 21, state: 'open' },
+    { ...pull, number: 22, state: 'open' },
+    { ...pull, number: 23, state: 'closed' },
+  ];
+  const forges = makeForges(
+    commitTrail,
+    pulls,
+    [],
+    new Map([
+      [
+        20,
+        {
+          issues: [],
+          commitCoauthors: ['claude', 'claude'],
+          reviewParticipants: ['codex'],
+        },
+      ],
+      [
+        21,
+        {
+          issues: [],
+          commitCoauthors: ['codex'],
+          reviewParticipants: ['claude'],
+        },
+      ],
+      [
+        22,
+        {
+          issues: [],
+          commitCoauthors: ['claude'],
+          reviewParticipants: ['claude', 'claude'],
+        },
+      ],
+      [23, { issues: [], commitCoauthors: ['codex'] }],
+    ]),
+  );
+  assert.deepEqual(
+    forges.map(({ stage }) => stage),
+    ['idle', 'idle', 'idle', 'idle'],
+  );
+  assert.deepEqual(
+    forges.map(({ adventurers }) => adventurers),
+    [
+      [
+        { agent: 'claude', roles: ['develop'] },
+        { agent: 'codex', roles: ['review'] },
+      ],
+      [
+        { agent: 'codex', roles: ['develop'] },
+        { agent: 'claude', roles: ['review'] },
+      ],
+      [{ agent: 'claude', roles: ['develop', 'review'] }],
+      [],
+    ],
+  );
+});
+
 test('completed reviews keep resting reviewers on the reviewed PR and its issues', () => {
   const links = new Map([
     [20, { issues: [2], reviewParticipants: ['claude' as const] }],

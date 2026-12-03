@@ -2,7 +2,12 @@ import { latestOpinion, reviewOpinion } from './activity.ts';
 import type { PullActivity } from './activity.ts';
 import { linkedPullIssues, pullActor } from './model.ts';
 import type { Pull, PullLinks, Region } from './model.ts';
-import { GitHubError, githubGraphql } from './github-client.ts';
+import {
+  GitHubError,
+  githubGraphqlResult,
+  requireGraphqlData,
+} from './github-client.ts';
+import { commitCoauthors } from './commit-coauthors.ts';
 
 export type Login = { login: string; __typename?: string };
 
@@ -36,6 +41,20 @@ export type NativePull = {
     }[];
   };
 };
+
+type Nodes<T> = { nodes?: (T | null)[] | null };
+
+type ActivitySample = {
+  commits?: Nodes<{
+    commit?: { oid?: string; message?: string } | null;
+  }> | null;
+  comments?: Nodes<{ author: Login | null }> | null;
+  reviews?: Nodes<{ author: Login | null }> | null;
+};
+
+function presentNodes<T>(connection: Nodes<T> | null | undefined) {
+  return (connection?.nodes ?? []).filter((node): node is T => node != null);
+}
 
 export async function nativePullLinks(
   region: Region,
@@ -94,52 +113,56 @@ export async function nativePullLinks(
     ${
       samples
         ? `fragment ActivitySample on PullRequest {
-      commits(first: 35) { nodes { commit { oid } } }
+      commits(first: 35) { nodes { commit { oid message } } }
       comments(last: 25) { nodes { author { login } } }
       reviews(last: 25, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login __typename } } }
     }`
         : ''
     }`;
-  const data = await githubGraphql<{
-    repository?: Partial<
-      Record<
-        `sample${number}`,
-        Partial<Pick<NativePull, 'commits' | 'comments' | 'reviews'>>
-      >
-    > & {
-      pullRequests: { nodes: NativePull[] };
-      merged?: { nodes: NativePull[] };
-      issues?: {
-        nodes: {
-          number: number;
-          timelineItems: { nodes: { __typename: string }[] };
-        }[];
-      };
-    };
-  }>(query, { owner, name }, token);
-  if (!data.repository) throw new GitHubError(404);
-  const nodes = [
-    ...data.repository.pullRequests.nodes,
-    ...(data.repository.merged?.nodes ?? []),
-  ];
-
-  const headByNumber = new Map(
-    pulls.map((pull) => [pull.number, pull.head.sha]),
+  const result = await githubGraphqlResult<{
+    repository?:
+      | (Partial<Record<`sample${number}`, ActivitySample | null>> & {
+          pullRequests?: Nodes<NativePull> | null;
+          merged?: Nodes<NativePull> | null;
+          issues?: Nodes<{
+            number: number;
+            timelineItems?: Nodes<{ __typename: string }> | null;
+          }> | null;
+        })
+      | null;
+  }>(query, { owner, name }, token, 'pull-activity');
+  // Only this operation uses independent fields from a partial response.
+  const { repository } = result.data?.repository
+    ? result.data
+    : requireGraphqlData(result);
+  if (!repository) throw new GitHubError(404);
+  const activityByNumber = new Map(
+    [
+      ...presentNodes(repository.pullRequests),
+      ...presentNodes(repository.merged),
+    ].map((pull) => [pull.number, pull] as const),
   );
+  const sampled = new Set(candidates.map(({ number }) => number));
   const links = new Map<number, PullLinks>();
-  for (const pull of nodes) {
-    if (!headByNumber.has(pull.number)) continue;
-    const issues = pull.closingIssuesReferences.nodes
+  for (const { number, state, head } of pulls) {
+    const pull = activityByNumber.get(number);
+    const sample = sampled.has(number)
+      ? repository[`sample${number}`]
+      : undefined;
+    if (!pull && !sample) continue;
+    const issues = presentNodes(pull?.closingIssuesReferences)
       .filter(
-        (issue) => issue.repository.nameWithOwner.toLowerCase() === region.slug,
+        (issue) =>
+          issue.repository?.nameWithOwner?.toLowerCase() === region.slug,
       )
       .map(({ number }) => number);
-    const latest = pull.latestReviews.nodes
+    const submitted = presentNodes(pull?.latestReviews).filter(
+      (entry) => entry.submittedAt,
+    );
+    const latest = submitted
       .filter(
         (review) =>
-          review.submittedAt &&
-          review.state !== 'DISMISSED' &&
-          review.commit?.oid === headByNumber.get(pull.number),
+          review.state !== 'DISMISSED' && review.commit?.oid === head.sha,
       )
       .sort((a, b) =>
         (b.submittedAt ?? '').localeCompare(a.submittedAt ?? ''),
@@ -148,22 +171,26 @@ export async function nativePullLinks(
       latest?.author?.login,
       latest?.author?.__typename,
     );
-    const sample = data.repository[`sample${pull.number}`];
-    const commenters = sample?.comments?.nodes ?? [];
-    const reviewers = sample?.reviews?.nodes ?? [];
-    const opinions = pull.latestOpinionatedReviews?.nodes ?? [];
+    const commits = presentNodes(sample?.commits);
+    const commenters = presentNodes(sample?.comments);
+    // The sample query filters out unsubmitted review states.
+    const reviewers = presentNodes(sample?.reviews);
+    const opinions = presentNodes(pull?.latestOpinionatedReviews);
+    const counts = {
+      commits: pull?.commits?.totalCount,
+      comments: pull?.comments?.totalCount,
+      reviews: pull?.reviews?.totalCount,
+    };
     const activity: PullActivity = {
-      shas: sample?.commits?.nodes?.map(({ commit }) => commit.oid) ?? [],
-      commits: pull.commits?.totalCount,
-      comments: pull.comments?.totalCount,
-      reviews: pull.reviews?.totalCount,
+      shas: commits.flatMap(({ commit }) => (commit?.oid ? [commit.oid] : [])),
+      ...counts,
       people: [
-        pull.author?.login,
+        pull?.author?.login,
         ...[...commenters, ...reviewers].map(({ author }) => author?.login),
       ].filter((login): login is string => Boolean(login)),
       complete:
-        pull.comments?.totalCount === commenters.length &&
-        pull.reviews?.totalCount === reviewers.length,
+        counts.comments === commenters.length &&
+        counts.reviews === reviewers.length,
       opinion: latestOpinion(
         opinions.flatMap(({ state, submittedAt }) => {
           const opinion = reviewOpinion(state, submittedAt);
@@ -171,22 +198,19 @@ export async function nativePullLinks(
         }),
       ),
     };
-    links.set(pull.number, {
+    links.set(number, {
       issues,
       activity,
-      activities: {
-        commits: pull.commits?.totalCount,
-        comments: pull.comments?.totalCount,
-        reviews: pull.reviews?.totalCount,
-      },
+      activities: counts,
+      commitCoauthors:
+        state === 'open'
+          ? commitCoauthors(commits.map(({ commit }) => commit?.message))
+          : undefined,
       reviewer,
-      review: reviewer ? latest.state : undefined,
+      review: reviewer ? latest?.state : undefined,
       reviewParticipants: [
         ...new Set(
-          [
-            ...reviewers,
-            ...pull.latestReviews.nodes.filter((entry) => entry.submittedAt),
-          ].flatMap(({ author }) => {
+          [...reviewers, ...submitted].flatMap(({ author }) => {
             const agent = pullActor(author?.login, author?.__typename);
             return agent ? [agent] : [];
           }),
@@ -195,12 +219,12 @@ export async function nativePullLinks(
     });
   }
   const reopened = new Set(
-    (data.repository.issues?.nodes ?? [])
+    presentNodes(repository.issues)
       .filter(
         ({ timelineItems }) =>
-          timelineItems.nodes[0]?.__typename === 'ReopenedEvent',
+          timelineItems?.nodes?.[0]?.__typename === 'ReopenedEvent',
       )
       .map(({ number }) => number),
   );
-  return { links, reopened };
+  return { links, reopened, partial: Boolean(result.errors?.length) };
 }

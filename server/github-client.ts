@@ -171,7 +171,7 @@ async function fetchGraphqlResult<T>(
   return (await response.json()) as GraphqlResult<T>;
 }
 
-function requireGraphqlData<T>(body: GraphqlResult<T>) {
+export function requireGraphqlData<T>(body: GraphqlResult<T>) {
   if (body.errors?.length)
     throw new GitHubError(
       body.errors.some(({ type }) => type === 'NOT_FOUND') ? 404 : 403,

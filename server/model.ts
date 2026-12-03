@@ -171,6 +171,7 @@ export type PullQuest = Source & {
 };
 
 export type PullLinks = {
+  commitCoauthors?: Agent[];
   reviewParticipants?: Agent[];
   activity?: PullActivity;
   issues: number[];
@@ -856,6 +857,13 @@ export function makeForges(
               !previous?.active &&
               Boolean(member.fallen || previous?.fallen),
           });
+        }
+      }
+      if (pull.state === 'open') {
+        for (const agent of review?.commitCoauthors ?? []) {
+          const member: Adventurer = workers.get(agent) ?? { agent, roles: [] };
+          if (!member.roles.includes('develop')) member.roles.push('develop');
+          workers.set(agent, member);
         }
       }
       for (const agent of review?.reviewParticipants ??
