@@ -958,6 +958,17 @@ async function main() {
       throw new Stop(
         'AI 환경의 게시 토큰과 모델 변수를 설정한 뒤 다시 실행하세요.',
       );
+    // Check the same credential used for publishing before spending a model
+    // session or reserving any GitHub write. This only verifies read access.
+    try {
+      await repo(`/git/ref/heads/${base}`, { publish: true });
+    } catch (error) {
+      if (![401, 403, 404].includes(error.status)) throw error;
+      throw new Stop(
+        `게시 토큰으로 ${base} 브랜치를 읽지 못했습니다 (GitHub HTTP ${error.status}). GitHub의 ai-development 환경에서 AI_AUTOMATION_TOKEN의 유효성과 저장소 접근 범위를 확인하세요.`,
+        'publisher_auth',
+      );
+    }
     models = createModels({
       keys: { codex: env.OPENAI_API_KEY, claude: env.ANTHROPIC_API_KEY },
       modelNames,
