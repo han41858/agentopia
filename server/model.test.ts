@@ -428,6 +428,199 @@ test('the issue party leader moves only during current CI and rests after CI pas
   );
 });
 
+test('open issues show the gap between automation stages', () => {
+  const development = run(2);
+  const finished = {
+    ...development,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const ci = run(2, {
+    id: 500,
+    path: '.github/workflows/ci.yml',
+    head_branch: pull.head.ref,
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const failedCI = { ...ci, conclusion: 'failure' };
+  const target: Issue = {
+    ...issue(2),
+    labels: [{ name: 'ai:develop' }],
+    updated_at: new Date().toISOString(),
+  };
+  const parent = { ...issue(1), labels: [{ name: 'ai:sequential' }] };
+  const checkpoint = (status: string) =>
+    comment(2, status, { pullNumber: pull.number });
+  function observe(
+    runs: Run[],
+    comments: Comment[] = [],
+    current: Pull = pull,
+    entry = target,
+    actionsAvailable = true,
+    sequential = false,
+  ) {
+    return makeQuests(
+      commitTrail,
+      sequential ? [entry, parent] : [entry],
+      [current],
+      runs,
+      comments,
+      sequential ? new Map([[2, 1]]) : new Map(),
+      [],
+      undefined,
+      undefined,
+      actionsAvailable,
+    )[0];
+  }
+  function badge(quest: ReturnType<typeof observe>) {
+    return [
+      quest.issueRecoveryBadge?.kind,
+      quest.issueRecoveryBadge?.stageLabel,
+    ];
+  }
+
+  assert.deepEqual(badge(observe([])), ['pending', '실행 요청됨']);
+  assert.equal(
+    observe([], [], pull, target, false).issueRecoveryBadge,
+    undefined,
+  );
+  assert.equal(
+    observe([], [], pull, { ...target, updated_at: stamp }).issueRecoveryBadge,
+    undefined,
+  );
+  assert.deepEqual(badge(observe([{ ...development, status: 'queued' }])), [
+    'pending',
+    undefined,
+  ]);
+  assert.deepEqual(
+    badge(observe([development, ci], [checkpoint('waiting_ci')])),
+    ['waiting', '리뷰 대기'],
+  );
+  assert.equal(
+    observe(
+      [development, ci],
+      [
+        comment(2, 'waiting_ci', {
+          pullNumber: pull.number,
+          reviewInProgress: sha,
+        }),
+      ],
+    ).issueRecoveryBadge,
+    undefined,
+  );
+  assert.deepEqual(badge(observe([finished, ci], [checkpoint('ready')])), [
+    'waiting',
+    '머지 대기',
+  ]);
+  assert.deepEqual(
+    badge(observe([finished, failedCI], [checkpoint('ready')])),
+    ['waiting', '재시도 대기'],
+  );
+  assert.deepEqual(
+    badge(
+      observe(
+        [finished, failedCI],
+        [
+          comment(2, 'revising', {
+            pullNumber: pull.number,
+            recovery: { pending: 'development' },
+          }),
+        ],
+      ),
+    ),
+    ['waiting', '재시도 대기'],
+  );
+  assert.equal(observe([finished]).issueRecoveryBadge, undefined);
+  assert.deepEqual(badge(observe([finished], [], pull, target, true, true)), [
+    'waiting',
+    '순서 대기',
+  ]);
+  assert.deepEqual(
+    badge(observe([finished], [checkpoint('awaiting_preview')])),
+    ['waiting', '프리뷰 준비 중'],
+  );
+  assert.deepEqual(
+    badge(
+      observe([], [], {
+        ...pull,
+        state: 'closed',
+        merged_at: '2026-11-19T16:00:00Z',
+      }),
+    ),
+    ['waiting', '이슈 종료 대기'],
+  );
+  assert.equal(
+    observe([], [], pull, { ...target, state: 'closed' }).issueRecoveryBadge,
+    undefined,
+  );
+
+  for (const conclusion of ['cancelled', 'timed_out']) {
+    assert.deepEqual(badge(observe([{ ...finished, conclusion }])), [
+      'stopped',
+      '취소됨',
+    ]);
+    assert.deepEqual(
+      badge(observe([finished, { ...ci, conclusion }], [checkpoint('ready')])),
+      ['stopped', '취소됨'],
+    );
+  }
+  for (const stage of ['developing', 'reviewing', 'revising']) {
+    assert.deepEqual(badge(observe([finished], [checkpoint(stage)])), [
+      'stopped',
+      '작업 종료 후 기록 없음',
+    ]);
+  }
+  assert.equal(observe([finished], [checkpoint('merging')]).stage, 'merging');
+  assert.deepEqual(badge(observe([finished, ci], [checkpoint('merging')])), [
+    'waiting',
+    '머지 대기',
+  ]);
+
+  const recovery = comment(2, 'failed', {
+    pullNumber: pull.number,
+    recovery: { pending: 'development' },
+  });
+  const retry = { ...development, run_attempt: development.run_attempt + 1 };
+  const active = observe([finished, failedCI, retry], [recovery]);
+  assert.equal(active.stage, 'developing');
+  assert.equal(active.issueRecoveryBadge, undefined);
+  assert.equal(active.issueAutomationRun?.label, '자동화 실행 중');
+  assert.equal(
+    observe(
+      [{ ...finished, conclusion: 'cancelled' }, retry],
+      [checkpoint('developing')],
+    ).issueRecoveryBadge,
+    undefined,
+  );
+
+  const newHead = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  for (const conclusion of ['success', 'failure', 'cancelled', 'timed_out']) {
+    assert.equal(
+      observe([finished, { ...ci, conclusion }], [checkpoint('ready')], newHead)
+        .issueRecoveryBadge,
+      undefined,
+    );
+  }
+  assert.deepEqual(
+    badge(observe([finished, failedCI], [checkpoint('failed')])),
+    ['failed', undefined],
+  );
+  assert.deepEqual(
+    badge(observe([finished, ci], [checkpoint('needs_human')])),
+    ['stopped', undefined],
+  );
+  assert.deepEqual(
+    badge(
+      observe([finished, ci], [checkpoint('ready')], pull, {
+        ...target,
+        labels: [{ name: 'ai:stop' }],
+      }),
+    ),
+    ['stopped', undefined],
+  );
+});
+
 test('a failed completion job preserves approval only for the same attempt and PR HEAD', () => {
   function stage(
     ciStatus: string,
@@ -1632,6 +1825,12 @@ test('parallel cancellations stay in history without hiding development or its r
     ['cancelled', 'skipped', 'in_progress'],
   );
 
+  const ready = quest(
+    { ...current, status: 'completed', conclusion: 'success' },
+    comment(1, 'ready'),
+  );
+  assert.notEqual(ready.issueRecoveryBadge?.kind, 'stopped');
+
   for (const [conclusion, expected] of [
     ['failure', 'failed'],
     ['cancelled', 'attention'],
@@ -1647,11 +1846,7 @@ test('parallel cancellations stay in history without hiding development or its r
       );
     assert.equal(
       interrupted.issueRecoveryBadge?.kind,
-      conclusion === 'action_required'
-        ? 'stopped'
-        : conclusion === 'failure'
-          ? 'failed'
-          : undefined,
+      conclusion === 'failure' ? 'failed' : 'stopped',
     );
   }
   assert.equal(
@@ -2730,6 +2925,81 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
     moved.forges.map((forge) => forge.recoveryBadge),
     [undefined, undefined],
   );
+  const ciRetry = run(2, {
+    id: 300,
+    path: '.github/workflows/ci.yml',
+    head_branch: pull.head.ref,
+    pull_requests: [{ number: pull.number }],
+    created_at: '2026-11-19T10:01:00Z',
+    status: 'queued',
+  });
+  const queued = observe(linked, [previous, ciRetry], [recorded]);
+  assert.equal(queued.quest.stage, 'ci');
+  assert.equal(queued.quest.issueCIStatus, 'waiting');
+  assert.equal(queued.quest.issueRecoveryBadge, undefined);
+  assert.equal(queued.forges[0].ciQueued, true);
+  assert.equal(queued.forges[0].recoveryBadge, undefined);
+  assert.equal(queued.quest.automationStatus, undefined);
+
+  const running = observe(
+    linked,
+    [previous, { ...ciRetry, status: 'in_progress' }],
+    [recorded],
+  );
+  assert.equal(running.quest.issueLeader, 'active');
+  assert.equal(running.quest.issueRecoveryBadge, undefined);
+  assert.equal(running.forges[0].quality, 'ci');
+  assert.equal(running.forges[0].ciQueued, false);
+
+  for (const ci of [
+    { ...ciRetry, status: 'action_required' },
+    { ...ciRetry, created_at: stamp },
+    { ...ciRetry, head_sha: mergeSha },
+    { ...ciRetry, pull_requests: [{ number: sibling.number }] },
+  ]) {
+    assert.equal(
+      observe(linked, [previous, ci], [recorded]).quest.issueRecoveryBadge
+        ?.kind,
+      'stopped',
+    );
+  }
+  const updatedPull = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  const passingCI = {
+    ...ciRetry,
+    head_sha: mergeSha,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const preReviewStop = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: '리뷰 전 CI',
+    reason,
+  });
+  const readyForReview = observe(
+    [updatedPull, sibling],
+    [previous, passingCI],
+    [preReviewStop],
+  ).quest;
+  assert.deepEqual(readyForReview.issueRecoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '리뷰 대기',
+  });
+  assert.equal(readyForReview.automationStatus, undefined);
+  assert.equal(readyForReview.evidence?.url, passingCI.html_url);
+  assert.ok(readyForReview.runs.some(({ status }) => status === 'failure'));
+  assert.deepEqual(
+    observe([updatedPull, sibling], [previous, passingCI], [recorded]).quest
+      .issueRecoveryBadge,
+    stopped,
+  );
+
+  const manualStop = { ...issue(2), labels: [{ name: 'ai:stop' }] };
+  assert.equal(
+    observe(linked, [previous, ciRetry], [recorded], manualStop).quest
+      .issueRecoveryBadge?.kind,
+    'stopped',
+  );
+
   const withoutPullNumber = observe(linked, [previous], [checkpoint]);
   assert.deepEqual(withoutPullNumber.quest.issueRecoveryBadge, stopped);
   assert.deepEqual(
@@ -2778,6 +3048,13 @@ test('only a confirmed queued retry marks the issue and its last verified PR as 
     'waiting',
     'waiting',
   ]);
+  assert.deepEqual(
+    observe(
+      [{ ...failed, conclusion: 'success' }, pending],
+      [comment(2, 'needs_human', { pullNumber: pull.number })],
+    ),
+    ['queued', 'waiting', 'waiting'],
+  );
   assert.deepEqual(observe([pending], []), ['queued', 'pending', undefined]);
   assert.deepEqual(
     observe([failed, pending], [checkpoint], {
@@ -2826,6 +3103,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     ci = failed,
     workflow = run(2),
     head = sha,
+    issueOnlyStage?: string,
   ) {
     const current = { ...pull, head: { ...pull.head, sha: head } };
     const runs = [workflow, ci];
@@ -2845,7 +3123,12 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
       new Map(),
       quests,
     )[0];
-    assert.deepEqual(quests[0].issueRecoveryBadge, facility.recoveryBadge);
+    assert.deepEqual(
+      quests[0].issueRecoveryBadge,
+      issueOnlyStage
+        ? { kind: 'waiting', stageLabel: issueOnlyStage }
+        : facility.recoveryBadge,
+    );
     return facility;
   }
   const active = forge('revising', {});
@@ -2893,6 +3176,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
       { ...checking, status: 'completed', conclusion: 'success' },
       run(2),
       mergeSha,
+      '머지 대기',
     ).recoveryBadge,
     undefined,
   );
@@ -2913,6 +3197,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     { ...checking, status: 'completed', conclusion: 'failure' },
     run(2),
     mergeSha,
+    '재시도 대기',
   );
   assert.equal(retryFailure.recoveryBadge, undefined);
   assert.equal(retryFailure.stage, 'failed');
