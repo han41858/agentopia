@@ -185,6 +185,15 @@ class CompletionTest(unittest.TestCase):
             self.assertTrue(completion.eligible(155, "codex", snapshot=opened))
             self.assertFalse(completion.eligible(155, "codex", snapshot={**opened, "state": "closed"}))
 
+    def test_node_test_annotations_are_actionable_for_ci_repair(self):
+        job = {"id": 9, "conclusion": "failure", "name": "Test and build",
+               "steps": [{"name": "Run npm test", "conclusion": "failure"}]}
+        annotation = {"annotation_level": "failure", "path": "server/model.test.ts",
+                      "start_line": 94, "message": "review stage — expected active"}
+        feedback, blocker = completion.format_ci_feedback({}, [job], lambda _: [annotation])
+        self.assertIsNone(blocker)
+        self.assertEqual(feedback, "server/model.test.ts:94 review stage — expected active")
+
     def test_ci_feedback_uses_failed_attempt_source_annotations(self):
         jobs = {"jobs": [{"id": 9, "conclusion": "failure"}, {"id": 8, "conclusion": "success"}]}
         annotations = [{"annotation_level": "failure", "path": ".github", "message": "exit 1"},

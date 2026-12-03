@@ -1,3 +1,4 @@
+import { nodeTestFailures } from './node-test-report.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
@@ -236,6 +237,32 @@ export function createChecker({
             steps,
             tscFailures(types.stdout + types.stderr),
           );
+        const nodeTests = await isolated(
+          source,
+          ['npm', 'run', 'test:diagnostics'],
+          timeouts.types,
+        );
+        steps.push('Node 테스트');
+        if (nodeTests.status !== 0) {
+          const failures = nodeTestFailures(nodeTests.stdout);
+          return failure(
+            started,
+            steps,
+            failures.length
+              ? failures
+              : [
+                  {
+                    path: '',
+                    line: 0,
+                    title: 'Node 테스트',
+                    message:
+                      plainText(nodeTests.stderr || nodeTests.stdout, 200_000)
+                        .trim()
+                        .slice(-900) || 'Node 테스트가 결과 없이 종료됐습니다.',
+                  },
+                ],
+          );
+        }
         if (affectsUi(changedPaths(base, head, changes))) {
           const ui = await isolated(
             source,
