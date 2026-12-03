@@ -399,3 +399,52 @@ test.describe('표시 모드', () => {
     await expect.poll(positions).toEqual(before);
   });
 });
+
+test('왕국 순서는 드래그로 미리 보고 적용한 뒤에만 저장한다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 411, height: 850 });
+  const github = await openWorld(page, [alpha, noPlaza]);
+  const trigger = page.getByRole('button', { name: '왕국 순서 조정' });
+  const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+  const cards = dialog
+    .getByRole('group', { name: '왕국 목록' })
+    .getByRole('button');
+  const apply = dialog.getByRole('button', { name: '적용', exact: true });
+  const initialCalls = github.calls.length;
+
+  await page.getByRole('button', { name: '상단 도구 열기' }).click();
+  await trigger.click();
+  await expect(apply).toBeDisabled();
+  const first = (await cards.nth(0).boundingBox())!;
+  const second = (await cards.nth(1).boundingBox())!;
+  await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    second.x + second.width * 0.8,
+    second.y + second.height / 2,
+    {
+      steps: 12,
+    },
+  );
+  await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
+  await page.mouse.up();
+  await expect(apply).toBeEnabled();
+  expect(await savedRepositories(page)).toEqual([alpha, noPlaza]);
+  await dialog.getByRole('button', { name: '취소' }).click();
+
+  await page.getByRole('button', { name: '상단 도구 열기' }).click();
+  await trigger.click();
+  await expect(apply).toBeDisabled();
+  await cards.first().press('ArrowRight');
+  await apply.click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
+  expect(github.calls).toHaveLength(initialCalls);
+
+  await page.reload();
+  await settled(page);
+  await page.getByRole('button', { name: '상단 도구 열기' }).click();
+  await trigger.click();
+  await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/);
+});

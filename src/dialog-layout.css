@@ -438,3 +438,53 @@
     transition: none !important;
   }
 }
+
+.kingdom-order-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 4px 10px;
+  margin-block: 8px;
+  overscroll-behavior-inline: contain;
+}
+
+.kingdom-order-card {
+  display: grid;
+  flex: 0 0 96px;
+  min-width: 0;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--kingdom-accent);
+  border-radius: 7px;
+  color: var(--kingdom-accent);
+  background: var(--panel);
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.kingdom-order-card > img {
+  pointer-events: none;
+}
+
+.kingdom-order-card span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kingdom-order-card[data-dragging] {
+  outline: 2px dashed currentColor;
+  outline-offset: -3px;
+  cursor: grabbing;
+  background: color-mix(in srgb, var(--kingdom-accent) 14%, var(--panel));
+}
+
+.kingdom-order-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
