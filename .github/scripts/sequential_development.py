@@ -136,6 +136,20 @@ def verified_human_review(pr, head):
             and not any(review["state"] == "CHANGES_REQUESTED" for review in authorized))
 
 
+def verified_operator_command(pull_number, head):
+    comments = read_repo(f"issues/{pull_number}/comments?per_page=100", pages=True)
+    for comment in reversed(comments):
+        user = comment.get("user") or {}
+        match = re.fullmatch(
+            r"agentopia-(approve|revoke)-head: ([a-f0-9]{40})",
+            (comment.get("body") or "").strip(),
+        )
+        if (match and match[2] == head and user.get("type") == "User"
+                and can_write(user.get("login"))):
+            return match[1] == "approve"
+    return False
+
+
 def verified_completion(child):
     if child["state"] != "closed" or child.get("state_reason") != "completed":
         return False
@@ -178,7 +192,8 @@ def verified_completion(child):
         review.get("head") == head and (review.get("result") or {}).get("status") == "pass"
         for review in state.get("reviews", [])
     )
-    return automatic_review or verified_human_review(pr, head)
+    return (automatic_review or verified_human_review(pr, head)
+            or verified_operator_command(pull_number, head))
 
 
 def next_child(children):

@@ -182,7 +182,7 @@ class EvidenceTest(unittest.TestCase):
         jobs = [{"name": name, "conclusion": "success"} for name in ("Test and build", "UI test")]
 
         def repo(path, **options):
-            if path == "pulls/30/reviews?per_page=100":
+            if path in {"pulls/30/reviews?per_page=100", "issues/30/comments?per_page=100"}:
                 return []
             if path == "pulls/30":
                 return pr
@@ -236,6 +236,24 @@ class EvidenceTest(unittest.TestCase):
                 sequence, "read_repo", return_value=reviews
             ), patch.object(sequence, "can_write", return_value=allowed):
                 self.assertEqual(sequence.verified_human_review(pr, head), expected)
+
+    def test_repository_owner_can_authorize_exact_head_on_own_pr(self):
+        head, old = "a" * 40, "b" * 40
+        def command(action, sha, login="owner"):
+            return {"body": f"agentopia-{action}-head: {sha}",
+                    "user": {"login": login, "type": "User"}}
+        approval = command("approve", head)
+        for comments, expected in [
+            ([approval], True),
+            ([command("approve", old)], False),
+            ([command("approve", head, "reader")], False),
+            ([approval, command("revoke", head)], False),
+            ([approval, command("revoke", head, "reader")], True),
+        ]:
+            with self.subTest(comments=comments), patch.object(
+                sequence, "read_repo", return_value=comments
+            ), patch.object(sequence, "can_write", side_effect=lambda login: login == "owner"):
+                self.assertEqual(sequence.verified_operator_command(30, head), expected)
 
     def test_retries_reads_for_server_errors_without_retrying_permanent_errors(self):
         error = RuntimeError("GitHub GET issues/21: HTTP 503")
