@@ -657,10 +657,85 @@ test('a failed completion job preserves approval only for the same attempt and P
     )[0].stage;
   }
   assert.equal(stage('in_progress', null), 'ci');
-  assert.equal(stage('completed', 'success'), 'ci');
+  assert.equal(stage('completed', 'success'), 'attention');
   assert.equal(stage('completed', 'failure'), 'failed');
   assert.equal(stage('in_progress', null, mergeSha), 'failed');
   assert.equal(stage('in_progress', null, sha, 2), 'failed');
+});
+
+test('completion runs and transition badges follow the current work PR', () => {
+  const links = new Map();
+  const ready = comment(2, 'ready', { pullNumber: pull.number });
+  const development = run(2, { status: 'completed', conclusion: 'success' });
+  const completion = run(2, {
+    id: 200,
+    path: '.github/workflows/ai-completion.yml',
+    name: 'AI completion',
+    display_title: 'AI completion for Issue #2',
+    event: 'workflow_dispatch',
+  });
+  const observe = (runs: Run[], current = pull) => {
+    const quests = makeQuests(
+      commitTrail,
+      [issue(2)],
+      [current],
+      runs,
+      [ready],
+      new Map(),
+      [],
+      links,
+    );
+    return {
+      quest: quests[0],
+      facility: makeForges(commitTrail, [current], runs, links, quests)[0],
+    };
+  };
+  const active = observe([development, completion]);
+  assert.equal(active.quest.issueLeader, 'active');
+  assert.equal(active.quest.issueAutomationRun?.label, '완료 단계 실행 중');
+  assert.equal(active.facility.automationActive, true);
+  assert.equal(
+    active.facility.adventurers?.some(({ active }) => active),
+    false,
+  );
+  const failed = { ...completion, status: 'completed', conclusion: 'failure' };
+  const stopped = observe([development, failed]);
+  assert.equal(stopped.quest.issueRecoveryBadge?.stageLabel, '완료 단계 실패');
+  assert.equal(stopped.facility.recoveryBadge?.stageLabel, '완료 단계 실패');
+  const retried = observe([
+    development,
+    failed,
+    { ...completion, run_attempt: 2 },
+  ]);
+  assert.equal(retried.facility.automationActive, true);
+  assert.equal(retried.facility.recoveryBadge, undefined);
+  const unrelated = observe([
+    development,
+    { ...completion, display_title: 'AI completion' },
+  ]);
+  assert.equal(unrelated.quest.issueAutomationRun, undefined);
+  assert.equal(unrelated.facility.automationActive, undefined);
+  const linked = observe([
+    development,
+    {
+      ...completion,
+      display_title: 'AI completion',
+      pull_requests: [{ number: pull.number }],
+    },
+  ]);
+  assert.equal(linked.facility.automationActive, true);
+  const newer = observe([
+    development,
+    failed,
+    { ...development, id: 201, status: 'in_progress', conclusion: null },
+  ]);
+  assert.notEqual(newer.quest.issueRecoveryBadge?.stageLabel, '완료 단계 실패');
+  const stale = observe([development, failed], {
+    ...pull,
+    head: { ...pull.head, sha: mergeSha },
+  });
+  assert.equal(stale.facility.recoveryBadge, undefined);
+  assert.equal(stale.facility.automationActive, undefined);
 });
 
 test('a reopened issue ignores prior completion and failed runs', () => {
@@ -3169,7 +3244,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     forge('ready', updated, checking, run(2), mergeSha).recoveryBadge?.kind,
     'checking',
   );
-  assert.equal(
+  assert.deepEqual(
     forge(
       'ready',
       updated,
@@ -3178,7 +3253,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
       mergeSha,
       '머지 대기',
     ).recoveryBadge,
-    undefined,
+    { kind: 'waiting', stageLabel: '머지 대기' },
   );
   for (const status of ['queued', 'waiting', 'in_progress']) {
     const facility = forge(
@@ -3199,8 +3274,11 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     mergeSha,
     '재시도 대기',
   );
-  assert.equal(retryFailure.recoveryBadge, undefined);
-  assert.equal(retryFailure.stage, 'failed');
+  assert.deepEqual(retryFailure.recoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '재시도 대기',
+  });
+  assert.equal(retryFailure.stage, 'queued');
   assert.deepEqual(
     forge('failed', {
       reason: '실행 종료',

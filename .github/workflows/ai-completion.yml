@@ -1,4 +1,5 @@
 name: AI completion
+run-name: 'AI completion for Issue #${{ inputs.issue }}'
 
 on:
   workflow_call:

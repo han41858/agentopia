@@ -368,7 +368,8 @@ export function pullActivity(pull: PullQuest) {
 
 export function partyLeaderState(pull: PullQuest) {
   if (pull.cancelled || pull.merged) return;
-  if (pull.quality === 'ci' && !pull.ciQueued) return 'active';
+  if (pull.automationActive || (pull.quality === 'ci' && !pull.ciQueued))
+    return 'active';
   if (pull.ciParticipated || pull.automationParticipated) return 'resting';
 }
 
@@ -417,7 +418,7 @@ export function FacilityMarker({
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="facility-recovery" />
   );
-  const hasActor = runningCI || activeMembers.length > 0;
+  const hasActor = leader === 'active' || activeMembers.length > 0;
   const isRunning =
     (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
     (hasActor || pull.workActive);
@@ -433,7 +434,11 @@ export function FacilityMarker({
           ? issueCILabels.waiting
           : markerStageLabels[stage]
       : undefined,
-    leader === 'active' && stage !== 'ci' ? markerStageLabels.ci : undefined,
+    pull.automationActive
+      ? 'GitHub Actions · 자동화 실행 중'
+      : runningCI && stage !== 'ci'
+        ? markerStageLabels.ci
+        : undefined,
     isRunning && stage === 'idle' ? '작업 실행 중' : undefined,
     leader === 'resting'
       ? pull.ciParticipated
