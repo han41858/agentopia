@@ -585,3 +585,53 @@ test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에�
     .poll(() => savedRepositories(page))
     .toEqual([noPlaza, empty, added]);
 });
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`드래그 대상 카드의 이동 효과 (${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await openWorld(page, [alpha, noPlaza]);
+    await page.getByRole('button', { name: '왕국 순서 조정' }).click();
+    const strip = page.getByRole('group', { name: '왕국 목록' });
+    const source = strip.getByRole('button', { name: /alpha,/ });
+    const target = strip.getByRole('button', { name: /noplaza,/ });
+    const first = (await source.boundingBox())!;
+    const second = (await target.boundingBox())!;
+
+    await strip.evaluate((element) => {
+      const observer = new MutationObserver(() => {
+        if (
+          !element.firstElementChild
+            ?.getAttribute('data-kingdom')
+            ?.endsWith('/noplaza')
+        )
+          return;
+        const moving = Array.from(element.children)
+          .filter((card) =>
+            card
+              .getAnimations()
+              .some(({ id }) => id === 'kingdom-card-reorder'),
+          )
+          .map((card) => card.getAttribute('data-kingdom'));
+        element.setAttribute('data-observed-motion', moving.join(','));
+        observer.disconnect();
+      });
+      observer.observe(element, { childList: true });
+    });
+
+    await page.mouse.move(
+      first.x + first.width / 2,
+      first.y + first.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      second.x + second.width * 0.8,
+      second.y + second.height / 2,
+    );
+    await expect(target).toHaveAccessibleName(/noplaza, 1\/2/);
+    await expect(strip).toHaveAttribute(
+      'data-observed-motion',
+      reducedMotion === 'reduce' ? '' : noPlaza,
+    );
+    await page.mouse.up();
+  });
+}

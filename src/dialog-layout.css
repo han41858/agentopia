@@ -440,6 +440,7 @@
 }
 
 .kingdom-order-strip {
+  position: relative;
   display: flex;
   gap: 8px;
   overflow-x: auto;

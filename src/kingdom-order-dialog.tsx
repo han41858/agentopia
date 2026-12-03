@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Region } from '../server/model.ts';
 import { Dialog } from './dialog.tsx';
@@ -38,11 +38,46 @@ export function KingdomOrderDialog({
   const strip = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
   const gesture = useRef<Gesture | null>(null);
+  const cardOffsets = useRef(new Map<HTMLButtonElement, number>());
   const changed = draft.some(
     ({ slug }, index) => slug !== regions[index]?.slug,
   );
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  useLayoutEffect(() => {
+    const list = strip.current;
+    if (!list) return;
+    const cards = list.querySelectorAll<HTMLButtonElement>(
+      'button[data-kingdom]',
+    );
+    const previous = cardOffsets.current;
+    const next = new Map(Array.from(cards, (card) => [card, card.offsetLeft]));
+    cardOffsets.current = next;
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const origin =
+      list.getBoundingClientRect().left + list.clientLeft - list.scrollLeft;
+
+    for (const [card, offset] of next) {
+      const before = previous.get(card);
+      const active = card.dataset.kingdom === dragging;
+      if (!active && !reduceMotion && before === offset) continue;
+
+      // Retarget from the current visual position during rapid direction changes.
+      const translation = card.getBoundingClientRect().left - origin - offset;
+      for (const animation of card.getAnimations()) {
+        if (animation.id === 'kingdom-card-reorder') animation.cancel();
+      }
+      if (active || reduceMotion || !dragging || before === undefined) continue;
+      const distance = before - offset + translation;
+      if (Math.abs(distance) < 1) continue;
+      const animation = card.animate(
+        [{ translate: `${distance}px` }, { translate: '0px' }],
+        { duration: 180, easing: 'ease-out' },
+      );
+      animation.id = 'kingdom-card-reorder';
+    }
+  }, [draft, dragging]);
 
   function track(now: number) {
     const active = gesture.current;
@@ -61,19 +96,26 @@ export function KingdomOrderDialog({
           : Math.min(edge, Math.max(0, active.x - right + edge));
       if (speed) list.scrollLeft += speed / 4;
 
-      const cards = Array.from(list.querySelectorAll('button[data-kingdom]'));
+      const cards = Array.from(
+        list.querySelectorAll<HTMLButtonElement>('button[data-kingdom]'),
+      );
+      // Insertion follows the layout slots while other cards animate over them.
+      const origin = left + list.clientLeft - list.scrollLeft;
       const from = cards.findIndex(
         (card) => card.getAttribute('data-kingdom') === active.slug,
       );
       if (from !== -1) {
         const to = cards.reduce((position, card, index) => {
           if (index === from) return position;
-          const box = card.getBoundingClientRect();
-          return position + Number(active.x >= box.left + box.width / 2);
+          return (
+            position +
+            Number(active.x >= origin + card.offsetLeft + card.offsetWidth / 2)
+          );
         }, 0);
-        const current = cards[from].getBoundingClientRect();
+        const current = cards[from];
+        const start = origin + current.offsetLeft;
         // Do not jump across the card being moved while the pointer is over it.
-        if (active.x < current.left || active.x > current.right)
+        if (active.x < start || active.x > start + current.offsetWidth)
           setDraft((prior) =>
             move(
               prior,
