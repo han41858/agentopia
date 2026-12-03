@@ -28,37 +28,6 @@ const snapshot = {
   read: () => source,
 };
 
-test('issue implementation locations preload bounded, readable HEAD excerpts', () => {
-  const visited = [];
-  const work = {
-    files: new Map([
-      ['src/value.ts', '100644'],
-      ['src/link.ts', '120000'],
-      ['e2e/kingdom.spec.ts', '100644'],
-      ['src/../private.ts', '100644'],
-    ]),
-    read(path) {
-      visited.push(path);
-      return Array.from(
-        { length: 40 },
-        (_, index) => 'line ' + (index + 1),
-      ).join('\n');
-    },
-  };
-  const body = [
-    '## 구현·테스트 위치',
-    '- `src/value.ts`와 `src/value.ts:25`',
-    '- `e2e/kingdom.spec.ts`: 모드 전환 규칙 (20행 부근), `src/link.ts`, `src/../private.ts`',
-    '## 다른 설명',
-    '- `src/ignored.ts`',
-  ].join('\n');
-  const excerpts = issueSourceContext(body, work);
-  assert.deepEqual(visited, ['src/value.ts', 'e2e/kingdom.spec.ts']);
-  assert.match(excerpts[0].excerpt, /25: line 25/);
-  assert.match(excerpts[1].excerpt, /20: line 20/);
-  assert.deepEqual(issueSourceContext('## 개요\n`src/value.ts`', work), []);
-});
-
 test('applies exact edits and supports new text files', () => {
   const changes = resolveEdits(
     [
@@ -404,4 +373,35 @@ test('development and review can inspect recovery producers without editing them
     }),
     /허용된 소스 및 문서 범위를 벗어난 경로/,
   );
+});
+
+test('issue implementation locations preload bounded, readable HEAD excerpts', () => {
+  const visited = [];
+  const work = {
+    files: new Map([
+      ['src/value.ts', '100644'],
+      ['src/link.ts', '120000'],
+      ['e2e/kingdom.spec.ts', '100644'],
+      ['src/../private.ts', '100644'],
+    ]),
+    read(path) {
+      visited.push(path);
+      return Array.from(
+        { length: 40 },
+        (_, index) => 'line ' + (index + 1),
+      ).join('\n');
+    },
+  };
+  const body = [
+    '## 구현·테스트 위치',
+    '- `src/value.ts`와 `src/value.ts:25`',
+    '- `e2e/kingdom.spec.ts`: 모드 전환 규칙 (20행 부근), `src/link.ts`, `src/../private.ts`',
+    '## 다른 설명',
+    '- `src/ignored.ts`',
+  ].join('\n');
+  const excerpts = issueSourceContext(body, work);
+  assert.deepEqual(visited, ['src/value.ts', 'e2e/kingdom.spec.ts']);
+  assert.match(excerpts[0].excerpt, /25: line 25/);
+  assert.match(excerpts[1].excerpt, /20: line 20/);
+  assert.deepEqual(issueSourceContext('## 개요\n`src/value.ts`', work), []);
 });
