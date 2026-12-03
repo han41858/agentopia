@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test server/*.test.ts",
+    "test:diagnostics": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-reporter=./.github/scripts/ai-development/node-test-report.mjs --test-reporter-destination=stdout --test-reporter-destination=stdout server/*.test.ts",
     "test:ui": "playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

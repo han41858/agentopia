@@ -101,6 +101,8 @@ function fakeDocker(handlers) {
     const command = args.slice(args.indexOf('check') + 1);
     if (command[0] === 'node') return handlers.probe();
     if (command[0].endsWith('tsc')) return handlers.types();
+    if (command[0] === 'npm')
+      return handlers.nodeTests?.() ?? { status: 0, stdout: '', stderr: '' };
     return handlers.ui();
   };
   return { exec, calls };
@@ -187,7 +189,7 @@ test('screen changes run Playwright and report failing tests', async () => {
     head,
     changes: [{ path: 'src/main.tsx', text: 'x' }],
   });
-  assert.equal(failed.summary, '타입 검사·UI 테스트 3개');
+  assert.equal(failed.summary, '타입 검사·Node 테스트·UI 테스트 3개');
   assert.equal(
     failed.diagnostic,
     'e2e/layout.spec.ts:9 배치 — Expected: 407.75\nReceived: 69.59',
@@ -207,7 +209,7 @@ test('screen changes run Playwright and report failing tests', async () => {
     changes: [{ path: 'docs/guide.md', text: '# Guide\n' }],
   });
   assert.equal(passed.ok, true);
-  assert.equal(passed.summary, '타입 검사');
+  assert.equal(passed.summary, '타입 검사·Node 테스트');
 });
 
 for (const [name, leak] of [
@@ -252,6 +254,32 @@ test('a timed out container is removed and reported as unavailable', async () =>
   const removal = calls.find(({ args }) => args[0] === 'rm');
   assert.equal(removal.args[1], '--force');
   assert.match(removal.args[2], /^agentopia-check-/);
+});
+
+test('isolated Node failure retains a source location and skips Playwright', async () => {
+  const checker = createChecker({
+    exec: fakeDocker({
+      probe: () => ({ status: 0, stdout: probeOutput() }),
+      types: () => ({ status: 0, stdout: '' }),
+      nodeTests: () => ({
+        status: 1,
+        stdout:
+          'agentopia-node-test:{"path":"server/model.test.ts","line":12,"title":"current HEAD","message":"expected active"}',
+      }),
+      ui: () => assert.fail('Node failure must be corrected first'),
+    }).exec,
+    environment,
+  });
+  const result = await checker.check({
+    base: head,
+    head,
+    changes: [{ path: 'src/main.tsx', text: 'x' }],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(
+    result.diagnostic,
+    'server/model.test.ts:12 current HEAD — expected active',
+  );
 });
 
 test('tsc output without locations still produces a diagnostic', () => {

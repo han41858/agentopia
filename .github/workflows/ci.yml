@@ -28,7 +28,8 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run format:check
-      - run: npm test
+      - name: Run npm test
+        run: npm run test:diagnostics
       - run: npm run build
       - run: node --test .github/scripts/ai-development/*.test.mjs
       - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
