@@ -44,8 +44,12 @@ def fingerprint(*parts):
     return hashlib.sha256("\0".join(str(part or "") for part in parts).encode()).hexdigest()
 
 
+CI_BUILD_JOBS = {"테스트 및 빌드", "Test and build"}
+CI_UI_JOBS = {"UI 테스트", "UI test"}
+
+
 def playwright_eval_location(job, annotation):
-    if job.get("name") != "UI test" or not annotation["path"].startswith("eval at evaluate ("):
+    if job.get("name") not in CI_UI_JOBS or not annotation["path"].startswith("eval at evaluate ("):
         return None
     repository = re.escape(REPO.rsplit("/", 1)[-1])
     workspace = rf"/home/runner/work/{repository}/{repository}/"
@@ -71,6 +75,7 @@ CI_STEP_TYPES = {
     "Run npm run format:check": "ci_format",
     "Run npm run build": "ci_typecheck",
     "Run npm test": "ci_test",
+    "Node 테스트": "ci_test",
 }
 
 
@@ -79,7 +84,7 @@ def ci_failure_type(jobs):
     for job in jobs:
         if job["conclusion"] != "failure":
             continue
-        if job.get("name") == "UI test":
+        if job.get("name") in CI_UI_JOBS:
             kinds.add("ci_ui")
             continue
         steps = [step["name"] for step in job.get("steps", []) if step.get("conclusion") == "failure"]
@@ -96,7 +101,7 @@ def ci_feedback(ci, jobs=None):
 
 def format_ci_feedback(ci, jobs, read_annotations):
     failures = [job for job in jobs if job["conclusion"] == "failure"]
-    if len(failures) == 1 and failures[0].get("name") == "Test and build" and [
+    if len(failures) == 1 and failures[0].get("name") in CI_BUILD_JOBS and [
         step["name"] for step in failures[0]["steps"] if step["conclusion"] == "failure"
     ] == ["Run npm run format:check"]:
         return "npm run format:check", None
@@ -120,7 +125,7 @@ def format_ci_feedback(ci, jobs, read_annotations):
     steps = [step["name"] for job in failures for step in job.get("steps", [])
              if step.get("conclusion") == "failure"]
     # Only render plain, bounded check names in the issue comment.
-    names = [re.sub(r"[^a-zA-Z0-9 ./_:*'-]", "", name)[:100] for name in steps[:4]]
+    names = [re.sub(r"[^a-zA-Z0-9가-힣 ./_:*'-]", "", name)[:100] for name in steps[:4]]
     label = ", ".join(filter(None, names)) or "CI"
     link = f"https://github.com/{REPO}/actions/runs/{int(ci['id'])}/attempts/{int(ci['run_attempt'])}"
     return None, f"자동 수정할 위치를 확인할 수 없습니다. 실패한 검사: {label} ({link})"
@@ -251,7 +256,7 @@ def complete(issue, run_id):
     if run_id is None and os.environ.get("GITHUB_RUN_ID"):
         # AI completion is dispatched by hand only to resume the completion step.
         record_event(issue, state, number, f"completion-resume:{os.environ['GITHUB_RUN_ID']}",
-                     "AI completion 수동 재개", kind="manual_resume")
+                     "AI 개발 머지 및 종료 수동 재개", kind="manual_resume")
     if not pull["merged_at"]:
         if pull["state"] != "open":
             return
@@ -269,7 +274,7 @@ def complete(issue, run_id):
                     request_recovery(issue, state, feedback, blocker, ci)
                     return
                 if ci["conclusion"] in {"cancelled", "timed_out", "stale"}:
-                    raise RetryCompletion(f"CI {ci['conclusion']}. Retry AI completion after CI passes: {ci['html_url']}")
+                    raise RetryCompletion(f"CI {ci['conclusion']}. CI 통과 후 AI 개발 머지 및 종료를 실행하세요: {ci['html_url']}")
                 if ci["conclusion"] != "success":
                     raise RuntimeError(f"CI did not pass: {ci['html_url']}")
                 break
@@ -278,7 +283,7 @@ def complete(issue, run_id):
                     return
             time.sleep(10)
         else:
-            raise RetryCompletion("CI timed out. Retry AI completion after CI passes.")
+            raise RetryCompletion("CI 대기 시간을 초과했습니다. CI 통과 후 AI 개발 머지 및 종료를 실행하세요.")
         current = current_target(issue, number, state)
         if not current:
             return
@@ -292,7 +297,7 @@ def complete(issue, run_id):
                 return
             latest = current_ci(head, branch, number)
             if not latest or latest["status"] != "completed" or latest["conclusion"] in {"cancelled", "timed_out", "stale"}:
-                raise RetryCompletion("CI changed. Retry AI completion after CI passes.")
+                raise RetryCompletion("CI 상태가 변경됐습니다. CI 통과 후 AI 개발 머지 및 종료를 실행하세요.")
             if latest["conclusion"] != "success":
                 raise RuntimeError("Current HEAD CI is no longer successful.")
             if "AI_SEQUENTIAL_PARENT" in os.environ:
@@ -343,7 +348,7 @@ def report_interruption(issue, run_id):
     state = ready_state(issue)
     if state and state["runId"] == run_id and state.get("pullNumber") and eligible(issue, state.get("developer", "codex")):
         record_event(issue, state, state["pullNumber"], f"resume-completion:{run_id}:{state['head']}",
-                     "리뷰 통과 · 완료 단계 재개 필요. AI completion에서 이슈 번호로 재개하세요.", status="ready",
+                     "리뷰 통과 · 완료 단계 재개 필요. AI 개발 머지 및 종료에서 이슈 번호로 재개하세요.", status="ready",
                      kind="completion_interrupted")
         if output := os.environ.get("GITHUB_OUTPUT"):
             with open(output, "a", encoding="utf-8") as handoff:

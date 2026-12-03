@@ -1,4 +1,5 @@
 name: CI
+run-name: 'CI · ${{ github.event.pull_request.title || github.ref_name }}'
 
 on:
   pull_request:
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   test-build:
-    name: Test and build
+    name: 테스트 및 빌드
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,7 +29,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run format:check
-      - name: Run npm test
+      - name: Node 테스트
         run: npm run test:diagnostics
       - run: npm run build
       - run: node --test .github/scripts/ai-development/*.test.mjs
@@ -37,7 +38,7 @@ jobs:
   # 같은 워크플로에 두어, 이 워크플로의 성공을 기다리는 AI 자동 머지가
   # 화면 테스트 결과까지 함께 기다리게 합니다.
   ui-test:
-    name: UI test
+    name: UI 테스트
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -45,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check whether the change affects the screen
+      - name: 화면 변경 여부 확인
         id: scope
         run: python3 .github/scripts/ui_test_scope.py
         env:
@@ -63,10 +64,10 @@ jobs:
         run: npm run test:ui
       # 재시도에서도 실패한 테스트는 오류, 재시도에서 통과한 flaky 테스트는 경고 주석으로
       # 단언·기대값·측정 첨부를 남깁니다. 경고 주석은 AI 수정 요청에 전달되지 않습니다.
-      - name: Annotate failed and flaky UI tests
+      - name: UI 테스트 실패 및 불안정 결과 기록
         if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
         run: node .github/scripts/ai-development/ui-report.mjs test-results/results.json
-      - name: Summarize flaky and failed UI tests
+      - name: UI 테스트 실패 및 불안정 결과 요약
         id: summary
         if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
         run: python3 .github/scripts/ui_test_summary.py test-results/results.json

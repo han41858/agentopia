@@ -1,4 +1,5 @@
 name: 부모 이슈 검증 및 종료
+run-name: '부모 이슈 검증 및 종료 · 이슈 #${{ inputs.issue || github.event.issue.number }}'
 on:
   issues:
     types: [closed, reopened, labeled, unlabeled]
@@ -20,6 +21,7 @@ on:
 permissions: {}
 jobs:
   reconcile:
+    name: 부모 이슈 검증 및 상태 반영
     if: >-
       github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/dev' &&
       (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
@@ -36,7 +38,7 @@ jobs:
       pull-requests: read
       actions: write # Read required CI evidence and dispatch the reserved child.
     steps:
-      - name: Resolve parent before preparing verification tools
+      - name: 검증 대상 부모 이슈 확인
         id: target
         env:
           GH_TOKEN: ${{ github.token }}

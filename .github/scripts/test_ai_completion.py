@@ -185,6 +185,16 @@ class CompletionTest(unittest.TestCase):
             self.assertTrue(completion.eligible(155, "codex", snapshot=opened))
             self.assertFalse(completion.eligible(155, "codex", snapshot={**opened, "state": "closed"}))
 
+    def test_localized_ci_job_names_preserve_failure_classification(self):
+        unit = {"name": "테스트 및 빌드", "conclusion": "failure",
+                "steps": [{"name": "Node 테스트", "conclusion": "failure"}]}
+        ui = {"name": "UI 테스트", "conclusion": "failure", "steps": []}
+        self.assertEqual(completion.ci_failure_type([unit]), "ci_test")
+        self.assertEqual(completion.ci_failure_type([ui]), "ci_ui")
+        unit["steps"][0]["name"] = "Run npm run format:check"
+        self.assertEqual(completion.format_ci_feedback({}, [unit], lambda _: []),
+                         ("npm run format:check", None))
+
     def test_node_test_annotations_are_actionable_for_ci_repair(self):
         job = {"id": 9, "conclusion": "failure", "name": "Test and build",
                "steps": [{"name": "Run npm test", "conclusion": "failure"}]}
