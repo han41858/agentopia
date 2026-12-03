@@ -1114,8 +1114,14 @@ export function makeQuests(
         item.state === 'open' &&
         run?.pull_requests.some(({ number }) => number === item.number),
     );
+    const checkpointPull = issuePulls.find(
+      (item) => item.number === state?.pullNumber,
+    );
     const headPulls = issuePulls.filter(
-      (item) => item.state === 'open' && item.head.sha === state?.head,
+      (item) =>
+        item.state === 'open' &&
+        item.head.sha === state?.head &&
+        (state.pullNumber === undefined || item.number === state.pullNumber),
     );
     const recordedPull = issuePulls.find(
       (item) =>
@@ -1154,7 +1160,7 @@ export function makeQuests(
         : headPulls.length === 1
           ? headPulls[0]
           : retryPull);
-    const pull = workPull ?? issuePulls[0];
+    const pull = workPull ?? checkpointPull ?? issuePulls[0];
     const indexed = pull && index.get(pull.number);
     const ciHistory = indexed?.ciHistory ?? [];
     const ci = indexed?.ci;
@@ -1306,9 +1312,6 @@ export function makeQuests(
     if ((stage === 'idle' && victory) || reviewedPullMerged) {
       stage = 'complete';
     }
-    const checkpointPull = issuePulls.find(
-      (item) => item.number === state?.pullNumber,
-    );
     const staleCheckpointHead =
       checkpointPull && checkpointPull.head.sha !== state?.head;
     if (
@@ -1323,7 +1326,7 @@ export function makeQuests(
       stage = 'returned';
       evidence = runSource(run);
     }
-    const currentCIReplacesStop =
+    const newerCI =
       issue.state === 'open' &&
       !automationRunning &&
       record &&
@@ -1332,11 +1335,24 @@ export function makeQuests(
       !pull.merged_at &&
       ci &&
       (state?.status === 'needs_human' || state?.status === 'failed') &&
-      (runStage(ci) === 'queued' || runStage(ci) === 'developing') &&
-      Date.parse(ci.created_at) > Date.parse(record.comment.updated_at);
-    if (currentCIReplacesStop && ci) {
+      Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
+        ? ci
+        : undefined;
+    // Passing CI on a replacement commit clears a previous CI blocker,
+    // but the new commit still needs its own review.
+    const reviewAfterCIStop =
+      staleCheckpointHead &&
+      state?.phase === '리뷰 전 CI' &&
+      newerCI?.status === 'completed' &&
+      newerCI.conclusion === 'success';
+    const currentCIReplacesStop =
+      newerCI &&
+      (reviewAfterCIStop ||
+        runStage(newerCI) === 'queued' ||
+        runStage(newerCI) === 'developing');
+    if (currentCIReplacesStop) {
       stage = 'ci';
-      evidence = runSource(ci);
+      evidence = runSource(newerCI);
       reason = undefined;
       detail = undefined;
     }
@@ -1414,6 +1430,8 @@ export function makeQuests(
     );
     const transitionBadge = ((): RecoveryBadge | undefined => {
       if (issue.state !== 'open' || issueStop) return;
+      if (reviewAfterCIStop)
+        return { kind: 'waiting', stageLabel: '리뷰 대기' };
       if (victory && !automationRunning)
         return { kind: 'waiting', stageLabel: '이슈 종료 대기' };
       if (state?.status === 'reopened') return;

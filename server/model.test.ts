@@ -2941,6 +2941,36 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
       'stopped',
     );
   }
+  const updatedPull = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  const passingCI = {
+    ...ciRetry,
+    head_sha: mergeSha,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const preReviewStop = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: '리뷰 전 CI',
+    reason,
+  });
+  const readyForReview = observe(
+    [updatedPull, sibling],
+    [previous, passingCI],
+    [preReviewStop],
+  ).quest;
+  assert.deepEqual(readyForReview.issueRecoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '리뷰 대기',
+  });
+  assert.equal(readyForReview.automationStatus, undefined);
+  assert.equal(readyForReview.evidence?.url, passingCI.html_url);
+  assert.ok(readyForReview.runs.some(({ status }) => status === 'failure'));
+  assert.deepEqual(
+    observe([updatedPull, sibling], [previous, passingCI], [recorded]).quest
+      .issueRecoveryBadge,
+    stopped,
+  );
+
   const manualStop = { ...issue(2), labels: [{ name: 'ai:stop' }] };
   assert.equal(
     observe(linked, [previous, ciRetry], [recorded], manualStop).quest
