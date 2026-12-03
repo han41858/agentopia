@@ -46,11 +46,11 @@ class PreviewTest(unittest.TestCase):
                          body["meta"]["agentopiaPreview"])
 
     def test_preview_url_status_targets_deployed_head(self):
-        event = {"repository": {"full_name": REPO}, "pull_request": {"number": 10}}
+        event = {"repository": {"full_name": REPO}, "issue": {"number": 1}}
         self.pull["labels"] = [{"name": "preview"}]
         with patch.dict(preview.os.environ, {"GITHUB_EVENT_PATH": "event.json"}), patch.object(
             Path, "read_text", return_value=preview.json.dumps(event)
-        ), patch.object(preview, "github", side_effect=[preview.json.dumps(self.pull), ""]) as gh, patch.object(
+        ), patch.object(preview, "related", return_value=[10]), patch.object(preview, "github", side_effect=[preview.json.dumps(self.pull), ""]) as gh, patch.object(
             preview, "preview", return_value=("https://example.vercel.app", False)
         ):
             self.assertEqual(preview.main(), 0)
@@ -58,3 +58,18 @@ class PreviewTest(unittest.TestCase):
         self.assertIn("repos/" + REPO + "/statuses/" + self.pull["head"]["sha"], args)
         self.assertIn("context=Vercel Preview URL", args)
         self.assertIn("target_url=https://example.vercel.app", args)
+
+    def test_workflow_run_checks_repository_and_matches_current_head(self):
+        run = {"event": "pull_request", "conclusion": "success",
+               "head_repository": {"full_name": REPO},
+               "head_branch": "feat/test", "head_sha": self.pull["head"]["sha"]}
+        event = {"workflow_run": run}
+        with patch.object(preview, "github", return_value=preview.json.dumps(self.pull)) as gh:
+            self.assertEqual(list(preview.requested_pulls(REPO, event)), [10])
+            self.assertIn("head=han41858:feat/test", gh.call_args.args)
+            run["head_sha"] = "b" * 40
+            self.assertEqual(list(preview.requested_pulls(REPO, event)), [])
+            run["head_repository"] = {"full_name": "fork/agentopia"}
+            gh.reset_mock()
+            self.assertEqual(list(preview.requested_pulls(REPO, event)), [])
+            gh.assert_not_called()

@@ -80,16 +80,40 @@ def preview(pull):
     return "https://" + deployment["url"], bool(existing["deployments"])
 
 
+def requested_pulls(repo, event):
+    if "issue" in event:
+        yield from related(repo, event["issue"]["number"], from_issue=True)
+        return
+
+    run = event["workflow_run"]
+    if (run["event"] != "pull_request" or run["conclusion"] != "success"
+            or (run.get("head_repository") or {}).get("full_name") != repo):
+        return
+    owner = repo.split("/", 1)[0]
+    pulls = github(
+        f"repos/{repo}/pulls", "--method", "GET", "--paginate",
+        "-f", "state=open", "-f", f"head={owner}:{run['head_branch']}",
+        "--jq", ".[] | @json",
+    )
+    for line in pulls.splitlines():
+        pull = json.loads(line)
+        if pull["head"]["sha"] == run["head_sha"]:
+            yield pull["number"]
+
+
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = event["repository"]["full_name"]
-    numbers = ([event["pull_request"]["number"]] if "pull_request" in event else
-               related(repo, event["issue"]["number"], from_issue=True))
+    numbers = requested_pulls(repo, event)
+    requested_sha = event.get("workflow_run", {}).get("head_sha")
     summary = []
     failed = False
     for number in numbers:
         try:
             pull = json.loads(github(f"repos/{repo}/pulls/{number}"))
+            if requested_sha and pull["head"]["sha"] != requested_sha:
+                summary.append(f"PR #{number} · 이후 커밋으로 갱신됨")
+                continue
             if eligible(repo, pull):
                 url, reused = preview(pull)
                 summary.append(f"PR #{number} · " + ("기존 프리뷰 재사용" if reused else "신규 프리뷰 요청"))
