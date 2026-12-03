@@ -808,7 +808,9 @@ export function createModels({
             const failed = changes.length && (await checkChanges?.(changes));
             if (!failed) return { ...verified, changes };
             const limit = limits.prepublishRepairs ?? 0;
-            if (checkRepairs >= limit || finalTurn)
+            // A corrected result has passed validation, so only the turn
+            // budget, not the correction turn, ends pre-publication repairs.
+            if (checkRepairs >= limit || turn === turnLimit)
               return {
                 status: 'needs_human',
                 title: '',
@@ -816,6 +818,7 @@ export function createModels({
                 summary: `게시 전 검사를 통과하지 못했습니다(수정 ${checkRepairs}/${limit}회). ${failed.headline}`,
               };
             checkRepairs++;
+            correction = undefined;
             input.push(
               ...(isCodex
                 ? output
