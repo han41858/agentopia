@@ -169,12 +169,14 @@ export function resolveEdits(edits, { files, read }) {
         ?.trim();
       const lines = current?.split('\n') ?? [];
       const found = hint ? lines.findIndex((line) => line.includes(hint)) : -1;
-      const start = Math.max(0, found - 2);
-      Object.defineProperty(error, 'candidateExcerpt', {
-        value: lines
-          .slice(start, start + 5)
-          .map((line, i) => [start + i + 1, line.slice(0, 160)]),
-      });
+      if (found >= 0) {
+        const start = Math.max(0, found - 2);
+        Object.defineProperty(error, 'candidateExcerpt', {
+          value: lines
+            .slice(start, start + 5)
+            .map((line, i) => [start + i + 1, line.slice(0, 160)]),
+        });
+      }
       conflicts.set(path, error);
       continue;
     }
@@ -206,10 +208,10 @@ export function resolveEdits(edits, { files, read }) {
       diagnostic,
     });
     Object.defineProperty(error, 'candidateExcerpt', {
-      value: [...conflicts].slice(0, 3).map(([path, failure]) => ({
-        path,
-        lines: failure.candidateExcerpt,
-      })),
+      value: [...conflicts]
+        .filter(([, failure]) => failure.candidateExcerpt)
+        .slice(0, 3)
+        .map(([path, failure]) => ({ path, lines: failure.candidateExcerpt })),
     });
     throw error;
   }

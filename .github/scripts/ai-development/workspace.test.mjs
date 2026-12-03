@@ -27,6 +27,26 @@ const snapshot = {
   read: () => source,
 };
 
+test('unmatched edit anchors do not disclose unrelated opening lines', () => {
+  assert.throws(
+    () =>
+      resolveEdits(
+        [
+          {
+            path: 'src/value.ts',
+            before: 'a removed original line',
+            after: 'replacement',
+          },
+        ],
+        snapshot,
+      ),
+    (error) => {
+      assert.equal(error.candidateExcerpt, undefined);
+      return true;
+    },
+  );
+});
+
 test('applies exact edits and supports new text files', () => {
   const changes = resolveEdits(
     [
