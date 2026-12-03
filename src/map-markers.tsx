@@ -200,11 +200,18 @@ export function MonsterMarker({
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="monster-recovery" />
   );
+  const runningAutomation =
+    quest.issueLeader === 'active' ? quest.issueAutomationRun : undefined;
   const hasActor =
-    runningCI || members.some((member) => member.active && !member.fallen);
+    runningCI ||
+    Boolean(runningAutomation) ||
+    members.some((member) => member.active && !member.fallen);
   const isRunning =
     !defeated &&
-    (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
+    (runningAutomation ||
+      !badge ||
+      badge.kind === 'repairing' ||
+      badge.kind === 'checking') &&
     (hasActor || quest.workActive);
   const tooltip = recoveryTooltip(
     `이슈 #${quest.number} · ${quest.title}`,
@@ -220,9 +227,11 @@ export function MonsterMarker({
         : undefined,
     quest.victory ? '연결된 PR 병합됨' : undefined,
     quest.issueLeader && stage !== 'ci'
-      ? quest.issueLeader === 'active'
-        ? markerStageLabels.ci
-        : 'GitHub · 대기'
+      ? quest.issueLeader === 'resting'
+        ? 'GitHub · 대기'
+        : runningAutomation
+          ? `GitHub · ${runningAutomation.label}`
+          : markerStageLabels.ci
       : undefined,
     ...members.map(markerMemberLabel),
   ]

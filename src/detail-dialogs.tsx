@@ -90,7 +90,9 @@ export function QuestDetail({
 }) {
   const [selected, setSelected] = useState<IssueActivityKind>();
   const [visited, setVisited] = useState<IssueActivityKind[]>([]);
-  const { automationStatus, evidence } = quest;
+  const { automationStatus, evidence, issueAutomationRun } = quest;
+  const headingStatus = automationStatus ?? issueAutomationRun;
+  const headingStatusLabel = issueAutomationRun?.label ?? headingStatus?.status;
   const reason = quest.reasonIsFallback ? undefined : quest.reason;
   const runsByUrl = new Map(quest.runs.map((run) => [run.url, run]));
   const evidenceRun = evidence && runsByUrl.get(evidence.url);
@@ -102,16 +104,16 @@ export function QuestDetail({
       titleHref={quest.url}
       showLinkIcon={false}
       headingStatus={
-        automationStatus && (
+        headingStatus && (
           <a
             className="workflow-run-status"
-            data-automation-status={automationStatus.status}
-            href={automationStatus.url}
+            data-automation-status={headingStatus.status}
+            href={headingStatus.url}
             target="_blank"
             rel="noreferrer"
-            aria-label={`${automationStatus.title} · ${automationStatus.status}`}
+            aria-label={`${headingStatus.title} · ${headingStatusLabel}`}
           >
-            {automationStatus.status}
+            {headingStatusLabel}
           </a>
         )
       }
@@ -158,7 +160,7 @@ export function QuestDetail({
           {quest.detail && <p>{quest.detail}</p>}
         </div>
       )}
-      {evidence && !evidenceRun && evidence.url !== automationStatus?.url && (
+      {evidence && !evidenceRun && evidence.url !== headingStatus?.url && (
         <OutLink item={evidence} />
       )}
       <WorkflowRuns runs={runs} evidenceUrl={evidenceRun?.url} />

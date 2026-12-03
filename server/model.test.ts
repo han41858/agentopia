@@ -520,7 +520,14 @@ test('issues and PRs count started development but not queued or skipped trigger
       [],
     );
     const [quest] = quests;
-    assert.equal(quest.issueLeader, participated ? 'resting' : undefined);
+    assert.equal(
+      quest.issueLeader,
+      snapshot.status === 'in_progress'
+        ? 'active'
+        : participated
+          ? 'resting'
+          : undefined,
+    );
     assert.deepEqual(
       quest.automationPulls,
       participated ? [pull.number] : undefined,
@@ -2135,7 +2142,7 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
     }
     throw Error(path);
   });
-  async function refresh() {
+  async function refresh(leader: 'active' | 'resting') {
     const result = await githubResponse(
       new URL(`https://example.test/api/github?repo=${slug}&history=cached`),
       'GET',
@@ -2144,16 +2151,16 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
     assert.equal(result.status, 200);
     const quest = (JSON.parse(result.body) as Report).quests[0];
     assert.equal(quest.stage, 'developing');
-    assert.equal(quest.issueLeader, 'resting');
+    assert.equal(quest.issueLeader, leader);
     assert.equal(quest.pulls.length, 0);
     return quest.adventurers;
   }
-  assert.deepEqual(await refresh(), []);
+  assert.deepEqual(await refresh('active'), []);
   available = true;
   const expected = [{ agent: 'codex', roles: ['develop'], active: 'develop' }];
-  assert.deepEqual(await refresh(), expected);
+  assert.deepEqual(await refresh('resting'), expected);
   listed = true;
-  assert.deepEqual(await refresh(), expected);
+  assert.deepEqual(await refresh('resting'), expected);
   assert.equal(targeted, 2);
 });
 
@@ -2527,11 +2534,19 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   ]) {
     const quest = observe(runs);
     assert.equal(quest.issueLeader, undefined);
+    assert.equal(quest.issueAutomationRun, undefined);
     assert.deepEqual(quest.adventurers, []);
   }
 
   const started = observe([current]);
-  assert.equal(started.issueLeader, 'resting');
+  assert.equal(started.workActive, true);
+  assert.equal(started.issueLeader, 'active');
+  assert.equal(started.issueAutomationRun?.url, current.html_url);
+  assert.equal(started.issueAutomationRun?.label, '자동화 실행 중');
+
+  const stopped = observe([current], [checkpoint('needs_human', [])]);
+  assert.equal(stopped.issueLeader, 'resting');
+  assert.equal(stopped.issueAutomationRun, undefined);
   assert.equal(started.pulls.length, 0);
   assert.deepEqual(started.adventurers, []);
 
@@ -2553,7 +2568,8 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   const development = checkpoint('developing', lines.slice(0, 1));
   for (const created_at of ['2026-11-18T15:51:00Z', undefined]) {
     const unverified = observe([current], [{ ...development, created_at }]);
-    assert.equal(unverified.issueLeader, 'resting');
+    assert.equal(unverified.issueLeader, 'active');
+    assert.equal(unverified.issueAutomationRun?.url, current.html_url);
     assert.deepEqual(unverified.adventurers, []);
   }
 
@@ -2566,7 +2582,8 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     attempt: 2,
   });
   const carriedOver = observe([retry], [updatedMarker]);
-  assert.equal(carriedOver.issueLeader, 'resting');
+  assert.equal(carriedOver.issueLeader, 'active');
+  assert.equal(carriedOver.issueAutomationRun?.url, retry.html_url);
   assert.deepEqual(carriedOver.adventurers, []);
   const freshRetry = observe(
     [retry],
@@ -2586,6 +2603,8 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   ]);
 
   const developing = observe([current], [development]);
+  assert.equal(developing.issueLeader, 'resting');
+  assert.equal(developing.issueAutomationRun, undefined);
   assert.equal(developing.pulls.length, 0);
   assert.deepEqual(developing.adventurers, [
     { agent: 'codex', roles: ['develop'], active: 'develop' },
@@ -2601,16 +2620,18 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     resting[0],
     { ...resting[1], active: 'review' },
   ]);
-  assert.deepEqual(
-    observe([current], [checkpoint('waiting_ci', lines)]).adventurers,
-    resting,
-  );
+  assert.equal(review.issueAutomationRun, undefined);
+  const waiting = observe([current], [checkpoint('waiting_ci', lines)]);
+  assert.equal(waiting.issueLeader, 'resting');
+  assert.equal(waiting.issueAutomationRun, undefined);
+  assert.deepEqual(waiting.adventurers, resting);
   const finished = observe(
     [{ ...current, status: 'completed', conclusion: 'success' }],
     [reviewing],
   );
   assert.equal(finished.stage, 'returned');
   assert.equal(finished.issueLeader, 'resting');
+  assert.equal(finished.issueAutomationRun, undefined);
   assert.deepEqual(finished.adventurers, resting);
 
   const reversed = [
