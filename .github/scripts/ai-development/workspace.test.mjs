@@ -48,7 +48,7 @@ test('issue implementation locations preload bounded, readable HEAD excerpts', (
   const body = [
     '## 구현·테스트 위치',
     '- `src/value.ts`와 `src/value.ts:25`',
-    '- `e2e/kingdom.spec.ts`(20행), `src/link.ts`, `src/../private.ts`',
+    '- `e2e/kingdom.spec.ts`: 모드 전환 규칙 (20행 부근), `src/link.ts`, `src/../private.ts`',
     '## 다른 설명',
     '- `src/ignored.ts`',
   ].join('\n');

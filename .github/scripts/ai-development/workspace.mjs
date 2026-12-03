@@ -304,7 +304,14 @@ export function issueSourceContext(body, { files, read }) {
         files.get(path) !== '100644'
       )
         continue;
-      const line = Number(inline ?? following ?? 1);
+      const endOfLine = block.indexOf('\n', match.index);
+      const remainder = block.slice(
+        match.index + match[0].length,
+        endOfLine < 0 ? undefined : endOfLine,
+      );
+      const line = Number(
+        inline ?? following ?? /\((\d+)행/.exec(remainder)?.[1] ?? 1,
+      );
       if (
         Number.isSafeInteger(line) &&
         line > 0 &&
