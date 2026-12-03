@@ -520,7 +520,14 @@ test('issues and PRs count started development but not queued or skipped trigger
       [],
     );
     const [quest] = quests;
-    assert.equal(quest.issueLeader, participated ? 'resting' : undefined);
+    assert.equal(
+      quest.issueLeader,
+      snapshot.status === 'in_progress'
+        ? 'active'
+        : participated
+          ? 'resting'
+          : undefined,
+    );
     assert.deepEqual(
       quest.automationPulls,
       participated ? [pull.number] : undefined,
@@ -2008,7 +2015,7 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
     }
     throw Error(path);
   });
-  async function refresh() {
+  async function refresh(leader: 'active' | 'resting') {
     const result = await githubResponse(
       new URL(`https://example.test/api/github?repo=${slug}&history=cached`),
       'GET',
@@ -2017,16 +2024,16 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
     assert.equal(result.status, 200);
     const quest = (JSON.parse(result.body) as Report).quests[0];
     assert.equal(quest.stage, 'developing');
-    assert.equal(quest.issueLeader, 'resting');
+    assert.equal(quest.issueLeader, leader);
     assert.equal(quest.pulls.length, 0);
     return quest.adventurers;
   }
-  assert.deepEqual(await refresh(), []);
+  assert.deepEqual(await refresh('active'), []);
   available = true;
   const expected = [{ agent: 'codex', roles: ['develop'], active: 'develop' }];
-  assert.deepEqual(await refresh(), expected);
+  assert.deepEqual(await refresh('resting'), expected);
   listed = true;
-  assert.deepEqual(await refresh(), expected);
+  assert.deepEqual(await refresh('resting'), expected);
   assert.equal(targeted, 2);
 });
 
