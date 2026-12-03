@@ -962,7 +962,7 @@ for (const viewport of ['desktop', 'mobile']) {
                       adventurers: [],
                       issueLeader: undefined,
                     }
-                  : { issueRecoveryBadge: stopped }),
+                  : { issueRecoveryBadge: { kind: 'unverified' } }),
               };
             return quest;
           }),
@@ -1010,18 +1010,29 @@ for (const viewport of ['desktop', 'mobile']) {
         'data-display-mode',
         mode,
       );
-      for (const [name, kind, isStopped] of [
-        ['이슈 #1', 'monster', false],
-        ['이슈 #4', 'monster', true],
-        ['PR #11', 'facility', false],
-        ['PR #12', 'facility', true],
+      for (const [name, kind, status, description, icon] of [
+        ['이슈 #1', 'monster', 'waiting', /재시도 대기 · 1\/1회/, /pause/],
+        ['이슈 #2', 'monster', 'unverified', /확인 중/, /circle-dashed/],
+        [
+          '이슈 #4',
+          'monster',
+          'stopped',
+          /사람 확인 필요 · 편집 충돌 확인/,
+          /circle-(help|question-mark)/,
+        ],
+        ['PR #11', 'facility', 'waiting', /재시도 대기 · 1\/1회/, /pause/],
+        [
+          'PR #12',
+          'facility',
+          'stopped',
+          /사람 확인 필요 · 편집 충돌 확인/,
+          /circle-(help|question-mark)/,
+        ],
       ] as const) {
         const marker = page.getByRole('button', {
           name: new RegExp(`^${name} · `),
         });
-        const description = isStopped
-          ? /사람 확인 필요 · 편집 충돌 확인/
-          : /재시도 대기 · 1\/1회/;
+        await expect(marker).toHaveAttribute('data-recovery', status);
         await expect(marker).toHaveAttribute('title', description);
         await expect(marker).toHaveAccessibleName(description);
         await expect(marker).not.toHaveClass(/blocked/);
@@ -1036,9 +1047,9 @@ for (const viewport of ['desktop', 'mobile']) {
           : marker.locator(
               kind === 'monster' ? '.monster-glyph' : '.facility-sprite',
             );
-        await expect(badge).toHaveClass(
-          isStopped ? /circle-(help|question-mark)/ : /pause/,
-        );
+        await expect(badge).toHaveClass(icon);
+        await expect(badge).toHaveAttribute('data-status', status);
+        await expect(badge).toHaveCSS('animation-name', 'none');
         const artBox = (await anchor.boundingBox())!;
         const glyphBox = (await badge.boundingBox())!;
         expect(glyphBox.y + glyphBox.height / 2).toBeLessThan(

@@ -178,6 +178,10 @@
   width: 14px;
   height: 14px;
 }
+:is(.monster-recovery, .facility-recovery) {
+  animation: none;
+}
+
 :is(.monster-recovery, .facility-recovery)[data-status='stopped'] {
   color: #f4dbff;
   background: #553563;

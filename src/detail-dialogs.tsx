@@ -15,8 +15,10 @@ import type { HeritageMetric, HeritageRecord } from '../server/heritage.ts';
 import type { Snapshot } from './snapshot.ts';
 import { alerts } from './snapshot.ts';
 import {
+  issueMarkerBadge,
   pullMarkerBadge,
   pullStatus,
+  recoveryLabel,
   Badge,
   kingdomTheme,
 } from './map-markers.tsx';
@@ -93,10 +95,8 @@ export function QuestDetail({
   const { automationStatus, evidence, issueAutomationRun } = quest;
   const headingStatus = automationStatus ?? issueAutomationRun;
   const headingStatusLabel = issueAutomationRun?.label ?? headingStatus?.status;
-  const previewUrl =
-    quest.issueRecoveryBadge?.kind === 'preview'
-      ? quest.issueRecoveryBadge.previewUrl
-      : undefined;
+  const badge = issueMarkerBadge(quest);
+  const previewUrl = badge?.kind === 'preview' ? badge.previewUrl : undefined;
   const reason =
     quest.reasonIsFallback || previewUrl ? undefined : quest.reason;
   const runsByUrl = new Map(quest.runs.map((run) => [run.url, run]));
@@ -146,7 +146,9 @@ export function QuestDetail({
     >
       <h3 className="issue-title">{quest.title}</h3>
       {quest.stage === 'failed' && <Badge stage={quest.stage} />}
-      {previewUrl && <PreviewApprovalLink url={previewUrl} />}
+      {badge && (
+        <RecoveryStatus label={recoveryLabel(badge)} previewUrl={previewUrl} />
+      )}
       {quest.stateReason === 'not_planned' && (
         <p>GitHub 종료 사유 · 작업하지 않기로 함</p>
       )}
@@ -211,11 +213,24 @@ export function QuestDetail({
   );
 }
 
-function PreviewApprovalLink({ url }: { url: string }) {
+function RecoveryStatus({
+  label,
+  previewUrl,
+  reason,
+}: {
+  label: string;
+  previewUrl?: string;
+  reason?: string;
+}) {
+  if (!previewUrl && !reason) return <p>{label}</p>;
+
   return (
     <div className="reason">
-      <p>프리뷰 확인 필요</p>
-      <OutLink item={{ title: '프리뷰 열기', url }} />
+      <p>{label}</p>
+      {previewUrl && (
+        <OutLink item={{ title: '프리뷰 열기', url: previewUrl }} />
+      )}
+      {reason && <p>{reason}</p>}
     </div>
   );
 }
@@ -281,14 +296,12 @@ export function PullDetail({
       close={close}
     >
       <h3>{pull.title}</h3>
-      {badge?.kind === 'preview' && badge.previewUrl && (
-        <PreviewApprovalLink url={badge.previewUrl} />
-      )}
-      {intervention && (
-        <div className="reason">
-          <p>사람 확인 필요</p>
-          {intervention.reason && <p>{intervention.reason}</p>}
-        </div>
+      {badge && (
+        <RecoveryStatus
+          label={recoveryLabel(badge)}
+          previewUrl={badge.kind === 'preview' ? badge.previewUrl : undefined}
+          reason={intervention?.reason}
+        />
       )}
       {pull.review && (
         <p>
