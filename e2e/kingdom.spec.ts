@@ -876,6 +876,81 @@ test.describe('왕국 기본 표시', () => {
 });
 
 for (const viewport of ['desktop', 'mobile']) {
+  test(`${viewport}: 단계 전환 배지의 단계 문구는 두 모드에서 읽을 수 있다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(
+      viewport === 'mobile'
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 720 },
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openWorld(page);
+    await page.route('**/api/github?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (
+        query.get('repo') !== alpha ||
+        [...query.keys()].some((key) =>
+          ['heritage', 'activity', 'summary'].includes(key),
+        )
+      )
+        return route.fallback();
+      await route.fulfill({
+        json: {
+          ...alphaReport,
+          quests: alphaReport.quests.map((quest) => {
+            if (quest.number === 1)
+              return {
+                ...quest,
+                stage: 'ci',
+                issueRecoveryBadge: {
+                  kind: 'waiting',
+                  stageLabel: '머지 대기',
+                },
+              };
+            if (quest.number === 4)
+              return {
+                ...quest,
+                stage: 'returned',
+                issueRecoveryBadge: {
+                  kind: 'stopped',
+                  stageLabel: '작업 종료 후 기록 없음',
+                },
+              };
+            return quest;
+          }),
+        },
+      });
+    });
+    await page.reload();
+
+    for (const mode of ['world', 'simple']) {
+      if (mode === 'simple') {
+        if (viewport === 'mobile')
+          await page.locator('.header-bookmark').click();
+        await page.getByRole('button', { name: '간단 모드' }).click();
+      }
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      for (const [number, kind, label, icon] of [
+        [1, 'waiting', '머지 대기', /pause/],
+        [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
+      ] as const) {
+        const marker = page.getByRole('button', {
+          name: new RegExp(`^이슈 #${number} · `),
+        });
+        await expect(marker).toHaveAccessibleName(new RegExp(label));
+        await expect(marker).toHaveAttribute('title', new RegExp(label));
+        await expect(marker).toHaveAttribute('data-recovery', kind);
+        const badge = marker.locator('svg.monster-recovery');
+        await expect(badge).toBeVisible();
+        await expect(badge).toHaveAttribute('class', icon);
+      }
+    }
+  });
+
   test(`${viewport}: 이슈와 PR의 복구·중단 글리프는 모드 전환 후에도 유지된다`, async ({
     page,
   }, testInfo) => {
