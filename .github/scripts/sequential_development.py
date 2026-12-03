@@ -116,6 +116,26 @@ def plan_for(parent):
     return plan, children
 
 
+def verified_human_review(pr, head):
+    author = ((pr.get("user") or {}).get("login") or "").lower()
+    latest = {}
+    reviews = read_repo(f"pulls/{pr['number']}/reviews?per_page=100", pages=True)
+    for review in reviews:
+        user = review.get("user") or {}
+        login = user.get("login") or ""
+        state = review.get("state")
+        if (not login or login.lower() == author or user.get("type") != "User"
+                or state not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}):
+            continue
+        latest[login.lower()] = review
+    authorized = [
+        review for review in latest.values()
+        if review.get("commit_id") == head and can_write(review["user"]["login"])
+    ]
+    return (any(review["state"] == "APPROVED" for review in authorized)
+            and not any(review["state"] == "CHANGES_REQUESTED" for review in authorized))
+
+
 def verified_completion(child):
     if child["state"] != "closed" or child.get("state_reason") != "completed":
         return False
@@ -132,9 +152,7 @@ def verified_completion(child):
             or base.get("ref") != "dev" or (base.get("repo") or {}).get("full_name") != REPO
             or not re.fullmatch(r"[a-f0-9]{40}", pr.get("merge_commit_sha") or "")
             or not re.fullmatch(r"[a-f0-9]{40}", head or "")
-            or not branch or (source.get("repo") or {}).get("full_name") != REPO
-            or not any(review.get("head") == head and (review.get("result") or {}).get("status") == "pass"
-                       for review in state.get("reviews", []))):
+            or not branch or (source.get("repo") or {}).get("full_name") != REPO):
         return False
     query = urlencode({"event": "pull_request", "head_sha": head, "branch": branch, "per_page": 20})
     runs = read_repo(f"actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
@@ -150,9 +168,17 @@ def verified_completion(child):
     if not latest or (latest.get("status"), latest.get("conclusion")) != ("completed", "success"):
         return False
     jobs = read_repo(f"actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100")["jobs"]
-    return {"Test and build", "UI test"} <= {
+    ci_passed = {"Test and build", "UI test"} <= {
         job["name"] for job in jobs if job.get("conclusion") == "success"
     }
+
+    if not ci_passed:
+        return False
+    automatic_review = any(
+        review.get("head") == head and (review.get("result") or {}).get("status") == "pass"
+        for review in state.get("reviews", [])
+    )
+    return automatic_review or verified_human_review(pr, head)
 
 
 def next_child(children):
