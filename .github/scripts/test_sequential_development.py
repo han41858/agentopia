@@ -181,7 +181,9 @@ class EvidenceTest(unittest.TestCase):
                "conclusion": "success", "pull_requests": []}
         jobs = [{"name": name, "conclusion": "success"} for name in ("Test and build", "UI test")]
 
-        def repo(path):
+        def repo(path, **options):
+            if path in {"pulls/30/reviews?per_page=100", "issues/30/comments?per_page=100"}:
+                return []
             if path == "pulls/30":
                 return pr
             if path.startswith("actions/workflows/ci.yml/runs?"):
@@ -214,6 +216,44 @@ class EvidenceTest(unittest.TestCase):
             run["conclusion"] = "success"
             jobs.pop()
             self.assertFalse(sequence.verified_completion(child))
+
+    def test_manual_approval_requires_active_write_permission_and_final_head(self):
+        head, old = "a" * 40, "b" * 40
+        pr = {"number": 30, "user": {"login": "author"}}
+        approval = {"state": "APPROVED", "commit_id": head,
+                    "user": {"login": "operator", "type": "User"}}
+        for reviews, allowed, expected in [
+            ([approval], True, True),
+            ([approval], False, False),
+            ([dict(approval, commit_id=old)], True, False),
+            ([approval, dict(approval, state="DISMISSED")], True, False),
+            ([approval, dict(approval, state="CHANGES_REQUESTED")], True, False),
+            ([approval, dict(approval, state="COMMENTED")], True, True),
+            ([dict(approval, user={"login": "author", "type": "User"})], True, False),
+            ([dict(approval, user={"login": "operator", "type": "Bot"})], True, False),
+        ]:
+            with self.subTest(reviews=reviews, allowed=allowed), patch.object(
+                sequence, "read_repo", return_value=reviews
+            ), patch.object(sequence, "can_write", return_value=allowed):
+                self.assertEqual(sequence.verified_human_review(pr, head), expected)
+
+    def test_repository_owner_can_authorize_exact_head_on_own_pr(self):
+        head, old = "a" * 40, "b" * 40
+        def command(action, sha, login="owner"):
+            return {"body": f"agentopia-{action}-head: {sha}",
+                    "user": {"login": login, "type": "User"}}
+        approval = command("approve", head)
+        for comments, expected in [
+            ([approval], True),
+            ([command("approve", old)], False),
+            ([command("approve", head, "reader")], False),
+            ([approval, command("revoke", head)], False),
+            ([approval, command("revoke", head, "reader")], True),
+        ]:
+            with self.subTest(comments=comments), patch.object(
+                sequence, "read_repo", return_value=comments
+            ), patch.object(sequence, "can_write", side_effect=lambda login: login == "owner"):
+                self.assertEqual(sequence.verified_operator_command(30, head), expected)
 
     def test_retries_reads_for_server_errors_without_retrying_permanent_errors(self):
         error = RuntimeError("GitHub GET issues/21: HTTP 503")

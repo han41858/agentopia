@@ -85,7 +85,17 @@ export type ActivityEntry = Source & {
 export type ActivityPage = { entries: ActivityEntry[]; next?: number };
 
 export type RecoveryBadge = {
-  kind: 'pending' | 'waiting' | 'repairing' | 'checking' | 'stopped' | 'failed';
+  kind:
+    | 'pending'
+    | 'waiting'
+    | 'repairing'
+    | 'checking'
+    | 'stopped'
+    | 'failed'
+    | 'preview'
+    | 'unverified';
+  stageLabel?: string;
+  previewUrl?: string;
   reason?: string;
   attempt?: number;
   limit?: number;
@@ -116,13 +126,16 @@ export type Quest = {
   victory?: boolean;
   adventurers?: Adventurer[];
   issueLeader?: 'active' | 'resting';
+  issueAutomationRun?: Source & { label: string };
   workActive?: boolean;
+  lastConfirmedAt?: string;
   automationPulls?: number[];
   issueCIStatus?: 'waiting' | 'running' | 'passed' | 'finished';
   activities?: ActivityCounts;
   activity?: ActivityProfile;
   reopened?: boolean;
   workPull?: number;
+  currentWorkPull?: number;
   recoveryBadge?: RecoveryBadge;
   issueRecoveryBadge?: RecoveryBadge;
   workReviewer?: Agent;
@@ -159,7 +172,10 @@ export type PullQuest = Source & {
   ciQueued?: boolean;
   ciParticipated?: boolean;
   automationParticipated?: boolean;
+  automationActive?: boolean;
+  head?: string;
   workActive?: boolean;
+  lastConfirmedAt?: string;
   reason?: string;
   activity?: ActivityProfile;
   activities?: ActivityCounts;
@@ -171,6 +187,8 @@ export type PullQuest = Source & {
 };
 
 export type PullLinks = {
+  previewReadyHead?: string;
+  commitCoauthors?: Agent[];
   reviewParticipants?: Agent[];
   activity?: PullActivity;
   issues: number[];
@@ -189,6 +207,7 @@ export type Report = {
   tagsPartial?: boolean;
   releases: Release[];
   updatedAt: string;
+  unverified?: { issues: number[]; pulls: number[] };
   warnings: string[];
 };
 
@@ -202,6 +221,7 @@ export type Issue = {
   user?: { login: string } | null;
   labels: { name: string }[];
   comments?: number;
+  updated_at?: string;
   sub_issues_summary?: { total: number };
 };
 export type Pull = {
@@ -280,6 +300,7 @@ const automationStages: Record<string, Stage> = {
   recovering: 'revising',
   reviewing: 'reviewing',
   waiting_ci: 'ci',
+  awaiting_preview: 'idle',
   ready: 'ci',
   merging: 'merging',
   merged: 'complete',
@@ -287,6 +308,15 @@ const automationStages: Record<string, Stage> = {
   needs_human: 'attention',
   failed: 'failed',
 };
+
+function completionWorkflow(run: Run) {
+  return run.path.split('@')[0] === '.github/workflows/ai-completion.yml';
+}
+
+function completionIssue(run: Run) {
+  const match = /^AI completion for Issue #([1-9]\d*)$/.exec(run.display_title);
+  return match ? Number(match[1]) : undefined;
+}
 
 export function runIssue(run: Run) {
   if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
@@ -328,15 +358,17 @@ export function readState(comment: Comment, region: Region) {
     const {
       run: alias,
       pr,
+      pull,
       ...state
     } = JSON.parse(
       Buffer.from(marker[1], 'base64').toString('utf8'),
-    ) as AutomationState & { run?: unknown; pr?: unknown };
+    ) as AutomationState & { run?: unknown; pr?: unknown; pull?: unknown };
     const run =
       typeof alias === 'string' && String(Number(alias)) === alias
         ? Number(alias)
         : alias;
     const runId = state.runId === undefined ? run : state.runId;
+    const pullNumber = state.pullNumber ?? pr ?? pull;
     if (
       typeof runId === 'number' &&
       Number.isSafeInteger(runId) &&
@@ -352,10 +384,11 @@ export function readState(comment: Comment, region: Region) {
         ...state,
         runId,
         pullNumber:
-          state.pullNumber ??
-          (typeof pr === 'number' && Number.isSafeInteger(pr) && pr > 0
-            ? pr
-            : undefined),
+          typeof pullNumber === 'number' &&
+          Number.isSafeInteger(pullNumber) &&
+          pullNumber > 0
+            ? pullNumber
+            : undefined,
       };
   } catch {
     return;
@@ -566,13 +599,29 @@ export function selectIssueAutomation(
     return entry;
   }
 
+  const previewFollowUps = new Map<number, Run>();
   for (const run of runs) {
     const number = runIssue(run);
     if (number !== undefined) forIssue(number).runs.push(run);
+    if (
+      run.event === 'workflow_run' &&
+      run.path.split('@')[0] ===
+        '.github/workflows/ai-development-ci-followup.yml' &&
+      run.run_attempt > (previewFollowUps.get(run.id)?.run_attempt ?? 0)
+    ) {
+      previewFollowUps.set(run.id, run);
+    }
   }
   for (const comment of comments) {
     const state = readState(comment, region);
-    if (state) forIssue(state.issue).records.push({ state, comment });
+    if (!state) continue;
+    const entry = forIssue(state.issue);
+    entry.records.push({ state, comment });
+    // This follow-up has no issue number in its run title. The bot checkpoint
+    // associates it with the issue; selection below still compares attempts.
+    const followUp =
+      state.status === 'awaiting_preview' && previewFollowUps.get(state.runId);
+    if (followUp) entry.runs.push(followUp);
   }
 
   for (const entry of byIssue.values()) {
@@ -589,6 +638,26 @@ export function selectIssueAutomation(
         (b.state.attempt ?? 1) - (a.state.attempt ?? 1) ||
         Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at),
     );
+    // Run IDs reflect trigger order, not when work actually started.
+    const active = candidates
+      .filter(
+        (run) => run.status === 'in_progress' && run.conclusion !== 'skipped',
+      )
+      .map((run) => {
+        const start = Date.parse(run.run_started_at ?? '');
+        return { run, start: Number.isNaN(start) ? -Infinity : start };
+      })
+      .sort((a, b) =>
+        a.start === b.start ? b.run.id - a.run.id : b.start - a.start,
+      )[0]?.run;
+    if (active) {
+      entry.run = active;
+      entry.record = entry.records.find(({ state }) =>
+        stateMatchesRun(state, active),
+      );
+      continue;
+    }
+
     const records = entry.records.filter(({ state }) => {
       const run = latestAttempts.get(state.runId);
       if (!run) return true;
@@ -599,16 +668,7 @@ export function selectIssueAutomation(
       );
     });
 
-    // A queued trigger hasn't taken over work from a checkpointed active run.
-    const activeRecord = records.find(({ state }) => {
-      const run = latestAttempts.get(state.runId);
-      return run?.status === 'in_progress' && stateMatchesRun(state, run);
-    });
-    const record = records.find(({ state }) => {
-      if (!activeRecord || state.runId <= activeRecord.state.runId) return true;
-      const run = latestAttempts.get(state.runId);
-      return !run || !stateMatchesRun(state, run) || runStage(run) !== 'queued';
-    });
+    const record = records[0];
 
     // A parallel trigger can exit without writing a checkpoint. A newer
     // success alone does not clear a recorded failure or request for help.
@@ -622,10 +682,10 @@ export function selectIssueAutomation(
         !(
           record &&
           candidate.id > record.state.runId &&
-          ((record === activeRecord && runStage(candidate) === 'queued') ||
-            ((record.state.status === 'failed' ||
-              record.state.status === 'needs_human') &&
-              candidate.conclusion === 'success'))
+          (record.state.status === 'needs_human' ||
+            (record.state.status === 'failed' &&
+              !record.state.recovery?.pending)) &&
+          candidate.conclusion === 'success'
         ),
     );
     if (
@@ -703,6 +763,8 @@ const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
   repairing: 'revising',
   checking: 'ci',
   stopped: 'attention',
+  preview: 'idle',
+  unverified: 'idle',
 };
 
 function confirmedIntervention(
@@ -721,6 +783,13 @@ function confirmedIntervention(
       reason:
         state?.status === 'failed' ? (reason ?? failureReason) : failureReason,
     };
+}
+
+function interrupted(run?: Run): boolean {
+  return (
+    run?.status === 'completed' &&
+    (run.conclusion === 'cancelled' || run.conclusion === 'timed_out')
+  );
 }
 
 function approvalRequired(run?: Run): RecoveryBadge | undefined {
@@ -800,9 +869,15 @@ export function makeForges(
 ): PullQuest[] {
   const work = new Map<number, Quest[]>();
   const automationPulls = new Set<number>();
+  const currentWork = new Map<number, Quest[]>();
   for (const quest of quests) {
     for (const number of quest.automationPulls ?? [])
       automationPulls.add(number);
+    if (quest.currentWorkPull !== undefined) {
+      const current = currentWork.get(quest.currentWorkPull) ?? [];
+      current.push(quest);
+      currentWork.set(quest.currentWorkPull, current);
+    }
     if (quest.workPull === undefined) continue;
     const current = work.get(quest.workPull) ?? [];
     current.push(quest);
@@ -822,10 +897,16 @@ export function makeForges(
       const cancelled = pull.state === 'closed' && !pull.merged_at;
       const relatedWork =
         pull.merged_at || cancelled ? [] : (work.get(pull.number) ?? []);
+      const currentQuests = currentWork.get(pull.number) ?? [];
+      const automationActive = currentQuests.some(
+        (quest) => quest.issueAutomationRun,
+      );
       const recoveryBadge =
         cancelled || pull.merged_at
           ? undefined
-          : (relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
+          : (currentQuests.find((quest) => quest.issueRecoveryBadge)
+              ?.issueRecoveryBadge ??
+            relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
             approvalRequired(ci));
       const workers = new Map<Agent, Adventurer>();
       for (const quest of relatedWork) {
@@ -856,6 +937,13 @@ export function makeForges(
               !previous?.active &&
               Boolean(member.fallen || previous?.fallen),
           });
+        }
+      }
+      if (pull.state === 'open') {
+        for (const agent of review?.commitCoauthors ?? []) {
+          const member: Adventurer = workers.get(agent) ?? { agent, roles: [] };
+          if (!member.roles.includes('develop')) member.roles.push('develop');
+          workers.set(agent, member);
         }
       }
       for (const agent of review?.reviewParticipants ??
@@ -889,6 +977,7 @@ export function makeForges(
                     : 'idle'));
       return {
         number: pull.number,
+        head: pull.head.sha,
         title: pull.title,
         url: pull.html_url,
         draft: pull.draft,
@@ -905,6 +994,7 @@ export function makeForges(
               (ci && `CI · ${ci.conclusion ?? ci.status}`))
             : undefined,
         recoveryBadge,
+        automationActive: automationActive || undefined,
         workActive: relatedWork.some((quest) => quest.workActive) || undefined,
         ciQueued:
           (quality === 'ci' || recoveryBadge?.kind === 'checking') &&
@@ -981,6 +1071,30 @@ export function withPublishedRelease(quest: Quest, releases: Release[]): Quest {
     : { ...quest, released: true };
 }
 
+export function previewApprovalUrl(
+  comment: Comment,
+  pull: Pull,
+  region: Region,
+) {
+  if (
+    comment.user?.login !== 'github-actions[bot]' ||
+    !comment.html_url.startsWith(`${pull.html_url}#issuecomment-`)
+  )
+    return;
+  const head = pull.head.sha;
+  const marker = `<!-- ${region.slug.split('/')[1]}-ai-notice:vercel-preview-${head} -->`;
+  if (
+    !comment.body.includes(marker) ||
+    !comment.body.includes('preview_approved_head')
+  )
+    return;
+  const match =
+    /^커밋 ([a-f0-9]{40})의 \[Vercel 프리뷰\]\((https:\/\/[a-z0-9-]+\.vercel\.app)\)/.exec(
+      comment.body,
+    );
+  if (match?.[1] === head) return match[2];
+}
+
 export function makeQuests(
   region: Region,
   issues: Issue[],
@@ -991,8 +1105,22 @@ export function makeQuests(
   releases: Release[],
   pullLinks: ReadonlyMap<number, PullLinks> = new Map(),
   index = indexPulls(region, pulls, runs, pullLinks),
+  actionsAvailable = true,
 ): Quest[] {
+  const now = Date.now();
+  const oldestRun = runs.reduce(
+    (oldest, run) => Math.min(oldest, Date.parse(run.created_at) || Infinity),
+    Infinity,
+  );
+  const sequentialParents = new Set(
+    issues
+      .filter(({ labels }) =>
+        labels.some(({ name }) => name === 'ai:sequential'),
+      )
+      .map(({ number }) => number),
+  );
   const byIssue = selectIssueAutomation(region, runs, comments);
+  const completions = runs.filter(completionWorkflow);
 
   const pullsByIssue = new Map<number, Pull[]>();
   for (const pull of pulls) {
@@ -1007,8 +1135,12 @@ export function makeQuests(
     childrenByIssue.set(parent, (childrenByIssue.get(parent) ?? 0) + 1);
 
   const discussion = new Map<number, Map<string, string>>();
+  const commentsByNumber = new Map<number, Comment[]>();
   for (const entry of comments) {
     const number = Number(entry.issue_url.split('/').pop());
+    const entries = commentsByNumber.get(number) ?? [];
+    entries.push(entry);
+    commentsByNumber.set(number, entries);
     const conversation = discussion.get(number) ?? new Map<string, string>();
     conversation.set(entry.html_url, entry.user?.login ?? '');
     discussion.set(number, conversation);
@@ -1026,8 +1158,14 @@ export function makeQuests(
         item.state === 'open' &&
         run?.pull_requests.some(({ number }) => number === item.number),
     );
+    const checkpointPull = issuePulls.find(
+      (item) => item.number === state?.pullNumber,
+    );
     const headPulls = issuePulls.filter(
-      (item) => item.state === 'open' && item.head.sha === state?.head,
+      (item) =>
+        item.state === 'open' &&
+        item.head.sha === state?.head &&
+        (state.pullNumber === undefined || item.number === state.pullNumber),
     );
     const recordedPull = issuePulls.find(
       (item) =>
@@ -1046,15 +1184,19 @@ export function makeQuests(
                 (state.attempt ?? 1) < run.run_attempt),
           )?.state
         : undefined;
-    const retryPull =
-      pendingRetry?.status === 'failed'
-        ? issuePulls.find(
-            (item) =>
-              item.state === 'open' &&
-              item.number === pendingRetry.pullNumber &&
-              item.head.sha === pendingRetry.head,
-          )
+    const interruptedRetry =
+      pendingRetry?.status === 'failed' ||
+      pendingRetry?.status === 'needs_human'
+        ? pendingRetry
         : undefined;
+    const retryPull = interruptedRetry
+      ? issuePulls.find(
+          (item) =>
+            item.state === 'open' &&
+            item.number === interruptedRetry.pullNumber &&
+            item.head.sha === interruptedRetry.head,
+        )
+      : undefined;
     const workPull =
       recordedPull ??
       (runPulls.length === 1
@@ -1062,7 +1204,7 @@ export function makeQuests(
         : headPulls.length === 1
           ? headPulls[0]
           : retryPull);
-    const pull = workPull ?? issuePulls[0];
+    const pull = workPull ?? checkpointPull ?? issuePulls[0];
     const indexed = pull && index.get(pull.number);
     const ciHistory = indexed?.ciHistory ?? [];
     const ci = indexed?.ci;
@@ -1163,6 +1305,36 @@ export function makeQuests(
     const review = state?.reviews?.findLast(
       (item) => item.head === (pull?.head.sha ?? state.head),
     )?.result?.status;
+    const latestCompletion = completions
+      .filter((candidate) => {
+        if (
+          (run && candidate.id < run.id) ||
+          (state && candidate.id < state.runId) ||
+          (checkpointPull?.state === 'open' && !recordedPull)
+        )
+          return false;
+        const target = completionIssue(candidate);
+        if (target !== undefined && target !== issue.number) return false;
+        if (candidate.pull_requests.length)
+          return (
+            recordedPull &&
+            candidate.head_sha === recordedPull.head.sha &&
+            candidate.pull_requests.some(
+              ({ number }) => number === recordedPull.number,
+            )
+          );
+        return target === issue.number;
+      })
+      .reduce<Run | undefined>(
+        (latest, candidate) =>
+          !latest ||
+          candidate.id > latest.id ||
+          (candidate.id === latest.id &&
+            candidate.run_attempt > latest.run_attempt)
+            ? candidate
+            : latest,
+        undefined,
+      );
     const approvedForCompletion =
       matchingRun &&
       state?.status === 'ready' &&
@@ -1214,20 +1386,51 @@ export function makeQuests(
     if ((stage === 'idle' && victory) || reviewedPullMerged) {
       stage = 'complete';
     }
+    const staleCheckpointHead =
+      checkpointPull && checkpointPull.head.sha !== state?.head;
     if (
       run?.status === 'completed' &&
-      (!state ||
-        (state.runId === run.id && (state.attempt ?? 1) === run.run_attempt)) &&
+      (!state || (matchingRun && !staleCheckpointHead)) &&
       ((stage === 'idle' && outcome === 'complete') ||
         stage === 'queued' ||
         stage === 'developing' ||
         stage === 'revising' ||
-        stage === 'reviewing' ||
-        stage === 'merging')
+        stage === 'reviewing')
     ) {
       stage = 'returned';
       evidence = runSource(run);
     }
+    const newerCI =
+      issue.state === 'open' &&
+      !automationRunning &&
+      record &&
+      pull?.number === state?.pullNumber &&
+      pull?.state === 'open' &&
+      !pull.merged_at &&
+      ci &&
+      (state?.status === 'needs_human' || state?.status === 'failed') &&
+      Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
+        ? ci
+        : undefined;
+    // Passing CI on a replacement commit clears a previous CI blocker,
+    // but the new commit still needs its own review.
+    const reviewAfterCIStop =
+      staleCheckpointHead &&
+      state?.phase === '리뷰 전 CI' &&
+      newerCI?.status === 'completed' &&
+      newerCI.conclusion === 'success';
+    const currentCIReplacesStop =
+      newerCI &&
+      (reviewAfterCIStop ||
+        runStage(newerCI) === 'queued' ||
+        runStage(newerCI) === 'developing');
+    if (currentCIReplacesStop) {
+      stage = 'ci';
+      evidence = runSource(newerCI);
+      reason = undefined;
+      detail = undefined;
+    }
+
     const manuallyStopped =
       issue.state === 'open' &&
       issue.labels.some(({ name }) => name === 'ai:stop');
@@ -1242,21 +1445,53 @@ export function makeQuests(
       detail = undefined;
     }
 
+    const completion =
+      issue.state === 'open' &&
+      !manuallyStopped &&
+      !victory &&
+      state?.status !== 'reopened'
+        ? (latestCompletion ??
+          (approvedForCompletion || (matchingRun && state?.status === 'merging')
+            ? run
+            : undefined))
+        : undefined;
+    const completing = completion?.status === 'in_progress';
+    const completionFailed =
+      completion?.status === 'completed' &&
+      completion.conclusion === 'failure' &&
+      (completion === latestCompletion || ci?.conclusion === 'success');
     const issueStop =
       issue.state !== 'open'
         ? undefined
         : manuallyStopped
           ? { kind: 'stopped' as const, reason }
-          : (confirmedIntervention(
-              state,
-              outcome === 'failed' &&
-                stage === 'failed' &&
-                !approvedForCompletion,
-              reason,
-            ) ??
-            (stage === 'attention'
-              ? (approvalRequired(run) ?? approvalRequired(ci))
-              : undefined));
+          : completing
+            ? undefined
+            : completionFailed
+              ? {
+                  kind: 'stopped' as const,
+                  stageLabel: '완료 단계 실패',
+                  reason: 'AI completion 실행이 실패했습니다.',
+                }
+              : currentCIReplacesStop
+                ? undefined
+                : (confirmedIntervention(
+                    state,
+                    outcome === 'failed' &&
+                      !interrupted(run) &&
+                      stage === 'failed' &&
+                      !approvedForCompletion,
+                    reason,
+                  ) ??
+                  (stage === 'attention'
+                    ? (approvalRequired(run) ?? approvalRequired(ci))
+                    : undefined));
+    if (completing || completionFailed) {
+      stage = completing ? 'merging' : 'attention';
+      evidence = runSource(completion!);
+      reason = issueStop?.reason;
+      detail = undefined;
+    }
     const queuedBadge: RecoveryBadge | undefined =
       stage === 'queued' && issue.state === 'open'
         ? {
@@ -1267,14 +1502,116 @@ export function makeQuests(
                   (prior) =>
                     prior.id < run.id && prior.conclusion === 'failure',
                 ) ||
-                pendingRetry?.status === 'failed')
+                interruptedRetry)
                 ? 'waiting'
                 : 'pending',
           }
         : undefined;
-    const recoveryBadge =
-      recordedPull && issue.state === 'open'
+    const previewUrl =
+      issue.state === 'open' &&
+      state?.status === 'awaiting_preview' &&
+      matchingRun &&
+      run?.status === 'completed' &&
+      run.conclusion === 'success' &&
+      recordedPull &&
+      recordedPull.draft &&
+      (!ci || (ci.status === 'completed' && ci.conclusion === 'success')) &&
+      pullLinks.get(recordedPull.number)?.previewReadyHead ===
+        recordedPull.head.sha
+        ? commentsByNumber
+            .get(recordedPull.number)
+            ?.map((entry) => previewApprovalUrl(entry, recordedPull, region))
+            .findLast(Boolean)
+        : undefined;
+    const previewBadge: RecoveryBadge | undefined = previewUrl
+      ? { kind: 'preview', previewUrl }
+      : undefined;
+    // Keep transition badges issue-only. The forge still shows the activity
+    // and recovery state of its own PR and CI.
+    const developRequested = issue.labels.some(
+      ({ name }) => name === 'ai:develop',
+    );
+    const transitionBadge = ((): RecoveryBadge | undefined => {
+      if (issue.state !== 'open' || issueStop || completing) return;
+      if (reviewAfterCIStop)
+        return { kind: 'waiting', stageLabel: '리뷰 대기' };
+      if (victory && !automationRunning)
+        return { kind: 'waiting', stageLabel: '이슈 종료 대기' };
+      if (state?.status === 'reopened') return;
+
+      // A cancelled parallel trigger cannot override the selected attempt.
+      const developmentInterrupted = interrupted(run);
+      const currentCI =
+        pull?.state === 'open' && !pull.merged_at ? ci : undefined;
+      const ciPassed =
+        currentCI?.status === 'completed' && currentCI.conclusion === 'success';
+      const ciFailed =
+        currentCI?.status === 'completed' && currentCI.conclusion === 'failure';
+      const ciStarted = Date.parse(currentCI?.run_started_at ?? '');
+      const developmentStarted = Date.parse(run?.run_started_at ?? '');
+      const developmentAfterCI =
+        run &&
+        currentCI &&
+        (run.status !== 'completed' ||
+          (Number.isFinite(ciStarted) && Number.isFinite(developmentStarted)
+            ? developmentStarted > ciStarted
+            : run.id > currentCI.id));
+      if (
+        developmentInterrupted ||
+        (interrupted(currentCI) && !developmentAfterCI)
+      )
+        return { kind: 'stopped', stageLabel: '취소됨' };
+
+      if (recordedPull && ciPassed) {
+        if (
+          state?.status === 'waiting_ci' &&
+          running &&
+          state.reviewInProgress !== recordedPull.head.sha &&
+          !state.reviews?.some(({ head }) => head === recordedPull.head.sha)
+        )
+          return { kind: 'waiting', stageLabel: '리뷰 대기' };
+        if (
+          state?.status === 'ready' ||
+          (state?.status === 'merging' && !running)
+        )
+          return { kind: 'waiting', stageLabel: '머지 대기' };
+      }
+      if (state?.status === 'awaiting_preview' && recordedPull && !previewBadge)
+        return { kind: 'waiting', stageLabel: '프리뷰 준비 중' };
+      if (
+        recordedPull &&
+        ciFailed &&
+        ((state?.recovery?.pending && (!run || run.status === 'completed')) ||
+          state?.status === 'waiting_ci' ||
+          state?.status === 'ready')
+      )
+        return { kind: 'waiting', stageLabel: '재시도 대기' };
+      if (
+        stage === 'returned' &&
+        !state &&
+        developRequested &&
+        sequentialParents.has(parents.get(issue.number) ?? -1)
+      )
+        return { kind: 'waiting', stageLabel: '순서 대기' };
+      if (stage === 'returned' && state)
+        return { kind: 'stopped', stageLabel: '작업 종료 후 기록 없음' };
+      const updated = Date.parse(issue.updated_at ?? '');
+      if (
+        developRequested &&
+        actionsAvailable &&
+        !automation.length &&
+        !state &&
+        updated <= now &&
+        now - updated <= 10 * 60_000 &&
+        (runs.length < 100 || updated > oldestRun)
+      )
+        return { kind: 'pending', stageLabel: '실행 요청됨' };
+    })();
+    const recoveryBadge = completing
+      ? undefined
+      : recordedPull && issue.state === 'open'
         ? (issueStop ??
+          previewBadge ??
           pullRecoveryBadge(state, recordedPull, ci, run) ??
           queuedBadge)
         : workPull
@@ -1294,12 +1631,6 @@ export function makeQuests(
             : ci.conclusion === 'success'
               ? 'passed'
               : 'finished';
-    const issueLeader =
-      issue.state !== 'open' || !actionsParticipated
-        ? undefined
-        : pull?.state === 'open' && ci?.status === 'in_progress'
-          ? 'active'
-          : 'resting';
     const addAdventurer = (
       agent: Agent,
       role: AdventurerRole,
@@ -1417,6 +1748,39 @@ export function makeQuests(
       reviews: activity.reviews,
     };
 
+    const workActive =
+      completing ||
+      (automationRunning &&
+        ['developing', 'reviewing', 'revising', 'merging'].includes(stage)) ||
+      undefined;
+    const visibleAdventurers =
+      automationRunning &&
+      (!record ||
+        ((stage === 'developing' || stage === 'revising') &&
+          !assignedDeveloper) ||
+        (stage === 'reviewing' && !assignedReviewer))
+        ? [...adventurers.values()].filter(({ agent }) =>
+            earlierDevelopers.includes(agent),
+          )
+        : [...adventurers.values()];
+    const issueAutomationRun =
+      completing && completion
+        ? { ...runSource(completion), label: '완료 단계 실행 중' }
+        : workActive &&
+            run &&
+            !issueStop &&
+            issueCIStatus !== 'running' &&
+            !visibleAdventurers.some(({ active, fallen }) => active && !fallen)
+          ? { ...runSource(run), label: '자동화 실행 중' }
+          : undefined;
+    const issueLeader =
+      issue.state !== 'open' || (!actionsParticipated && !latestCompletion)
+        ? undefined
+        : (pull?.state === 'open' && issueCIStatus === 'running') ||
+            issueAutomationRun
+          ? 'active'
+          : 'resting';
+
     const quest: Quest = {
       number: issue.number,
       title: issue.title,
@@ -1440,27 +1804,22 @@ export function makeQuests(
         (matchingRun || recoveryBadge) && issue.state === 'open'
           ? workPull?.number
           : undefined,
+      currentWorkPull:
+        issue.state === 'open'
+          ? (recordedPull ?? retryPull)?.number
+          : undefined,
       recoveryBadge,
-      issueRecoveryBadge: issueStop
-        ? { ...issueStop, reason: issueStop.reason || reason }
-        : (recoveryBadge ?? queuedBadge),
-      workActive:
-        (automationRunning &&
-          ['developing', 'reviewing', 'revising', 'merging'].includes(stage)) ||
-        undefined,
+      issueRecoveryBadge: completing
+        ? undefined
+        : issueStop
+          ? { ...issueStop, reason: issueStop.reason || reason }
+          : (previewBadge ?? transitionBadge ?? recoveryBadge ?? queuedBadge),
+      workActive,
       issueLeader,
+      issueAutomationRun,
       automationPulls: automationPulls.length ? automationPulls : undefined,
       issueCIStatus,
-      adventurers:
-        automationRunning &&
-        (!record ||
-          ((stage === 'developing' || stage === 'revising') &&
-            !assignedDeveloper) ||
-          (stage === 'reviewing' && !assignedReviewer))
-          ? [...adventurers.values()].filter(({ agent }) =>
-              earlierDevelopers.includes(agent),
-            )
-          : [...adventurers.values()],
+      adventurers: visibleAdventurers,
       activities,
       activity,
       issueComments: issue.comments,
@@ -1475,7 +1834,10 @@ export function makeQuests(
         fallbackReason && reason === fallbackReason ? true : undefined,
       detail,
       evidence,
-      automationStatus,
+      automationStatus:
+        currentCIReplacesStop && !manuallyStopped
+          ? undefined
+          : automationStatus,
       developer,
       reviewer,
       review,
@@ -1495,7 +1857,12 @@ export function makeQuests(
             : item.state,
       })),
       runs: latestWorkflowRuns(
-        [...automation, ...(ci ? [ci] : []), ...earlierCI].map(runSource),
+        [
+          ...automation,
+          ...(latestCompletion ? [latestCompletion] : []),
+          ...(ci ? [ci] : []),
+          ...earlierCI,
+        ].map(runSource),
       ),
     };
     return withPublishedRelease(quest, releases);

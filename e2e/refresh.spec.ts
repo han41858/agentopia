@@ -461,7 +461,7 @@ for (const [developer, reviewer] of [
     await settled(page);
     const marker = page.getByRole('button', { name: /PR #11/ });
     pull.automationParticipated = true;
-    for (const reviewing of [true, false, true]) {
+    for (const reviewing of [false, true, false, true]) {
       const avatar = marker.locator(`.${reviewer} .adventurer-avatar`);
       pull.stage = reviewing ? 'reviewing' : 'idle';
       pull.adventurers = [
@@ -480,6 +480,10 @@ for (const [developer, reviewer] of [
       );
       await expect(party.nth(1).locator(`.${developer}`)).toHaveCount(1);
       await expect(party.nth(2).locator(`.${reviewer}`)).toHaveCount(1);
+      await expect(party.nth(1).locator('.adventurer-avatar')).toHaveCSS(
+        'animation-name',
+        'none',
+      );
       await expect(avatar).toHaveCSS(
         'animation-name',
         reviewing ? 'review-nod' : 'none',
@@ -561,3 +565,78 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
   await page.getByRole('button', { name: '새로 고침' }).click();
   await expect.poll(() => requests.at(-1)).toEqual(['GET', null]);
 });
+
+for (const width of [390, 1280]) {
+  test(`${width}px: 갱신 실패를 확인 중으로 표시하고 다음 성공에서 복구한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openWorld(page, [alpha]);
+    const issue = page.getByRole('button', { name: /^이슈 #1 · / });
+    let mode: 'partial' | 'failure' | 'success' = 'partial';
+    let forced = 0;
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (
+        params.get('repo') !== alpha ||
+        params.get('refresh') !== '1' ||
+        params.has('summary') ||
+        params.has('activity') ||
+        params.has('heritage')
+      )
+        return route.fallback();
+      forced++;
+      if (mode === 'failure')
+        return route.fulfill({
+          status: 502,
+          json: { error: 'GitHub 일시 오류' },
+        });
+      return route.fulfill({
+        json:
+          mode === 'partial'
+            ? {
+                ...alphaReport,
+                unverified: { issues: [1], pulls: [11] },
+                warnings: ['Actions'],
+              }
+            : alphaReport,
+      });
+    });
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    const clickRefresh = async () => {
+      if (width === 390) {
+        const bookmark = page.locator('.header-bookmark');
+        if ((await bookmark.getAttribute('aria-expanded')) === 'false')
+          await page.getByRole('button', { name: '상단 도구 열기' }).click();
+        await expect(page.locator('.header-tools')).toHaveAttribute(
+          'data-open',
+          'true',
+        );
+      }
+      const expectedRequests = forced + 1;
+      await refresh.click();
+      await expect.poll(() => forced).toBe(expectedRequests);
+      await settled(page);
+    };
+    await clickRefresh();
+    await expect(issue).toHaveAttribute('data-recovery', 'unverified');
+    await expect(
+      page.getByRole('button', { name: /^PR #11 · / }),
+    ).toHaveAttribute('data-recovery', 'unverified');
+    await issue.click();
+    const dialog = page.getByRole('dialog', { name: '이슈 #1' });
+    await expect(dialog.locator('time[datetime]').first()).toHaveAttribute(
+      'datetime',
+      alphaReport.updatedAt,
+    );
+    await dialog.getByRole('button', { name: '닫기' }).click();
+
+    mode = 'failure';
+    await clickRefresh();
+    await expect(issue).toHaveAccessibleName(/확인 중/);
+    mode = 'success';
+    await clickRefresh();
+    await expect(issue).not.toHaveAccessibleName(/확인 중/);
+    expect(forced).toBe(3);
+  });
+}

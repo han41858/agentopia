@@ -111,7 +111,7 @@ svg {
 .world-controls {
   position: relative;
   display: grid;
-  grid-template-areas: 'mode add token refresh';
+  grid-template-areas: 'mode add token order refresh';
   align-items: center;
 }
 .world-controls > .mode-switch {
@@ -122,6 +122,9 @@ svg {
 }
 .world-controls > .ticket-button {
   grid-area: token;
+}
+.world-controls > .kingdom-order-button {
+  grid-area: order;
 }
 .world-controls > .refresh-button,
 .refresh-usage {
@@ -174,6 +177,7 @@ svg {
 }
 .add-repository-button,
 .ticket-button,
+.kingdom-order-button,
 .refresh-button,
 .header-bookmark {
   width: var(--header-button-size);
@@ -181,8 +185,13 @@ svg {
   padding: 0;
 }
 .add-repository-button,
-.ticket-button {
+.ticket-button,
+.kingdom-order-button {
   justify-content: center;
+}
+.kingdom-order-button:disabled {
+  cursor: not-allowed;
+  border-color: #536372;
 }
 .ticket-button[data-tone='checking'] {
   color: #e6c488;

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 
 # 빌드된 화면이나 UI 테스트 자체에 영향을 주는 경로입니다.
 UI_PREFIXES = ("src/", "server/", "api/", "assets/", "e2e/")
@@ -14,6 +15,8 @@ UI_FILES = {
     "playwright.config.ts",
     ".github/workflows/ci.yml",
     ".github/scripts/ui_test_scope.py",
+    ".github/scripts/ui_test_summary.py",
+    ".github/scripts/ai-development/ui-report.mjs",
 }
 NO_COMMIT = "0" * 40
 
@@ -58,6 +61,10 @@ def needs_ui_test(event, before):
 
 
 def main():
+    if sys.argv[1:] == ["--affects-ui"]:
+        # 게시 전 검사는 NUL로 구분한 후보의 변경 경로를 전달합니다.
+        print("true" if affects_ui([path for path in sys.stdin.read().split("\0") if path]) else "false")
+        return
     run = needs_ui_test(os.environ.get("GITHUB_EVENT_NAME", ""), os.environ.get("BEFORE_SHA", ""))
     print(f"UI test {'runs' if run else 'skipped: no screen-related change'}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

@@ -28,7 +28,8 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run format:check
-      - run: npm test
+      - name: Run npm test
+        run: npm run test:diagnostics
       - run: npm run build
       - run: node --test .github/scripts/ai-development/*.test.mjs
       - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
@@ -57,10 +58,20 @@ jobs:
         run: npm ci --ignore-scripts
       - if: steps.scope.outputs.run == 'true'
         run: npx playwright install --with-deps --only-shell chromium
+      # CI에서는 실패한 테스트를 한 번 재시도하고 JSON 결과를 남깁니다(playwright.config.ts).
       - if: steps.scope.outputs.run == 'true'
         run: npm run test:ui
+      # 재시도에서도 실패한 테스트는 오류, 재시도에서 통과한 flaky 테스트는 경고 주석으로
+      # 단언·기대값·측정 첨부를 남깁니다. 경고 주석은 AI 수정 요청에 전달되지 않습니다.
+      - name: Annotate failed and flaky UI tests
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        run: node .github/scripts/ai-development/ui-report.mjs test-results/results.json
+      - name: Summarize flaky and failed UI tests
+        id: summary
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        run: python3 .github/scripts/ui_test_summary.py test-results/results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: ${{ failure() || steps.summary.outputs.flaky == 'true' }}
         with:
           name: ui-test-results
           path: test-results/

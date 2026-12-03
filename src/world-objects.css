@@ -8,12 +8,6 @@
   align-content: start;
   padding: 14px clamp(12px, 4vw, 44px) 18px;
 }
-@media (max-width: 640px) {
-  .map-viewport {
-    /* The header already reserves room for the expanded bookmark's usage line. */
-    padding-block-start: 2px;
-  }
-}
 .kingdoms {
   width: 100%;
   margin-inline: auto;
@@ -33,6 +27,23 @@
   width: max-content;
   max-width: min(100%, 720px);
   padding: 25px clamp(22px, 5vw, 24px) 34px;
+}
+@media (max-width: 640px) {
+  .map-viewport {
+    /* The header already reserves room for the expanded bookmark's usage line. */
+    padding-block-start: 2px;
+    padding-inline: 2px;
+  }
+  .kingdoms {
+    column-gap: 4px;
+  }
+  .kingdom-area {
+    padding-inline: 16px;
+  }
+  /* Four heritage buildings need the original clearance along the arch. */
+  .kingdom-area:not(:has(.heritage-arc > .heritage-slot:nth-child(4))) {
+    --heritage-courtyard-padding-inline: 16px;
+  }
 }
 .kingdom-area:has(> .branch-roads .branch-bridge) {
   /* Move only the wall; the bridge and facility rows keep their available width. */

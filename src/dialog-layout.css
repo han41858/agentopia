@@ -243,14 +243,15 @@
 .palace-dialog .release-history {
   max-height: none;
   overflow: visible;
+  column-gap: 8px;
 }
 .palace-dialog .release-row {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
+  padding-inline: 6px;
 }
 .palace-dialog .release-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .heritage-dialog .heritage-total {
   display: block;
@@ -436,4 +437,72 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+.kingdom-order-strip {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 4px 10px;
+  margin-block: 8px;
+  overscroll-behavior-inline: contain;
+}
+
+.kingdom-order-card {
+  display: grid;
+  flex: 0 0 96px;
+  min-width: 0;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--kingdom-accent);
+  border-radius: 7px;
+  color: var(--kingdom-accent);
+  background: var(--panel);
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.kingdom-order-card > img {
+  pointer-events: none;
+}
+
+.kingdom-order-card span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kingdom-order-card[data-dragging] {
+  outline: 2px dashed currentColor;
+  outline-offset: -3px;
+  cursor: grabbing;
+  border-color: transparent;
+  background: transparent;
+}
+
+.kingdom-order-card[data-dragging] > * {
+  visibility: hidden;
+}
+
+.kingdom-order-drag-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.kingdom-order-drag-card {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+
+.kingdom-order-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

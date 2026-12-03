@@ -293,11 +293,76 @@ test.describe('왕국 기본 표시', () => {
       await expect(leader).toBeVisible();
       await expect(party.locator('.adventurer-glyph')).toHaveCount(0);
 
-      quest = {
+      const runUrl = `https://github.com/${alpha}/actions/runs/104`;
+      const unassigned: Quest = {
         ...quest,
+        workActive: true,
+        issueLeader: 'active',
+        issueAutomationRun: {
+          title: 'AI development',
+          url: runUrl,
+          status: 'in_progress',
+          label: '자동화 실행 중',
+        },
+        automationStatus: undefined,
+      };
+      const assigned: Quest = {
+        ...unassigned,
+        issueLeader: 'resting',
+        issueAutomationRun: undefined,
         adventurers: [{ ...developers, active: 'develop' }],
       };
-      await page.reload();
+      const initialViewport = page.viewportSize();
+      const runningGlyph = marker.locator('.marker-running');
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        quest = unassigned;
+        await page.reload();
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        await expect(marker).toHaveAccessibleName(/GitHub · 자동화 실행 중/);
+        await expect(marker).not.toHaveAccessibleName(/CI 실행 중/);
+        await expect(activeLeader).toBeVisible();
+        await expect(moving).toHaveCount(0);
+
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await expect(runningGlyph).toBeHidden();
+        await expect
+          .poll(() =>
+            activeLeader.evaluate((leader) =>
+              [leader, ...leader.querySelectorAll('*')].some(
+                (element) => getComputedStyle(element).animationName !== 'none',
+              ),
+            ),
+          )
+          .toBe(true);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect(runningGlyph).toBeVisible();
+
+        await marker.click();
+        const dialog = page.getByRole('dialog', {
+          name: '이슈 #4',
+          exact: true,
+        });
+        const statusLink = dialog.getByRole('link', { name: /자동화 실행 중/ });
+        await expect(statusLink).toHaveText('자동화 실행 중');
+        await expect(statusLink).toHaveAttribute('href', runUrl);
+        await dialog.getByRole('button', { name: '닫기' }).click();
+
+        quest = assigned;
+        await page.reload();
+        await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
+        await expect(marker).not.toHaveAccessibleName(/자동화 실행 중/);
+        await expect(activeLeader).toHaveCount(0);
+        await expect(leader).toBeVisible();
+        await expect(runningGlyph).toBeVisible();
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await expect(runningGlyph).toBeHidden();
+      }
+      if (initialViewport) await page.setViewportSize(initialViewport);
+      quest = { ...assigned, workActive: undefined };
       await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
       await expect(moving).toHaveCount(1);
       await expect(moving).toHaveClass(/codex active develop/);
@@ -616,8 +681,8 @@ test.describe('왕국 기본 표시', () => {
   }
 
   for (const mode of ['world', 'simple'] as const) {
-    for (const width of [1100, 390]) {
-      test(`${mode} ${width}px: 강조된 PR·이슈 연결선이 부모 마커를 우회한다`, async ({
+    for (const width of [390, 1280]) {
+      test(`${mode} ${width}px: PR·이슈 연결선이 같은 경로로 가려진 구간을 드러낸다`, async ({
         page,
       }, testInfo) => {
         await page.setViewportSize({ width, height: 900 });
@@ -637,9 +702,17 @@ test.describe('왕국 기본 표시', () => {
           await route.fulfill({
             json: {
               ...alphaReport,
-              quests: alphaReport.quests.filter(({ number }) => number <= 3),
+              // Keep hierarchy highlighting separate from line occlusion by
+              // using an independent issue as the blocked endpoint.
+              quests: alphaReport.quests
+                .filter(({ number }) => number <= 4)
+                .map((quest) =>
+                  quest.number === 4
+                    ? { ...quest, released: false, pulls: [] }
+                    : quest,
+                ),
               forges: alphaReport.forges!.map((pull) =>
-                pull.number === 12 ? { ...pull, issues: [2, 3] } : pull,
+                pull.number === 12 ? { ...pull, issues: [3, 4] } : pull,
               ),
             },
           });
@@ -657,8 +730,10 @@ test.describe('왕국 기본 표시', () => {
           kingdom.locator(`[data-road-issue="${number}"]`);
         const road = (pull: number, target: number) =>
           kingdom.locator(`[data-road-key="pr-${pull}-issue-${target}"]`);
-        const blocked = road(12, 2);
+        const blocked = road(12, 4);
         const clear = road(12, 3);
+        const target = issue(4);
+        const occluders = [1, 2];
         const unrelated = road(11, 1);
         const pull = kingdom.getByRole('button', { name: /^PR #12 · / });
         await expect(blocked).toBeAttached();
@@ -668,31 +743,41 @@ test.describe('왕국 기본 표시', () => {
         // Pin the real click targets relative to the measured PR marker so the
         // collision is reproducible in both modes regardless of sprite size.
         await kingdom.evaluate((region) => {
-          (region as HTMLElement).style.paddingBottom = '240px';
+          if (!(region instanceof HTMLElement))
+            throw new Error('왕국 영역이 없습니다.');
+          region.style.paddingBottom = '240px';
           const area = region.getBoundingClientRect();
           const facility = region
             .querySelector('[data-road-pr="12"]')!
             .getBoundingClientRect();
           const x = facility.left + facility.width / 2;
           function place(number: number, centerX: number, top: number) {
-            const marker = region.querySelector<HTMLElement>(
+            const marker = region.querySelector(
               `[data-road-issue="${number}"]`,
-            )!;
+            );
+            if (!(marker instanceof HTMLElement))
+              throw new Error(`이슈 #${number} 마커가 없습니다.`);
             const rect = marker.getBoundingClientRect();
-            marker.style.translate = `${centerX - rect.left - rect.width / 2}px ${top - rect.top}px`;
+            // Convert scaled screen distances to CSS layout pixels.
+            const scaleX = rect.width / marker.offsetWidth;
+            const scaleY = rect.height / marker.offsetHeight;
+            const dx = (centerX - rect.left - rect.width / 2) / scaleX;
+            const dy = (top - rect.top) / scaleY;
+            marker.style.translate = `${dx}px ${dy}px`;
             return marker.getBoundingClientRect();
           }
           const side = x < area.left + area.width / 2 ? 1 : -1;
           const clearTarget = place(3, x + side * 100, facility.bottom + 22);
-          // Keep the parent between the anchors, never on top of either one.
+          // Keep both blockers between the anchors without overlapping them.
           const parent = place(
             1,
             x,
             Math.max(facility.bottom + 95, clearTarget.bottom + 24),
           );
-          const blockedTarget = place(2, x, parent.bottom + 44);
-          (region as HTMLElement).style.paddingBottom =
-            `${240 + Math.max(0, blockedTarget.bottom + 12 - area.bottom)}px`;
+          const ordinary = place(2, x, parent.bottom + 24);
+          const blockedTarget = place(4, x, ordinary.bottom + 44);
+          const extra = Math.max(0, blockedTarget.bottom + 12 - area.bottom);
+          region.style.paddingBottom = `${240 + extra}px`;
           // Trigger the same remeasurement as a change to the marker list.
           region
             .querySelector('[data-road-issue="1"]')!
@@ -700,96 +785,165 @@ test.describe('왕국 기본 표시', () => {
             .append(document.createComment('measure pinned markers'));
         });
 
-        const geometry = () =>
-          blocked.evaluate((element) => {
+        const layer = kingdom.locator('.branch-road-lines-highlight');
+        const overlay = (number: number) =>
+          layer.locator(`[data-road-highlight-key="pr-12-issue-${number}"]`);
+        const otherPull = kingdom.getByRole('button', { name: /^PR #11 · / });
+        const palace = kingdom.getByTitle('왕궁 · main');
+        const dimmed = kingdom.locator('.branch-road-lines [data-dimmed]');
+        const geometry = (line: typeof blocked) =>
+          line.evaluate((element, markerNumbers) => {
             const path = element as unknown as SVGPathElement;
             const region = path.closest('.kingdom-region')!;
             const origin = region.getBoundingClientRect();
-            const parent = region
-              .querySelector('[data-road-issue="1"]')!
-              .getBoundingClientRect();
+            const svg = path.ownerSVGElement!;
             const matrix = path.getScreenCTM()!;
             const length = path.getTotalLength();
             const steps = Math.max(1, Math.ceil(length * 2));
-            let clearance = Infinity;
-            for (let index = 0; index <= steps; index++) {
-              const { x, y } = path
-                .getPointAtLength((length * index) / steps)
-                .matrixTransform(matrix);
-              clearance = Math.min(
+            const mask = path.closest('[mask]')?.getAttribute('mask');
+            const cutouts = [
+              ...svg.querySelectorAll<SVGRectElement>(
+                'mask rect[fill="black"]',
+              ),
+            ].map((rect) => rect.getBBox());
+            const markers = markerNumbers.map((number) => {
+              const rect = region
+                .querySelector(`[data-road-issue="${number}"]`)!
+                .getBoundingClientRect();
+              let clearance = Infinity;
+              let masked = false;
+              for (let index = 0; index <= steps; index++) {
+                const point = path.getPointAtLength((length * index) / steps);
+                const { x, y } = point.matrixTransform(matrix);
+                const distance = Math.max(
+                  rect.left - x,
+                  x - rect.right,
+                  rect.top - y,
+                  y - rect.bottom,
+                );
+                clearance = Math.min(clearance, distance);
+                if (mask && distance < -3) {
+                  masked ||= cutouts.some(
+                    (box) =>
+                      point.x > box.x &&
+                      point.x < box.x + box.width &&
+                      point.y > box.y &&
+                      point.y < box.y + box.height,
+                  );
+                }
+              }
+              return {
+                number,
                 clearance,
-                Math.max(
-                  parent.left - x,
-                  x - parent.right,
-                  parent.top - y,
-                  y - parent.bottom,
-                ),
-              );
-            }
+                masked,
+                x: rect.left - origin.left,
+                y: rect.top - origin.top,
+                width: rect.width,
+                height: rect.height,
+              };
+            });
             return {
-              clearance,
-              length,
-              parent: {
-                x: parent.left - origin.left,
-                y: parent.top - origin.top,
-                width: parent.width,
-                height: parent.height,
-              },
+              markers,
+              mask,
+              path: path.getAttribute('d'),
+              zIndex: Number(getComputedStyle(svg).zIndex),
             };
-          });
+          }, occluders);
         await expect
-          .poll(async () => (await geometry()).clearance)
-          .toBeLessThan(0);
-        const overview = await geometry();
-        const defaultPath = (await blocked.getAttribute('d'))!;
-        await testInfo.attach('기본 연결선과 부모 마커 측정값', {
-          body: JSON.stringify({ ...overview, path: defaultPath }, null, 2),
+          .poll(async () =>
+            (await geometry(blocked)).markers.map(({ masked }) => masked),
+          )
+          .toEqual([true, true]);
+        const overview = await geometry(blocked);
+        const defaultPath = overview.path!;
+        const clearPath = (await clear.getAttribute('d'))!;
+        await testInfo.attach('기본 연결선과 두 중간 마커 측정값', {
+          body: JSON.stringify(overview, null, 2),
           contentType: 'application/json',
         });
-        const clearPath = (await clear.getAttribute('d'))!;
-        const dimmed = kingdom.locator('.branch-road-lines [data-dimmed]');
 
         async function expectOverview() {
+          await expect(layer).toHaveCount(0);
           await expect(blocked).toHaveAttribute('data-active', 'false');
           await expect(blocked).toHaveAttribute('d', defaultPath);
           await expect(clear).toHaveAttribute('d', clearPath);
           await expect(dimmed).toHaveCount(0);
+          await expect(pull).not.toHaveAttribute('data-highlight');
+          await expect(target).not.toHaveAttribute('data-highlight');
+          await expect(issue(3)).not.toHaveAttribute('data-highlight');
+        }
+
+        async function expectInspection(fromPull: boolean) {
+          await expect(pull).toHaveAttribute(
+            'data-highlight',
+            fromPull ? 'selected' : 'related',
+          );
+          await expect(target).toHaveAttribute(
+            'data-highlight',
+            fromPull ? 'related' : 'selected',
+          );
+          if (fromPull) {
+            await expect(issue(3)).toHaveAttribute('data-highlight', 'related');
+            await expect(overlay(3)).toHaveAttribute('d', clearPath);
+          } else {
+            await expect(issue(3)).not.toHaveAttribute('data-highlight');
+            await expect(clear).toHaveAttribute('data-dimmed', 'true');
+          }
+          for (const marker of [...occluders.map(issue), otherPull]) {
+            await expect(marker).not.toHaveAttribute('data-highlight');
+          }
+          await expect(layer.locator('path')).toHaveCount(fromPull ? 2 : 1);
+          await expect(overlay(4)).toHaveAttribute('d', defaultPath);
+          await expect(overlay(4)).toHaveCSS('pointer-events', 'none');
+          await expect(blocked).toHaveAttribute('d', defaultPath);
+          await expect(clear).toHaveAttribute('d', clearPath);
+          await expect(unrelated).toHaveCSS('opacity', '0.55');
+        }
+
+        async function expectRevealed(label: string) {
+          const highlighted = await geometry(overlay(4));
+          expect(highlighted.mask).toBeUndefined();
+          expect(highlighted.zIndex).toBeGreaterThan(overview.zIndex);
+          for (const marker of highlighted.markers) {
+            expect(marker.clearance).toBeLessThan(-3);
+            expect(marker.masked).toBe(false);
+          }
+          await testInfo.attach(label, {
+            body: JSON.stringify(highlighted, null, 2),
+            contentType: 'application/json',
+          });
         }
 
         await pull.hover();
-        await expect(issue(2)).toHaveAttribute('data-highlight', 'related');
-        await expect(blocked).toHaveAttribute('data-active', 'true');
-        await expect(blocked).not.toHaveAttribute('d', defaultPath);
-        await expect(clear).toHaveAttribute('data-active', 'true');
-        await expect(clear).toHaveAttribute('d', clearPath);
-        await expect(unrelated).toHaveCSS('opacity', '0.55');
-        const hovered = await geometry();
-        const detour = (await blocked.getAttribute('d'))!;
-        await testInfo.attach('PR 호버 우회선 측정값', {
-          body: JSON.stringify({ ...hovered, path: detour }, null, 2),
-          contentType: 'application/json',
-        });
-        expect(hovered.clearance).toBeGreaterThan(2.75);
-        expect(hovered.parent).toEqual(overview.parent);
-
+        await expectInspection(true);
+        await expectRevealed('PR 호버 강조선 측정값');
         await page.mouse.move(2, 2);
         await expectOverview();
-        await issue(2).focus();
-        await expect(issue(2)).toBeFocused();
-        await expect(pull).toHaveAttribute('data-highlight', 'related');
-        await expect(blocked).toHaveAttribute('data-active', 'true');
-        await expect(blocked).toHaveAttribute('d', detour);
-        await expect(clear).toHaveAttribute('data-dimmed', 'true');
-        const focused = await geometry();
-        await testInfo.attach('이슈 키보드 포커스 우회선 측정값', {
-          body: JSON.stringify(focused, null, 2),
-          contentType: 'application/json',
-        });
-        expect(focused.clearance).toBeGreaterThan(2.75);
-        expect(focused.parent).toEqual(overview.parent);
 
-        await kingdom.getByTitle('왕궁 · main').focus();
+        await target.hover();
+        await expectInspection(false);
+        await page.mouse.move(2, 2);
         await expectOverview();
+
+        await target.focus();
+        await expect(target).toBeFocused();
+        await expectInspection(false);
+        await expectRevealed('이슈 포커스 강조선 측정값');
+        await palace.focus();
+        await expectOverview();
+
+        await pull.focus();
+        await expect(pull).toBeFocused();
+        await expectInspection(true);
+        await palace.focus();
+        await expectOverview();
+
+        await pull.focus();
+        await expectInspection(true);
+        await issue(2).click();
+        await expect(
+          page.getByRole('dialog', { name: '이슈 #2', exact: true }),
+        ).toBeVisible();
       });
     }
   }
@@ -811,12 +965,130 @@ test.describe('왕국 기본 표시', () => {
 });
 
 for (const viewport of ['desktop', 'mobile']) {
+  test(`${viewport}: 단계 전환 배지의 단계 문구는 두 모드에서 읽을 수 있다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(
+      viewport === 'mobile'
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 720 },
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openWorld(page);
+    await page.route('**/api/github?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (
+        query.get('repo') !== alpha ||
+        [...query.keys()].some((key) =>
+          ['heritage', 'activity', 'summary'].includes(key),
+        )
+      )
+        return route.fallback();
+      await route.fulfill({
+        json: {
+          ...alphaReport,
+          forges: alphaReport.forges!.map((pull) =>
+            pull.number === 11
+              ? {
+                  ...pull,
+                  stage: 'merging',
+                  automationActive: true,
+                  adventurers: [],
+                  quality: undefined,
+                }
+              : pull.number === 12
+                ? {
+                    ...pull,
+                    stage: 'idle',
+                    recoveryBadge: {
+                      kind: 'preview',
+                      previewUrl: 'https://agentopia-preview.vercel.app',
+                    },
+                  }
+                : pull,
+          ),
+          quests: alphaReport.quests.map((quest) => {
+            if (quest.number === 1)
+              return {
+                ...quest,
+                stage: 'ci',
+                issueRecoveryBadge: {
+                  kind: 'waiting',
+                  stageLabel: '리뷰 대기',
+                },
+              };
+            if (quest.number === 2)
+              return {
+                ...quest,
+                stage: 'idle',
+                issueRecoveryBadge: {
+                  kind: 'preview',
+                  previewUrl: 'https://agentopia-preview.vercel.app',
+                },
+              };
+            if (quest.number === 3)
+              return { ...quest, issueRecoveryBadge: { kind: 'unverified' } };
+            if (quest.number === 4)
+              return {
+                ...quest,
+                stage: 'returned',
+                issueRecoveryBadge: {
+                  kind: 'stopped',
+                  stageLabel: '작업 종료 후 기록 없음',
+                },
+              };
+            return quest;
+          }),
+        },
+      });
+    });
+    await page.reload();
+
+    for (const mode of ['world', 'simple']) {
+      if (mode === 'simple') {
+        if (viewport === 'mobile')
+          await page.locator('.header-bookmark').click();
+        await page.getByRole('button', { name: '간단 모드' }).click();
+      }
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      await expect(
+        page.getByRole('button', {
+          name: /^PR #11 · .*GitHub Actions · 자동화 실행 중/,
+        }),
+      ).toBeVisible();
+      const previewPR = page.getByRole('button', { name: /^PR #12 · / });
+      await expect(previewPR).toHaveAccessibleName(/프리뷰 확인 필요/);
+      await expect(previewPR.locator('[data-glyph="preview"]')).toBeVisible();
+      for (const [number, kind, label, icon] of [
+        [1, 'waiting', '리뷰 대기', /pause/],
+        [2, 'preview', '프리뷰 확인 필요', /search/],
+        [3, 'unverified', '확인 중', /circle-dashed/],
+        [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
+      ] as const) {
+        const marker = page.getByRole('button', {
+          name: new RegExp(`^이슈 #${number} · `),
+        });
+        await expect(marker).toHaveAccessibleName(new RegExp(label));
+        await expect(marker).toHaveAttribute('title', new RegExp(label));
+        await expect(marker).toHaveAttribute('data-recovery', kind);
+        const badge = marker.locator('svg.monster-recovery');
+        await expect(badge).toBeVisible();
+        await expect(badge).toHaveAttribute('class', icon);
+      }
+    }
+  });
+
   test(`${viewport}: 이슈와 PR의 복구·중단 글리프는 모드 전환 후에도 유지된다`, async ({
     page,
   }, testInfo) => {
     if (viewport === 'mobile') {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
+    } else {
+      await page.setViewportSize({ width: 1280, height: 720 });
     }
     await openWorld(page);
     const kingdom = page.getByRole('region', { name: 'alpha' });
@@ -874,7 +1146,10 @@ for (const viewport of ['desktop', 'mobile']) {
                         },
                       ]
                     : adventurers,
-                issueRecoveryBadge: recovery,
+                issueRecoveryBadge:
+                  kind === 'waiting'
+                    ? { ...recovery, stageLabel: '리뷰 대기' }
+                    : recovery,
               };
             if (quest.number === 4)
               return {
@@ -897,7 +1172,7 @@ for (const viewport of ['desktop', 'mobile']) {
                       adventurers: [],
                       issueLeader: undefined,
                     }
-                  : { issueRecoveryBadge: stopped }),
+                  : { issueRecoveryBadge: { kind: 'unverified' } }),
               };
             return quest;
           }),
@@ -926,7 +1201,14 @@ for (const viewport of ['desktop', 'mobile']) {
                 ...pull,
                 stage: 'attention',
                 adventurers,
-                recoveryBadge: stopped,
+                recoveryBadge: { ...stopped, stageLabel: '충돌 해결 필요' },
+              };
+            if (pull.number === 13)
+              return {
+                ...pull,
+                stage: 'failed',
+                adventurers,
+                recoveryBadge: { kind: 'failed' },
               };
             return pull;
           }),
@@ -945,18 +1227,65 @@ for (const viewport of ['desktop', 'mobile']) {
         'data-display-mode',
         mode,
       );
-      for (const [name, kind, isStopped] of [
-        ['이슈 #1', 'monster', false],
-        ['이슈 #4', 'monster', true],
-        ['PR #11', 'facility', false],
-        ['PR #12', 'facility', true],
+      const badgeBackgrounds = {
+        pause: 'rgb(70, 55, 30)',
+        intervention: 'rgb(85, 53, 99)',
+        unverified: 'rgb(61, 70, 86)',
+      };
+      for (const [name, kind, status, description, icon, glyph] of [
+        [
+          '이슈 #1',
+          'monster',
+          'waiting',
+          /리뷰 대기 · 1\/1회/,
+          /pause/,
+          'pause',
+        ],
+        [
+          '이슈 #2',
+          'monster',
+          'unverified',
+          /확인 중/,
+          /circle-dashed/,
+          'unverified',
+        ],
+        [
+          '이슈 #4',
+          'monster',
+          'stopped',
+          /사람 확인 필요 · 편집 충돌 확인/,
+          /circle-(help|question-mark)/,
+          'intervention',
+        ],
+        [
+          'PR #11',
+          'facility',
+          'waiting',
+          /재시도 대기 · 1\/1회/,
+          /pause/,
+          'pause',
+        ],
+        [
+          'PR #12',
+          'facility',
+          'stopped',
+          /충돌 해결 필요 · 편집 충돌 확인/,
+          /circle-(help|question-mark)/,
+          'intervention',
+        ],
+        [
+          'PR #13',
+          'facility',
+          'failed',
+          /사람 확인 필요/,
+          /circle-(help|question-mark)/,
+          'intervention',
+        ],
       ] as const) {
         const marker = page.getByRole('button', {
           name: new RegExp(`^${name} · `),
         });
-        const description = isStopped
-          ? /사람 확인 필요 · 편집 충돌 확인/
-          : /재시도 대기 · 1\/1회/;
+        await expect(marker).toHaveAttribute('data-recovery', status);
         await expect(marker).toHaveAttribute('title', description);
         await expect(marker).toHaveAccessibleName(description);
         await expect(marker).not.toHaveClass(/blocked/);
@@ -971,9 +1300,17 @@ for (const viewport of ['desktop', 'mobile']) {
           : marker.locator(
               kind === 'monster' ? '.monster-glyph' : '.facility-sprite',
             );
-        await expect(badge).toHaveClass(
-          isStopped ? /circle-(help|question-mark)/ : /pause/,
+        await expect(badge).toHaveClass(icon);
+        await expect(badge).toHaveAttribute(
+          'data-status',
+          status === 'failed' ? 'stopped' : status,
         );
+        await expect(badge).toHaveAttribute('data-glyph', glyph);
+        await expect(badge).toHaveCSS(
+          'background-color',
+          badgeBackgrounds[glyph],
+        );
+        await expect(badge).toHaveCSS('animation-name', 'none');
         const artBox = (await anchor.boundingBox())!;
         const glyphBox = (await badge.boundingBox())!;
         expect(glyphBox.y + glyphBox.height / 2).toBeLessThan(
@@ -983,9 +1320,18 @@ for (const viewport of ['desktop', 'mobile']) {
           artBox.x + artBox.width / 2,
         );
       }
+      await kingdom.getByRole('button', { name: /^이슈 #1 · / }).click();
+      const issueDetail = page.getByRole('dialog', { name: '이슈 #1' });
+      await expect(
+        issueDetail.getByText('리뷰 대기', { exact: true }),
+      ).toBeVisible();
+      await issueDetail.getByRole('button', { name: '닫기' }).click();
+
       await kingdom.locator('[data-road-pr="12"] .facility-marker').click();
       const detail = page.getByRole('dialog', { name: 'PR #12' });
-      await expect(detail.getByText('사람 확인 필요')).toBeVisible();
+      await expect(
+        detail.getByText('충돌 해결 필요', { exact: true }),
+      ).toBeVisible();
       await expect(detail.getByText('편집 충돌 확인')).toBeVisible();
       await detail.getByRole('button', { name: '닫기' }).click();
 
@@ -1146,6 +1492,9 @@ test.describe('왕국 테마', () => {
         const art = (metric: string) =>
           `.heritage-slot[data-metric="${metric}"] svg`;
         return {
+          accent: getComputedStyle(node)
+            .getPropertyValue('--kingdom-accent')
+            .trim(),
           roof: fills('.kingdom-crest .kingdom-roof'),
           roofShadow: fills('.kingdom-crest .kingdom-roof-shadow'),
           // 지붕 외의 금색 띠는 기존 색을 유지합니다.
@@ -1215,6 +1564,53 @@ test.describe('왕국 테마', () => {
           nodes.map((node) => getComputedStyle(node).fill),
         ),
     ).toEqual(palettes[1].monument);
+
+    await page.reload();
+    await settled(page);
+    const simpleMode = page.getByRole('button', { name: '간단 모드' });
+    if (!(await simpleMode.isVisible())) {
+      await page.locator('.header-bookmark').click();
+    }
+    await simpleMode.click();
+    await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+      'data-display-mode',
+      'simple',
+    );
+    await expect(
+      page.locator('.crest img[data-sprite="palace"]').first(),
+    ).not.toHaveAttribute('srcset', /.+/);
+
+    expect(palettes[0].accent).not.toBe(palettes[1].accent);
+    for (const [index, name] of ['alpha', 'noplaza'].entries()) {
+      const region = page.getByRole('region', { name, exact: true });
+      const palace = region.locator('img[data-sprite="palace"]');
+      const heritage = region.locator('.heritage-slot img');
+      const symbols = region.locator('img[srcset]');
+      await expect(palace).toHaveCount(1);
+      await expect(heritage).toHaveCount(4);
+      await expect(symbols).toHaveCount(5);
+
+      const accent = palettes[index].accent;
+      expect(accent).not.toBe('');
+      for (const image of [palace, ...(await heritage.all())]) {
+        await expect(image).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+        const svg = await image.evaluate(async (node) => {
+          if (!(node instanceof HTMLImageElement)) {
+            throw new Error('왕궁과 유산 기호는 이미지여야 합니다.');
+          }
+          await node.decode();
+          return decodeURIComponent(
+            node.currentSrc.slice(node.currentSrc.indexOf(',') + 1),
+          );
+        });
+        expect(svg).toContain(
+          `fill: color-mix(in oklch, #294455 40%, ${accent});`,
+        );
+        expect(svg).toContain(
+          `stroke: color-mix(in oklch, #9cbbc9 55%, ${accent});`,
+        );
+      }
+    }
   });
 
   test('간단 모드는 기존 등급별 유산 아이콘을 유지한다', async ({ page }) => {

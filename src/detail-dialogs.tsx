@@ -8,6 +8,7 @@ import type {
   Quest,
   Region,
 } from '../server/model.ts';
+import { stages } from '../server/model.ts';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind, isCurrentFacility } from './facility-kind.ts';
 import { heritageBuildings } from './heritage-arc.tsx';
@@ -15,8 +16,10 @@ import type { HeritageMetric, HeritageRecord } from '../server/heritage.ts';
 import type { Snapshot } from './snapshot.ts';
 import { alerts } from './snapshot.ts';
 import {
+  issueMarkerBadge,
   pullMarkerBadge,
   pullStatus,
+  recoveryLabel,
   Badge,
   kingdomTheme,
 } from './map-markers.tsx';
@@ -90,8 +93,13 @@ export function QuestDetail({
 }) {
   const [selected, setSelected] = useState<IssueActivityKind>();
   const [visited, setVisited] = useState<IssueActivityKind[]>([]);
-  const { automationStatus, evidence } = quest;
-  const reason = quest.reasonIsFallback ? undefined : quest.reason;
+  const { automationStatus, evidence, issueAutomationRun } = quest;
+  const headingStatus = automationStatus ?? issueAutomationRun;
+  const headingStatusLabel = issueAutomationRun?.label ?? headingStatus?.status;
+  const badge = issueMarkerBadge(quest);
+  const previewUrl = badge?.kind === 'preview' ? badge.previewUrl : undefined;
+  const reason =
+    quest.reasonIsFallback || previewUrl ? undefined : quest.reason;
   const runsByUrl = new Map(quest.runs.map((run) => [run.url, run]));
   const evidenceRun = evidence && runsByUrl.get(evidence.url);
   const runs = [...runsByUrl.values()];
@@ -102,16 +110,16 @@ export function QuestDetail({
       titleHref={quest.url}
       showLinkIcon={false}
       headingStatus={
-        automationStatus && (
+        headingStatus && (
           <a
             className="workflow-run-status"
-            data-automation-status={automationStatus.status}
-            href={automationStatus.url}
+            data-automation-status={headingStatus.status}
+            href={headingStatus.url}
             target="_blank"
             rel="noreferrer"
-            aria-label={`${automationStatus.title} · ${automationStatus.status}`}
+            aria-label={`${headingStatus.title} · ${headingStatusLabel}`}
           >
-            {automationStatus.status}
+            {headingStatusLabel}
           </a>
         )
       }
@@ -139,6 +147,15 @@ export function QuestDetail({
     >
       <h3 className="issue-title">{quest.title}</h3>
       {quest.stage === 'failed' && <Badge stage={quest.stage} />}
+      {badge && (
+        <RecoveryStatus
+          label={recoveryLabel(badge)}
+          previewUrl={previewUrl}
+          unverified={badge.kind === 'unverified'}
+          lastConfirmedAt={quest.lastConfirmedAt}
+          lastStage={stages[quest.stage]}
+        />
+      )}
       {quest.stateReason === 'not_planned' && (
         <p>GitHub 종료 사유 · 작업하지 않기로 함</p>
       )}
@@ -155,10 +172,11 @@ export function QuestDetail({
       {(reason || quest.detail) && (
         <div className={`reason ${alerts.has(quest.stage) ? 'danger' : ''}`}>
           {reason && <p>{reason}</p>}
+
           {quest.detail && <p>{quest.detail}</p>}
         </div>
       )}
-      {evidence && !evidenceRun && evidence.url !== automationStatus?.url && (
+      {evidence && !evidenceRun && evidence.url !== headingStatus?.url && (
         <OutLink item={evidence} />
       )}
       <WorkflowRuns runs={runs} evidenceUrl={evidenceRun?.url} />
@@ -200,6 +218,49 @@ export function QuestDetail({
           />
         ))}
     </Dialog>
+  );
+}
+
+function RecoveryStatus({
+  label,
+  previewUrl,
+  reason,
+  unverified,
+  lastConfirmedAt,
+  lastStage,
+}: {
+  label: string;
+  previewUrl?: string;
+  reason?: string;
+  unverified?: boolean;
+  lastConfirmedAt?: string;
+  lastStage?: string;
+}) {
+  if (!previewUrl && !reason && !unverified) return <p>{label}</p>;
+
+  return (
+    <div className="reason">
+      <p>{label}</p>
+      {previewUrl && (
+        <OutLink item={{ title: '프리뷰 열기', url: previewUrl }} />
+      )}
+      {reason && <p>{reason}</p>}
+      {unverified && lastConfirmedAt && lastStage && (
+        <p>마지막 상태 · {lastStage}</p>
+      )}
+      {unverified && (
+        <p>
+          마지막 확인{' '}
+          {lastConfirmedAt ? (
+            <time dateTime={lastConfirmedAt}>
+              {releaseTime.format(new Date(lastConfirmedAt))} KST
+            </time>
+          ) : (
+            '기록 없음'
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -264,11 +325,15 @@ export function PullDetail({
       close={close}
     >
       <h3>{pull.title}</h3>
-      {intervention && (
-        <div className="reason">
-          <p>사람 확인 필요</p>
-          {intervention.reason && <p>{intervention.reason}</p>}
-        </div>
+      {badge && (
+        <RecoveryStatus
+          label={recoveryLabel(badge)}
+          previewUrl={badge.kind === 'preview' ? badge.previewUrl : undefined}
+          reason={intervention?.reason}
+          unverified={badge.kind === 'unverified'}
+          lastConfirmedAt={pull.lastConfirmedAt}
+          lastStage={stages[pull.stage]}
+        />
       )}
       {pull.review && (
         <p>

@@ -8,12 +8,17 @@ import subprocess
 import sys
 import time
 
-from issue_journal import REPO, api, checkpoint, record_event, repo
+from issue_journal import (REPO, GitHubError, api, checkpoint, classify_completion, event_id, outcome_text,
+                           record_event, repo)
 from sequential_development import gate
 
 
 class RetryCompletion(RuntimeError):
     """The reviewed HEAD can be checked again after CI becomes available."""
+
+
+class ManualChange(RuntimeError):
+    """The reviewed issue, PR or HEAD changed outside the automation."""
 
 
 def ready_state(issue):
@@ -57,8 +62,33 @@ def playwright_eval_location(job, annotation):
     return None
 
 
-def ci_feedback(ci):
-    jobs = repo(f"actions/runs/{ci['id']}/attempts/{ci['run_attempt']}/jobs?per_page=100")["jobs"]
+def ci_jobs(ci):
+    return repo(f"actions/runs/{ci['id']}/attempts/{ci['run_attempt']}/jobs?per_page=100")["jobs"]
+
+
+# Failed CI steps of the Test and build job, by journal event type.
+CI_STEP_TYPES = {
+    "Run npm run format:check": "ci_format",
+    "Run npm run build": "ci_typecheck",
+    "Run npm test": "ci_test",
+}
+
+
+def ci_failure_type(jobs):
+    kinds = set()
+    for job in jobs:
+        if job["conclusion"] != "failure":
+            continue
+        if job.get("name") == "UI test":
+            kinds.add("ci_ui")
+            continue
+        steps = [step["name"] for step in job.get("steps", []) if step.get("conclusion") == "failure"]
+        kinds.update(CI_STEP_TYPES.get(step, "ci_failed") for step in steps or [""])
+    return kinds.pop() if len(kinds) == 1 else "ci_failed"
+
+
+def ci_feedback(ci, jobs=None):
+    jobs = ci_jobs(ci) if jobs is None else jobs
     return format_ci_feedback(
         ci, jobs, lambda job: repo(f"check-runs/{job['id']}/annotations?per_page=100")
     )
@@ -94,6 +124,18 @@ def format_ci_feedback(ci, jobs, read_annotations):
     label = ", ".join(filter(None, names)) or "CI"
     link = f"https://github.com/{REPO}/actions/runs/{int(ci['id'])}/attempts/{int(ci['run_attempt'])}"
     return None, f"자동 수정할 위치를 확인할 수 없습니다. 실패한 검사: {label} ({link})"
+
+
+def feedback_summary(feedback):
+    """One sanitized line for the progress comment: the first diagnostic and the count of others."""
+    if not feedback:
+        return ""
+    # Each diagnostic starts with a source path and line; messages and attachments follow it.
+    items = re.split(r"\n(?=(?:e2e|src|server|api)/\S+:\d+ )", feedback)
+    first = items[0].split("\n측정 첨부 ", 1)[0]
+    first = re.sub(r"https?://\S*", " ", first, flags=re.IGNORECASE)
+    first = " ".join(re.sub(r"[<>&@`\[\]\\]", " ", first).split())[:240]
+    return f"{first} 외 {len(items) - 1}건" if len(items) > 1 else first
 
 
 def request_recovery(issue, state, feedback=None, blocker=None, ci=None):
@@ -135,15 +177,15 @@ def current_target(issue, number, state, *, undrafted_pr=None):
         return None
     current = repo(f"pulls/{number}")
     if current["head"]["sha"] != state["head"] or current["base"]["ref"] != "dev" or current["state"] != "open":
-        raise RuntimeError("PR changed since review. Human confirmation required.")
+        raise ManualChange("PR changed since review. Human confirmation required.")
     recovery = state.get("recovery")
     if recovery:
         if not current["draft"] and not undrafted_pr:
-            raise RuntimeError("PR draft status changed since review. Human confirmation required.")
+            raise ManualChange("PR draft status changed since review. Human confirmation required.")
         data = repo(f"issues/{issue}")
         if (fingerprint(data["title"], data.get("body")) != recovery["issue"]
                 or fingerprint(number, current["title"], current["body"]) != recovery["pull"]):
-            raise RuntimeError("Issue or PR was edited since review. Human confirmation required.")
+            raise ManualChange("Issue or PR was edited since review. Human confirmation required.")
     if dev_head() != state["base"]:
         if undrafted_pr:
             restore_if_unchanged(current, undrafted_pr)
@@ -162,6 +204,22 @@ def merged_target(pull, head):
     return (pull.get("merged_at") and pull["head"]["sha"] == head
             and pull["base"]["ref"] == "dev"
             and re.fullmatch(r"[0-9a-f]{40}", pull.get("merge_commit_sha") or ""))
+
+
+def merge_key(state):
+    return f"auto-merge:{state['runId']}:{state['head']}"
+
+
+def classify(issue, state, number, pull):
+    try:
+        comment, _ = checkpoint(issue)
+    except GitHubError as error:
+        # The merge and closure are already confirmed; record them without a guessed result.
+        return {"result": "unclassified", "pullNumber": number, "reason": str(error)[:200]}
+    body = (comment or {}).get("body", "")
+    # Only this reviewed run's merge request shows that the automation merged the PR.
+    automatic = event_id(merge_key(state)) in body
+    return classify_completion(issue, number, pull, body, automatic_merge=automatic)
 
 
 def complete(issue, run_id):
@@ -185,11 +243,15 @@ def complete(issue, run_id):
                and p["head"]["repo"] and p["head"]["repo"]["full_name"] == REPO
                and f"<!-- agentopia-ai-issue:{issue} -->" in (p["body"] or "")]
     if len(matches) != 1:
-        raise RuntimeError("Reviewed PR or commit changed.")
+        raise ManualChange("Reviewed PR or commit changed.")
     pull = matches[0]
     number = pull["number"]
     if closed and not merged_target(pull, head):
         return
+    if run_id is None and os.environ.get("GITHUB_RUN_ID"):
+        # AI completion is dispatched by hand only to resume the completion step.
+        record_event(issue, state, number, f"completion-resume:{os.environ['GITHUB_RUN_ID']}",
+                     "AI completion 수동 재개", kind="manual_resume")
     if not pull["merged_at"]:
         if pull["state"] != "open":
             return
@@ -199,9 +261,11 @@ def complete(issue, run_id):
                 if not current_target(issue, number, state):
                     return
                 if ci["conclusion"] == "failure" and state.get("recovery"):
-                    feedback, blocker = ci_feedback(ci)
+                    jobs = ci_jobs(ci)
+                    feedback, blocker = ci_feedback(ci, jobs)
                     record_event(issue, state, number, f"ci:{ci['id']}/{ci['run_attempt']}",
-                                 f"CI 실패 · {blocker or feedback}", ci=ci)
+                                 f"CI 실패 · {blocker or feedback_summary(feedback)}", ci=ci,
+                                 kind=ci_failure_type(jobs))
                     request_recovery(issue, state, feedback, blocker, ci)
                     return
                 if ci["conclusion"] in {"cancelled", "timed_out", "stale"}:
@@ -236,6 +300,7 @@ def complete(issue, run_id):
                 allowed, current_parent = gate(issue, sequence_parent=expected_parent)
                 if not allowed or current_parent != expected_parent:
                     raise RuntimeError("순차 실행의 머지 예약 또는 선행 검증이 바뀌었습니다.")
+            record_event(issue, state, number, merge_key(state), "자동 머지 요청", kind="auto_merge")
             result = repo(f"pulls/{number}/merge", publisher=True, method="PUT",
                           sha=head, merge_method="squash", commit_title=f"{current['title']} (#{number})")
             if not result.get("merged"):
@@ -247,16 +312,16 @@ def complete(issue, run_id):
                     restore_if_unchanged(confirmed, current)
                 raise
         record_event(issue, state, number, f"ci:{latest['id']}/{latest['run_attempt']}:success",
-                         "CI 통과", ci=latest)
+                     "CI 통과", ci=latest, kind="ci_passed")
     confirmed = repo(f"pulls/{number}")
     if not merged_target(confirmed, head):
         raise RuntimeError("Cannot confirm the reviewed HEAD merged into dev.")
-    record_event(issue, state, number, f"merge:{head}", f"PR #{number} 머지 확인")
+    record_event(issue, state, number, f"merge:{head}", f"PR #{number} 머지 확인", kind="merged")
     data = repo(f"issues/{issue}")
     if data["state"] == "open":
         if (not eligible(issue, developer, snapshot=data) or (state.get("recovery")
                 and fingerprint(data["title"], data.get("body")) != state["recovery"]["issue"])):
-            raise RuntimeError("PR merged, but issue changed or closure is no longer authorized.")
+            raise ManualChange("PR merged, but issue changed or closure is no longer authorized.")
         try:
             repo(f"issues/{issue}", method="PATCH", state="closed", state_reason="completed")
         except (ValueError, RuntimeError):
@@ -265,7 +330,9 @@ def complete(issue, run_id):
         data = repo(f"issues/{issue}")
     if (data["state"], data.get("state_reason")) != ("closed", "completed"):
         raise RuntimeError("PR merged, but completed issue closure is unconfirmed.")
-    record_event(issue, state, number, f"closed:{head}", f"이슈 #{issue} 해결 완료", status="merged")
+    outcome = classify(issue, state, number, confirmed)
+    record_event(issue, state, number, f"closed:{head}", f"이슈 #{issue} 해결 완료 · {outcome_text(outcome)}",
+                 status="merged", kind="merged", outcome=outcome)
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as handoff:
             print("child_closed=true", file=handoff)
@@ -276,10 +343,21 @@ def report_interruption(issue, run_id):
     state = ready_state(issue)
     if state and state["runId"] == run_id and state.get("pullNumber") and eligible(issue, state.get("developer", "codex")):
         record_event(issue, state, state["pullNumber"], f"resume-completion:{run_id}:{state['head']}",
-                     "리뷰 통과 · 완료 단계 재개 필요. AI completion에서 이슈 번호로 재개하세요.", status="ready")
+                     "리뷰 통과 · 완료 단계 재개 필요. AI completion에서 이슈 번호로 재개하세요.", status="ready",
+                     kind="completion_interrupted")
         if output := os.environ.get("GITHUB_OUTPUT"):
             with open(output, "a", encoding="utf-8") as handoff:
                 print("reported=true", file=handoff)
+
+
+def stop_type(error, status):
+    if isinstance(error, RetryCompletion):
+        return "ci_waiting"
+    if isinstance(error, ManualChange):
+        return "manual_change"
+    if isinstance(error, GitHubError):
+        return "github_error"
+    return "human_check" if status == "needs_human" else "execution_failed"
 
 
 def main():
@@ -297,7 +375,7 @@ def main():
             if not isinstance(error, RetryCompletion) and not merged_target(repo(f"pulls/{number}"), state["head"]):
                 status = "needs_human"
             record_event(issue, state, number, f"completion-stop:{state['head']}:{error}",
-                         f"완료 단계 중단 · {error}", status=status)
+                         f"완료 단계 중단 · {error}", status=status, kind=stop_type(error, status))
         raise
 
 
@@ -307,10 +385,11 @@ if __name__ == "__main__":
             report_interruption(int(os.environ["AI_ISSUE"]), int(os.environ["GITHUB_RUN_ID"]))
         elif sys.argv[1:] == ["--format-ci-feedback"]:
             data = json.load(sys.stdin)
-            print(json.dumps(format_ci_feedback(
+            feedback, blocker = format_ci_feedback(
                 data["ci"], data["jobs"],
                 lambda job: data["annotations"].get(str(job["id"]), []),
-            )))
+            )
+            print(json.dumps([feedback, blocker, feedback_summary(feedback)]))
         else:
             main()
     except RuntimeError as error:

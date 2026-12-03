@@ -13,6 +13,13 @@ import {
 } from './model.ts';
 import type { Comment, Issue, Pull, Report, Run } from './model.ts';
 import { githubResponse } from './github.ts';
+import { failedReportSnapshot, reportSnapshot } from '../src/snapshot.ts';
+import {
+  issueMarkerBadge,
+  partyLeaderState,
+  pullMarkerBadge,
+  recoveryLabel,
+} from '../src/stage-display.ts';
 import { facilityKind, isCurrentFacility } from '../src/facility-kind.ts';
 
 const commitTrail = repositoryRegion('han41858/commit-trail');
@@ -38,7 +45,8 @@ const run = (number: number, overrides: Partial<Run> = {}): Run => ({
   html_url: `https://github.com/han41858/commit-trail/actions/runs/${number + 100}`,
   head_sha: sha,
   head_branch: 'dev',
-  event: 'issues',
+  event:
+    overrides.path === '.github/workflows/ci.yml' ? 'pull_request' : 'issues',
   created_at: stamp,
   updated_at: stamp,
   pull_requests: [],
@@ -164,7 +172,11 @@ test('Actions history sorts mixed runs before limiting the issue and PR lists', 
       run_started_at: `2026-11-19T${time}Z`,
       ...overrides,
     });
-  const currentCI = ci(103, '01:23:05', { conclusion: 'failure' });
+  const currentCI = ci(103, '01:23:05', {
+    conclusion: 'failure',
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+  });
   const laterInMinute = ci(104, '01:23:45', {
     status: 'in_progress',
     conclusion: null,
@@ -424,8 +436,569 @@ test('the issue party leader moves only during current CI and rests after CI pas
   ]);
   assert.deepEqual(
     observe({ ...completedCI, conclusion: 'skipped' }, finishedDevelopment),
-    ['finished', 'resting'],
+    ['waiting', 'resting'],
   );
+});
+
+test('open issues show the gap between automation stages', () => {
+  const development = run(2);
+  const finished = {
+    ...development,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const ci = run(2, {
+    id: 500,
+    path: '.github/workflows/ci.yml',
+    head_branch: pull.head.ref,
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const failedCI = { ...ci, conclusion: 'failure' };
+  const target: Issue = {
+    ...issue(2),
+    labels: [{ name: 'ai:develop' }],
+    updated_at: new Date().toISOString(),
+  };
+  const parent = { ...issue(1), labels: [{ name: 'ai:sequential' }] };
+  const checkpoint = (status: string) =>
+    comment(2, status, { pullNumber: pull.number });
+  function observe(
+    runs: Run[],
+    comments: Comment[] = [],
+    current: Pull = pull,
+    entry = target,
+    actionsAvailable = true,
+    sequential = false,
+  ) {
+    return makeQuests(
+      commitTrail,
+      sequential ? [entry, parent] : [entry],
+      [current],
+      runs,
+      comments,
+      sequential ? new Map([[2, 1]]) : new Map(),
+      [],
+      undefined,
+      undefined,
+      actionsAvailable,
+    )[0];
+  }
+  function badge(quest: ReturnType<typeof observe>) {
+    return [
+      quest.issueRecoveryBadge?.kind,
+      quest.issueRecoveryBadge?.stageLabel,
+    ];
+  }
+
+  assert.deepEqual(badge(observe([])), ['pending', '실행 요청됨']);
+  assert.equal(
+    observe([], [], pull, target, false).issueRecoveryBadge,
+    undefined,
+  );
+  assert.equal(
+    observe([], [], pull, { ...target, updated_at: stamp }).issueRecoveryBadge,
+    undefined,
+  );
+  assert.deepEqual(badge(observe([{ ...development, status: 'queued' }])), [
+    'pending',
+    undefined,
+  ]);
+  assert.deepEqual(
+    badge(observe([development, ci], [checkpoint('waiting_ci')])),
+    ['waiting', '리뷰 대기'],
+  );
+  assert.equal(
+    observe(
+      [development, ci],
+      [
+        comment(2, 'waiting_ci', {
+          pullNumber: pull.number,
+          reviewInProgress: sha,
+        }),
+      ],
+    ).issueRecoveryBadge,
+    undefined,
+  );
+  assert.deepEqual(badge(observe([finished, ci], [checkpoint('ready')])), [
+    'waiting',
+    '머지 대기',
+  ]);
+  assert.deepEqual(
+    badge(observe([finished, failedCI], [checkpoint('ready')])),
+    ['waiting', '재시도 대기'],
+  );
+  assert.deepEqual(
+    badge(
+      observe(
+        [finished, failedCI],
+        [
+          comment(2, 'revising', {
+            pullNumber: pull.number,
+            recovery: { pending: 'development' },
+          }),
+        ],
+      ),
+    ),
+    ['waiting', '재시도 대기'],
+  );
+  assert.equal(observe([finished]).issueRecoveryBadge, undefined);
+  assert.deepEqual(badge(observe([finished], [], pull, target, true, true)), [
+    'waiting',
+    '순서 대기',
+  ]);
+  assert.deepEqual(
+    badge(observe([finished], [checkpoint('awaiting_preview')])),
+    ['waiting', '프리뷰 준비 중'],
+  );
+  assert.deepEqual(
+    badge(
+      observe([], [], {
+        ...pull,
+        state: 'closed',
+        merged_at: '2026-11-19T16:00:00Z',
+      }),
+    ),
+    ['waiting', '이슈 종료 대기'],
+  );
+  assert.equal(
+    observe([], [], pull, { ...target, state: 'closed' }).issueRecoveryBadge,
+    undefined,
+  );
+
+  for (const conclusion of ['cancelled', 'timed_out']) {
+    assert.deepEqual(badge(observe([{ ...finished, conclusion }])), [
+      'stopped',
+      '취소됨',
+    ]);
+    assert.deepEqual(
+      badge(observe([finished, { ...ci, conclusion }], [checkpoint('ready')])),
+      ['stopped', '취소됨'],
+    );
+  }
+  for (const stage of ['developing', 'reviewing', 'revising']) {
+    assert.deepEqual(badge(observe([finished], [checkpoint(stage)])), [
+      'stopped',
+      '작업 종료 후 기록 없음',
+    ]);
+  }
+  assert.equal(observe([finished], [checkpoint('merging')]).stage, 'merging');
+  assert.deepEqual(badge(observe([finished, ci], [checkpoint('merging')])), [
+    'waiting',
+    '머지 대기',
+  ]);
+
+  const recovery = comment(2, 'failed', {
+    pullNumber: pull.number,
+    recovery: { pending: 'development' },
+  });
+  const retry = { ...development, run_attempt: development.run_attempt + 1 };
+  const active = observe([finished, failedCI, retry], [recovery]);
+  assert.equal(active.stage, 'developing');
+  assert.equal(active.issueRecoveryBadge, undefined);
+  assert.equal(active.issueAutomationRun?.label, '자동화 실행 중');
+  assert.equal(
+    observe(
+      [{ ...finished, conclusion: 'cancelled' }, retry],
+      [checkpoint('developing')],
+    ).issueRecoveryBadge,
+    undefined,
+  );
+
+  const newHead = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  for (const conclusion of ['success', 'failure', 'cancelled', 'timed_out']) {
+    assert.equal(
+      observe([finished, { ...ci, conclusion }], [checkpoint('ready')], newHead)
+        .issueRecoveryBadge,
+      undefined,
+    );
+  }
+  assert.deepEqual(
+    badge(observe([finished, failedCI], [checkpoint('failed')])),
+    ['failed', undefined],
+  );
+  assert.deepEqual(
+    badge(observe([finished, ci], [checkpoint('needs_human')])),
+    ['stopped', undefined],
+  );
+  assert.deepEqual(
+    badge(
+      observe([finished, ci], [checkpoint('ready')], pull, {
+        ...target,
+        labels: [{ name: 'ai:stop' }],
+      }),
+    ),
+    ['stopped', undefined],
+  );
+});
+
+test('automation stage display matrix keeps issue and current PR feedback visible', () => {
+  const development = run(2);
+  const finished = {
+    ...development,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const ci = run(2, {
+    id: 500,
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const completion = run(2, {
+    id: 700,
+    path: '.github/workflows/ai-completion.yml',
+    display_title: 'AI completion for Issue #2',
+    event: 'workflow_dispatch',
+  });
+  const failedCI = { ...ci, conclusion: 'failure' };
+  const target = {
+    ...issue(2),
+    labels: [{ name: 'ai:develop' }],
+    updated_at: new Date().toISOString(),
+  };
+  const parent = { ...issue(1), labels: [{ name: 'ai:sequential' }] };
+  const checkpoint = (status: string, extra = {}) =>
+    comment(2, status, { pullNumber: pull.number, ...extra });
+  const retry = { ...development, run_attempt: 2 };
+  const newHead = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  const stopped = checkpoint('needs_human');
+  const previewUrl = 'https://commit-trail-preview.vercel.app';
+  const previewNotice = {
+    ...comment(pull.number, 'awaiting_preview'),
+    html_url: pull.html_url + '#issuecomment-20',
+    body: `커밋 ${sha}의 [Vercel 프리뷰](${previewUrl})가 준비됐습니다. AI PR은 확인 후 AI development의 preview_approved_head에 이 SHA를 입력해 주세요.
+
+<!-- commit-trail-ai-notice:vercel-preview-${sha} -->`,
+  };
+  type Scenario = {
+    name: string;
+    runs: Run[];
+    comments?: Comment[];
+    pull?: Pull;
+    sequential?: boolean;
+    preview?: boolean;
+    uncertain?: 'partial' | 'failure';
+    terminal?: boolean;
+    issue: string;
+    pr?: string;
+    noStalePR?: boolean;
+  };
+  const cases: Scenario[] = [
+    { name: '라벨 부착 직후', runs: [], issue: 'pending:실행 요청됨' },
+    {
+      name: '실행 대기열',
+      runs: [{ ...development, status: 'queued' }],
+      issue: 'pending',
+    },
+    {
+      name: '개발 중',
+      runs: [development],
+      comments: [checkpoint('developing')],
+      issue: 'claude:develop',
+      pr: 'claude:develop',
+    },
+    {
+      name: '수정 중',
+      runs: [development],
+      comments: [checkpoint('revising')],
+      issue: 'claude:develop',
+      pr: 'claude:develop',
+    },
+    {
+      name: '리뷰 전 CI 실행 중',
+      runs: [development, { ...ci, status: 'in_progress', conclusion: null }],
+      comments: [checkpoint('waiting_ci')],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '리뷰 대기',
+      runs: [development, ci],
+      comments: [checkpoint('waiting_ci')],
+      issue: 'waiting:리뷰 대기',
+      pr: 'waiting:리뷰 대기',
+    },
+    {
+      name: 'Claude 리뷰 중',
+      runs: [development],
+      comments: [
+        checkpoint('reviewing', { reviewer: 'claude', reviewInProgress: sha }),
+      ],
+      issue: 'claude:review',
+      pr: 'claude:review',
+    },
+    {
+      name: '리뷰 담당 미확인',
+      runs: [development],
+      comments: [checkpoint('reviewing', { reviewInProgress: sha })],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '머지 대기',
+      runs: [finished, ci],
+      comments: [checkpoint('ready')],
+      issue: 'waiting:머지 대기',
+      pr: 'waiting:머지 대기',
+    },
+    {
+      name: '머지 중',
+      runs: [development, ci],
+      comments: [checkpoint('merging')],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '독립 완료 실행 중',
+      runs: [finished, ci, completion],
+      comments: [checkpoint('ready')],
+      issue: 'GitHub',
+      pr: 'GitHub',
+    },
+    {
+      name: '독립 완료 실행 실패',
+      runs: [
+        finished,
+        ci,
+        { ...completion, status: 'completed', conclusion: 'failure' },
+      ],
+      comments: [checkpoint('ready')],
+      issue: 'stopped:완료 단계 실패',
+      pr: 'stopped:완료 단계 실패',
+    },
+    {
+      name: '최종 실패',
+      runs: [{ ...finished, conclusion: 'failure' }],
+      comments: [checkpoint('failed')],
+      issue: 'failed',
+      pr: 'failed',
+    },
+    {
+      name: 'CI 실패 처리 대기',
+      runs: [finished, failedCI],
+      comments: [checkpoint('ready')],
+      issue: 'waiting:재시도 대기',
+      pr: 'waiting:재시도 대기',
+    },
+    {
+      name: 'CI 수정 예약',
+      runs: [finished, failedCI],
+      comments: [
+        checkpoint('revising', { recovery: { pending: 'development' } }),
+      ],
+      issue: 'waiting:재시도 대기',
+      pr: 'waiting:재시도 대기',
+    },
+    {
+      name: '수정 실행 대기열',
+      runs: [finished, failedCI, { ...retry, status: 'queued' }],
+      comments: [checkpoint('failed')],
+      issue: 'waiting',
+      pr: 'waiting',
+    },
+    {
+      name: '이전 실패 뒤 재시도 실행',
+      runs: [finished, failedCI, retry],
+      comments: [
+        checkpoint('failed', { recovery: { pending: 'development' } }),
+      ],
+      issue: 'GitHub',
+      noStalePR: true,
+    },
+    {
+      name: '프리뷰 검사 전',
+      runs: [finished],
+      comments: [checkpoint('awaiting_preview')],
+      issue: 'waiting:프리뷰 준비 중',
+      pr: 'waiting:프리뷰 준비 중',
+    },
+    {
+      name: '프리뷰 승인 대기',
+      runs: [finished],
+      comments: [checkpoint('awaiting_preview'), previewNotice],
+      preview: true,
+      issue: 'preview',
+      pr: 'preview',
+    },
+    {
+      name: '프리뷰·체크포인트·연결 이슈 조회 한도',
+      runs: [finished],
+      comments: [checkpoint('awaiting_preview')],
+      uncertain: 'partial',
+      issue: 'unverified',
+      pr: 'unverified',
+    },
+    {
+      name: '순차 개발 대기',
+      runs: [finished],
+      sequential: true,
+      issue: 'waiting:순서 대기',
+    },
+    {
+      name: 'CI 시간 초과',
+      runs: [finished, { ...ci, conclusion: 'timed_out' }],
+      comments: [checkpoint('ready')],
+      issue: 'stopped:취소됨',
+      pr: 'stopped:취소됨',
+    },
+    {
+      name: '개발 취소',
+      runs: [{ ...finished, conclusion: 'cancelled' }],
+      issue: 'stopped:취소됨',
+    },
+    {
+      name: '종료 후 체크포인트 누락',
+      runs: [finished],
+      comments: [checkpoint('developing')],
+      issue: 'stopped:작업 종료 후 기록 없음',
+      pr: 'stopped:작업 종료 후 기록 없음',
+    },
+    {
+      name: '사람 확인',
+      runs: [finished],
+      comments: [stopped],
+      issue: 'stopped',
+      pr: 'stopped',
+    },
+    {
+      name: '이전 HEAD 중단과 최신 CI',
+      runs: [
+        finished,
+        { ...ci, head_sha: mergeSha, status: 'in_progress', conclusion: null },
+      ],
+      comments: [checkpoint('needs_human', { phase: '리뷰 전 CI' })],
+      pull: newHead,
+      issue: 'GitHub',
+      noStalePR: true,
+    },
+    {
+      name: '이전 CI 실패와 최신 HEAD 성공',
+      runs: [finished, failedCI, { ...ci, id: 501, head_sha: mergeSha }],
+      comments: [checkpoint('ready', { head: mergeSha })],
+      pull: newHead,
+      issue: 'waiting:머지 대기',
+      pr: 'waiting:머지 대기',
+    },
+    {
+      name: 'PR 병합 후 이슈 종료 전',
+      runs: [],
+      pull: { ...pull, state: 'closed', merged_at: stamp },
+      issue: 'waiting:이슈 종료 대기',
+    },
+    {
+      name: '조회 전체 실패',
+      runs: [development],
+      comments: [checkpoint('developing')],
+      uncertain: 'failure',
+      issue: 'unverified',
+      pr: 'unverified',
+    },
+    {
+      name: '종료 완료',
+      runs: [],
+      pull: { ...pull, state: 'closed', merged_at: stamp },
+      terminal: true,
+      issue: 'complete',
+    },
+  ];
+
+  const badgeKey = (badge: ReturnType<typeof issueMarkerBadge>) =>
+    badge &&
+    (badge.stageLabel ? `${badge.kind}:${badge.stageLabel}` : badge.kind);
+  const active = (members: Report['quests'][number]['adventurers']) =>
+    members
+      ?.filter(({ active, fallen }) => active && !fallen)
+      .map(({ agent, active }) => `${agent}:${active}`) ?? [];
+
+  for (const sample of cases) {
+    const current = sample.pull ?? pull;
+    const entry = sample.terminal ? { ...target, state: 'closed' } : target;
+    const links = new Map(
+      sample.preview
+        ? [[current.number, { issues: [target.number], previewReadyHead: sha }]]
+        : [],
+    );
+    const quests = makeQuests(
+      commitTrail,
+      sample.sequential ? [entry, parent] : [entry],
+      [current],
+      sample.runs,
+      sample.comments ?? [],
+      sample.sequential ? new Map([[2, 1]]) : new Map(),
+      [],
+      links,
+    );
+    const forges = makeForges(
+      commitTrail,
+      [current],
+      sample.runs,
+      links,
+      quests,
+    );
+    const report: Report = {
+      quests,
+      forges,
+      updatedAt: stamp,
+      warnings: [],
+      releases: [],
+    };
+    const normal = reportSnapshot(report);
+    const final =
+      sample.uncertain === 'failure'
+        ? failedReportSnapshot(normal).report!
+        : sample.uncertain === 'partial'
+          ? reportSnapshot(
+              {
+                ...report,
+                unverified: { issues: [2], pulls: [current.number] },
+              },
+              normal,
+            ).report!
+          : report;
+    const quest = final.quests[0];
+    const forge = final.forges![0];
+    const issueBadge = issueMarkerBadge(quest);
+    const prBadge = pullMarkerBadge(forge);
+    const issueFeedback = [
+      ...active(quest.adventurers),
+      quest.issueLeader === 'active' ? 'GitHub' : undefined,
+      badgeKey(issueBadge),
+    ].filter(Boolean);
+    const prFeedback = [
+      ...active(forge.adventurers),
+      partyLeaderState(forge) === 'active' ? 'GitHub' : undefined,
+      badgeKey(prBadge),
+    ].filter(Boolean);
+    if (sample.terminal) {
+      assert.equal(quest.stage, 'complete', sample.name);
+      assert.equal(forge.stage, 'complete', sample.name);
+      assert.deepEqual(issueFeedback, [], sample.name);
+      assert.deepEqual(prFeedback, [], sample.name);
+      continue;
+    }
+    assert.ok(issueFeedback.length, `${sample.name}: issue`);
+    assert.ok(
+      issueFeedback.includes(sample.issue),
+      `${sample.name}: issue has ${issueFeedback}`,
+    );
+    if (sample.pr) {
+      assert.ok(prFeedback.length, `${sample.name}: PR`);
+      assert.ok(
+        prFeedback.includes(sample.pr),
+        `${sample.name}: PR has ${prFeedback}`,
+      );
+    }
+    if (sample.noStalePR)
+      assert.notEqual(prBadge?.kind, 'stopped', sample.name);
+    if (sample.preview) {
+      assert.equal(recoveryLabel(issueBadge!), '프리뷰 확인 필요');
+      assert.equal(recoveryLabel(prBadge!), '프리뷰 확인 필요');
+    }
+  }
 });
 
 test('a failed completion job preserves approval only for the same attempt and PR HEAD', () => {
@@ -464,10 +1037,85 @@ test('a failed completion job preserves approval only for the same attempt and P
     )[0].stage;
   }
   assert.equal(stage('in_progress', null), 'ci');
-  assert.equal(stage('completed', 'success'), 'ci');
+  assert.equal(stage('completed', 'success'), 'attention');
   assert.equal(stage('completed', 'failure'), 'failed');
   assert.equal(stage('in_progress', null, mergeSha), 'failed');
   assert.equal(stage('in_progress', null, sha, 2), 'failed');
+});
+
+test('completion runs and transition badges follow the current work PR', () => {
+  const links = new Map();
+  const ready = comment(2, 'ready', { pullNumber: pull.number });
+  const development = run(2, { status: 'completed', conclusion: 'success' });
+  const completion = run(2, {
+    id: 200,
+    path: '.github/workflows/ai-completion.yml',
+    name: 'AI completion',
+    display_title: 'AI completion for Issue #2',
+    event: 'workflow_dispatch',
+  });
+  const observe = (runs: Run[], current = pull) => {
+    const quests = makeQuests(
+      commitTrail,
+      [issue(2)],
+      [current],
+      runs,
+      [ready],
+      new Map(),
+      [],
+      links,
+    );
+    return {
+      quest: quests[0],
+      facility: makeForges(commitTrail, [current], runs, links, quests)[0],
+    };
+  };
+  const active = observe([development, completion]);
+  assert.equal(active.quest.issueLeader, 'active');
+  assert.equal(active.quest.issueAutomationRun?.label, '완료 단계 실행 중');
+  assert.equal(active.facility.automationActive, true);
+  assert.equal(
+    active.facility.adventurers?.some(({ active }) => active),
+    false,
+  );
+  const failed = { ...completion, status: 'completed', conclusion: 'failure' };
+  const stopped = observe([development, failed]);
+  assert.equal(stopped.quest.issueRecoveryBadge?.stageLabel, '완료 단계 실패');
+  assert.equal(stopped.facility.recoveryBadge?.stageLabel, '완료 단계 실패');
+  const retried = observe([
+    development,
+    failed,
+    { ...completion, run_attempt: 2 },
+  ]);
+  assert.equal(retried.facility.automationActive, true);
+  assert.equal(retried.facility.recoveryBadge, undefined);
+  const unrelated = observe([
+    development,
+    { ...completion, display_title: 'AI completion' },
+  ]);
+  assert.equal(unrelated.quest.issueAutomationRun, undefined);
+  assert.equal(unrelated.facility.automationActive, undefined);
+  const linked = observe([
+    development,
+    {
+      ...completion,
+      display_title: 'AI completion',
+      pull_requests: [{ number: pull.number }],
+    },
+  ]);
+  assert.equal(linked.facility.automationActive, true);
+  const newer = observe([
+    development,
+    failed,
+    { ...development, id: 201, status: 'in_progress', conclusion: null },
+  ]);
+  assert.notEqual(newer.quest.issueRecoveryBadge?.stageLabel, '완료 단계 실패');
+  const stale = observe([development, failed], {
+    ...pull,
+    head: { ...pull.head, sha: mergeSha },
+  });
+  assert.equal(stale.facility.recoveryBadge, undefined);
+  assert.equal(stale.facility.automationActive, undefined);
 });
 
 test('a reopened issue ignores prior completion and failed runs', () => {
@@ -520,7 +1168,14 @@ test('issues and PRs count started development but not queued or skipped trigger
       [],
     );
     const [quest] = quests;
-    assert.equal(quest.issueLeader, participated ? 'resting' : undefined);
+    assert.equal(
+      quest.issueLeader,
+      snapshot.status === 'in_progress'
+        ? 'active'
+        : participated
+          ? 'resting'
+          : undefined,
+    );
     assert.deepEqual(
       quest.automationPulls,
       participated ? [pull.number] : undefined,
@@ -627,7 +1282,11 @@ test('review failure keeps its history while only the linked current CI controls
   for (const unrelated of [
     { ...ci, pull_requests: [{ number: 99 }] },
     { ...ci, head_sha: mergeSha },
-    { ...ci, path: '.github/workflows/preview.yml' },
+    {
+      ...ci,
+      path: '.github/workflows/preview.yml',
+      event: 'workflow_dispatch',
+    },
   ]) {
     assert.deepEqual(observe(unrelated), [undefined, 'resting']);
   }
@@ -1393,6 +2052,66 @@ test('forges represent many-to-many links and activate only the uniquely matched
   );
 });
 
+test('PR commit coauthors and submitted reviewers merge into resting party members', () => {
+  const pulls = [
+    { ...pull, number: 20, state: 'open' },
+    { ...pull, number: 21, state: 'open' },
+    { ...pull, number: 22, state: 'open' },
+    { ...pull, number: 23, state: 'closed' },
+  ];
+  const forges = makeForges(
+    commitTrail,
+    pulls,
+    [],
+    new Map([
+      [
+        20,
+        {
+          issues: [],
+          commitCoauthors: ['claude', 'claude'],
+          reviewParticipants: ['codex'],
+        },
+      ],
+      [
+        21,
+        {
+          issues: [],
+          commitCoauthors: ['codex'],
+          reviewParticipants: ['claude'],
+        },
+      ],
+      [
+        22,
+        {
+          issues: [],
+          commitCoauthors: ['claude'],
+          reviewParticipants: ['claude', 'claude'],
+        },
+      ],
+      [23, { issues: [], commitCoauthors: ['codex'] }],
+    ]),
+  );
+  assert.deepEqual(
+    forges.map(({ stage }) => stage),
+    ['idle', 'idle', 'idle', 'idle'],
+  );
+  assert.deepEqual(
+    forges.map(({ adventurers }) => adventurers),
+    [
+      [
+        { agent: 'claude', roles: ['develop'] },
+        { agent: 'codex', roles: ['review'] },
+      ],
+      [
+        { agent: 'codex', roles: ['develop'] },
+        { agent: 'claude', roles: ['review'] },
+      ],
+      [{ agent: 'claude', roles: ['develop', 'review'] }],
+      [],
+    ],
+  );
+});
+
 test('completed reviews keep resting reviewers on the reviewed PR and its issues', () => {
   const links = new Map([
     [20, { issues: [2], reviewParticipants: ['claude' as const] }],
@@ -1565,6 +2284,12 @@ test('parallel cancellations stay in history without hiding development or its r
     ['cancelled', 'skipped', 'in_progress'],
   );
 
+  const ready = quest(
+    { ...current, status: 'completed', conclusion: 'success' },
+    comment(1, 'ready'),
+  );
+  assert.notEqual(ready.issueRecoveryBadge?.kind, 'stopped');
+
   for (const [conclusion, expected] of [
     ['failure', 'failed'],
     ['cancelled', 'attention'],
@@ -1580,11 +2305,7 @@ test('parallel cancellations stay in history without hiding development or its r
       );
     assert.equal(
       interrupted.issueRecoveryBadge?.kind,
-      conclusion === 'action_required'
-        ? 'stopped'
-        : conclusion === 'failure'
-          ? 'failed'
-          : undefined,
+      conclusion === 'failure' ? 'failed' : 'stopped',
     );
   }
   assert.equal(
@@ -1718,6 +2439,132 @@ test('a separate successful run does not clear a failed checkpoint before recove
   assert.equal(resumed.reason, undefined);
 });
 
+test('Money Flow #228 shows the running attempt and keeps the competing failure only in Actions history', () => {
+  const region = repositoryRegion('han41858/money-flow');
+  const issueUrl = `https://github.com/${region.slug}/issues/228`;
+  const actions = `https://github.com/${region.slug}/actions/runs`;
+  const failed = run(228, {
+    id: 47023950678,
+    status: 'completed',
+    conclusion: 'failure',
+    html_url: `${actions}/47023950678`,
+    run_started_at: '2026-11-19T11:58:00+09:00',
+  });
+  const active = run(228, {
+    id: 47022564502,
+    html_url: `${actions}/47022564502`,
+    run_started_at: '2026-11-19T12:04:00+09:00',
+  });
+  const failure = comment(
+    228,
+    'failed',
+    { runId: failed.id, reason: 'Earlier development failure' },
+    'money-flow',
+  );
+  const checkpoint = (attempt: number) =>
+    comment(228, 'developing', { runId: active.id, attempt }, 'money-flow');
+  const observe = (runs: Run[], comments: Comment[] = [], stopped = false) =>
+    makeQuests(
+      region,
+      [
+        {
+          ...issue(228),
+          html_url: issueUrl,
+          labels: stopped ? [{ name: 'ai:stop' }] : [],
+        },
+      ],
+      [],
+      runs,
+      comments,
+      new Map(),
+      [],
+    )[0];
+
+  for (const quest of [
+    observe([failed, active]),
+    observe([active, failed], [failure, checkpoint(2)]),
+  ]) {
+    assert.equal(quest.stage, 'developing');
+    assert.equal(quest.workActive, true);
+    assert.equal(quest.evidence?.url, active.html_url);
+    assert.equal(quest.evidence?.status, 'in_progress');
+    assert.equal(quest.reason, undefined);
+    assert.equal(quest.detail, undefined);
+    assert.equal(quest.issueRecoveryBadge, undefined);
+    assert.equal(quest.automationStatus, undefined);
+    assert.deepEqual(quest.adventurers, []);
+    assert.deepEqual(
+      quest.runs.map(({ status, url }) => [status, url]),
+      [
+        ['in_progress', active.html_url],
+        ['failure', failed.html_url],
+      ],
+    );
+  }
+
+  const assigned = observe([failed, active], [failure, checkpoint(1)]);
+  assert.deepEqual(assigned.adventurers, [
+    { agent: 'claude', roles: ['develop'], active: 'develop' },
+  ]);
+  const reason = '현재 실행에 사람 확인이 필요합니다.';
+  const needsHuman = comment(
+    228,
+    'needs_human',
+    { runId: active.id, reason },
+    'money-flow',
+  );
+  const intervention = observe([failed, active], [failure, needsHuman]);
+  assert.equal(intervention.stage, 'attention');
+  assert.deepEqual(intervention.issueRecoveryBadge, {
+    kind: 'stopped',
+    reason,
+  });
+
+  const stopped = observe([failed, active], [], true);
+  assert.equal(stopped.stage, 'attention');
+  assert.equal(stopped.evidence?.status, 'ai:stop');
+  assert.equal(stopped.issueRecoveryBadge?.kind, 'stopped');
+  assert.equal(observe([failed], [failure]).issueRecoveryBadge?.kind, 'failed');
+});
+
+test('active issue runs use actual start time and a stable ID tie-break after filtering attempts', () => {
+  const earlier = run(95, {
+    id: 202,
+    html_url: 'https://github.com/han41858/commit-trail/actions/runs/202',
+    run_started_at: '2026-11-19T10:00:00Z',
+  });
+  const later = run(95, {
+    id: 201,
+    html_url: 'https://github.com/han41858/commit-trail/actions/runs/201',
+    run_started_at: '2026-11-19T10:06:00Z',
+  });
+  const selectedUrl = (runs: Run[]) =>
+    makeQuests(commitTrail, [issue(95)], [], runs, [], new Map(), [])[0]
+      .evidence?.url;
+
+  assert.equal(selectedUrl([earlier, later]), later.html_url);
+  assert.equal(
+    selectedUrl([later, { ...earlier, run_started_at: null }]),
+    later.html_url,
+  );
+  for (const start of [later.run_started_at, null]) {
+    const tied = [earlier, later].map((run) => ({
+      ...run,
+      run_started_at: start,
+    }));
+    assert.equal(selectedUrl(tied), earlier.html_url);
+    assert.equal(selectedUrl(tied.reverse()), earlier.html_url);
+  }
+
+  const queuedRetry: Run = {
+    ...later,
+    run_attempt: 2,
+    status: 'queued',
+    run_started_at: null,
+  };
+  assert.equal(selectedUrl([later, earlier, queuedRetry]), earlier.html_url);
+});
+
 test('a pending parallel trigger does not hide the current checkpoint or its Markdown role', () => {
   const started = run(95, { id: 45580857762, run_started_at: stamp });
   const pending = run(95, {
@@ -1768,7 +2615,7 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
   assert.equal(explicitRole.stage, 'developing');
   assert.deepEqual(explicitRole.pulls, []);
   assert.deepEqual(explicitRole.adventurers, [activeCodex]);
-  assert.equal(observe(siblings).stage, 'queued');
+  assert.equal(observe(siblings).stage, 'developing');
 
   // Keep earlier participants idle in both progress formats, even when the
   // pending run has its own checkpoint.
@@ -1789,7 +2636,8 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
     run_attempt: 2,
     run_started_at: '2026-11-19T10:03:00Z',
   };
-  assert.equal(observe([pending, retry], markdown).stage, 'queued');
+  assert.equal(observe([pending, retry], markdown).stage, 'developing');
+  assert.deepEqual(observe([pending, retry], markdown).adventurers, []);
   assert.deepEqual(observe([retry], markdown).adventurers, []);
   for (const unverified of [
     { ...markdown, user: { login: 'guest' } },
@@ -1948,7 +2796,7 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
     }
     throw Error(path);
   });
-  async function refresh() {
+  async function refresh(leader: 'active' | 'resting') {
     const result = await githubResponse(
       new URL(`https://example.test/api/github?repo=${slug}&history=cached`),
       'GET',
@@ -1957,16 +2805,16 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
     assert.equal(result.status, 200);
     const quest = (JSON.parse(result.body) as Report).quests[0];
     assert.equal(quest.stage, 'developing');
-    assert.equal(quest.issueLeader, 'resting');
+    assert.equal(quest.issueLeader, leader);
     assert.equal(quest.pulls.length, 0);
     return quest.adventurers;
   }
-  assert.deepEqual(await refresh(), []);
+  assert.deepEqual(await refresh('active'), []);
   available = true;
   const expected = [{ agent: 'codex', roles: ['develop'], active: 'develop' }];
-  assert.deepEqual(await refresh(), expected);
+  assert.deepEqual(await refresh('resting'), expected);
   listed = true;
-  assert.deepEqual(await refresh(), expected);
+  assert.deepEqual(await refresh('resting'), expected);
   assert.equal(targeted, 2);
 });
 
@@ -2340,11 +3188,19 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   ]) {
     const quest = observe(runs);
     assert.equal(quest.issueLeader, undefined);
+    assert.equal(quest.issueAutomationRun, undefined);
     assert.deepEqual(quest.adventurers, []);
   }
 
   const started = observe([current]);
-  assert.equal(started.issueLeader, 'resting');
+  assert.equal(started.workActive, true);
+  assert.equal(started.issueLeader, 'active');
+  assert.equal(started.issueAutomationRun?.url, current.html_url);
+  assert.equal(started.issueAutomationRun?.label, '자동화 실행 중');
+
+  const stopped = observe([current], [checkpoint('needs_human', [])]);
+  assert.equal(stopped.issueLeader, 'resting');
+  assert.equal(stopped.issueAutomationRun, undefined);
   assert.equal(started.pulls.length, 0);
   assert.deepEqual(started.adventurers, []);
 
@@ -2366,7 +3222,8 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   const development = checkpoint('developing', lines.slice(0, 1));
   for (const created_at of ['2026-11-18T15:51:00Z', undefined]) {
     const unverified = observe([current], [{ ...development, created_at }]);
-    assert.equal(unverified.issueLeader, 'resting');
+    assert.equal(unverified.issueLeader, 'active');
+    assert.equal(unverified.issueAutomationRun?.url, current.html_url);
     assert.deepEqual(unverified.adventurers, []);
   }
 
@@ -2379,7 +3236,8 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     attempt: 2,
   });
   const carriedOver = observe([retry], [updatedMarker]);
-  assert.equal(carriedOver.issueLeader, 'resting');
+  assert.equal(carriedOver.issueLeader, 'active');
+  assert.equal(carriedOver.issueAutomationRun?.url, retry.html_url);
   assert.deepEqual(carriedOver.adventurers, []);
   const freshRetry = observe(
     [retry],
@@ -2399,6 +3257,8 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   ]);
 
   const developing = observe([current], [development]);
+  assert.equal(developing.issueLeader, 'resting');
+  assert.equal(developing.issueAutomationRun, undefined);
   assert.equal(developing.pulls.length, 0);
   assert.deepEqual(developing.adventurers, [
     { agent: 'codex', roles: ['develop'], active: 'develop' },
@@ -2414,16 +3274,18 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     resting[0],
     { ...resting[1], active: 'review' },
   ]);
-  assert.deepEqual(
-    observe([current], [checkpoint('waiting_ci', lines)]).adventurers,
-    resting,
-  );
+  assert.equal(review.issueAutomationRun, undefined);
+  const waiting = observe([current], [checkpoint('waiting_ci', lines)]);
+  assert.equal(waiting.issueLeader, 'resting');
+  assert.equal(waiting.issueAutomationRun, undefined);
+  assert.deepEqual(waiting.adventurers, resting);
   const finished = observe(
     [{ ...current, status: 'completed', conclusion: 'success' }],
     [reviewing],
   );
   assert.equal(finished.stage, 'returned');
   assert.equal(finished.issueLeader, 'resting');
+  assert.equal(finished.issueAutomationRun, undefined);
   assert.deepEqual(finished.adventurers, resting);
 
   const reversed = [
@@ -2522,6 +3384,81 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
     moved.forges.map((forge) => forge.recoveryBadge),
     [undefined, undefined],
   );
+  const ciRetry = run(2, {
+    id: 300,
+    path: '.github/workflows/ci.yml',
+    head_branch: pull.head.ref,
+    pull_requests: [{ number: pull.number }],
+    created_at: '2026-11-19T10:01:00Z',
+    status: 'queued',
+  });
+  const queued = observe(linked, [previous, ciRetry], [recorded]);
+  assert.equal(queued.quest.stage, 'ci');
+  assert.equal(queued.quest.issueCIStatus, 'waiting');
+  assert.equal(queued.quest.issueRecoveryBadge, undefined);
+  assert.equal(queued.forges[0].ciQueued, true);
+  assert.equal(queued.forges[0].recoveryBadge, undefined);
+  assert.equal(queued.quest.automationStatus, undefined);
+
+  const running = observe(
+    linked,
+    [previous, { ...ciRetry, status: 'in_progress' }],
+    [recorded],
+  );
+  assert.equal(running.quest.issueLeader, 'active');
+  assert.equal(running.quest.issueRecoveryBadge, undefined);
+  assert.equal(running.forges[0].quality, 'ci');
+  assert.equal(running.forges[0].ciQueued, false);
+
+  for (const ci of [
+    { ...ciRetry, status: 'action_required' },
+    { ...ciRetry, created_at: stamp },
+    { ...ciRetry, head_sha: mergeSha },
+    { ...ciRetry, pull_requests: [{ number: sibling.number }] },
+  ]) {
+    assert.equal(
+      observe(linked, [previous, ci], [recorded]).quest.issueRecoveryBadge
+        ?.kind,
+      'stopped',
+    );
+  }
+  const updatedPull = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  const passingCI = {
+    ...ciRetry,
+    head_sha: mergeSha,
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const preReviewStop = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: '리뷰 전 CI',
+    reason,
+  });
+  const readyForReview = observe(
+    [updatedPull, sibling],
+    [previous, passingCI],
+    [preReviewStop],
+  ).quest;
+  assert.deepEqual(readyForReview.issueRecoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '리뷰 대기',
+  });
+  assert.equal(readyForReview.automationStatus, undefined);
+  assert.equal(readyForReview.evidence?.url, passingCI.html_url);
+  assert.ok(readyForReview.runs.some(({ status }) => status === 'failure'));
+  assert.deepEqual(
+    observe([updatedPull, sibling], [previous, passingCI], [recorded]).quest
+      .issueRecoveryBadge,
+    stopped,
+  );
+
+  const manualStop = { ...issue(2), labels: [{ name: 'ai:stop' }] };
+  assert.equal(
+    observe(linked, [previous, ciRetry], [recorded], manualStop).quest
+      .issueRecoveryBadge?.kind,
+    'stopped',
+  );
+
   const withoutPullNumber = observe(linked, [previous], [checkpoint]);
   assert.deepEqual(withoutPullNumber.quest.issueRecoveryBadge, stopped);
   assert.deepEqual(
@@ -2570,6 +3507,13 @@ test('only a confirmed queued retry marks the issue and its last verified PR as 
     'waiting',
     'waiting',
   ]);
+  assert.deepEqual(
+    observe(
+      [{ ...failed, conclusion: 'success' }, pending],
+      [comment(2, 'needs_human', { pullNumber: pull.number })],
+    ),
+    ['queued', 'waiting', 'waiting'],
+  );
   assert.deepEqual(observe([pending], []), ['queued', 'pending', undefined]);
   assert.deepEqual(
     observe([failed, pending], [checkpoint], {
@@ -2618,6 +3562,7 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     ci = failed,
     workflow = run(2),
     head = sha,
+    issueOnlyStage?: string,
   ) {
     const current = { ...pull, head: { ...pull.head, sha: head } };
     const runs = [workflow, ci];
@@ -2637,7 +3582,12 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
       new Map(),
       quests,
     )[0];
-    assert.deepEqual(quests[0].issueRecoveryBadge, facility.recoveryBadge);
+    assert.deepEqual(
+      quests[0].issueRecoveryBadge,
+      issueOnlyStage
+        ? { kind: 'waiting', stageLabel: issueOnlyStage }
+        : facility.recoveryBadge,
+    );
     return facility;
   }
   const active = forge('revising', {});
@@ -2678,15 +3628,16 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     forge('ready', updated, checking, run(2), mergeSha).recoveryBadge?.kind,
     'checking',
   );
-  assert.equal(
+  assert.deepEqual(
     forge(
       'ready',
       updated,
       { ...checking, status: 'completed', conclusion: 'success' },
       run(2),
       mergeSha,
+      '머지 대기',
     ).recoveryBadge,
-    undefined,
+    { kind: 'waiting', stageLabel: '머지 대기' },
   );
   for (const status of ['queued', 'waiting', 'in_progress']) {
     const facility = forge(
@@ -2705,9 +3656,13 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     { ...checking, status: 'completed', conclusion: 'failure' },
     run(2),
     mergeSha,
+    '재시도 대기',
   );
-  assert.equal(retryFailure.recoveryBadge, undefined);
-  assert.equal(retryFailure.stage, 'failed');
+  assert.deepEqual(retryFailure.recoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '재시도 대기',
+  });
+  assert.equal(retryFailure.stage, 'queued');
   assert.deepEqual(
     forge('failed', {
       reason: '실행 종료',
@@ -2722,6 +3677,111 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
     forge('needs_human', { reason: '자동 수정 한도 도달' }).recoveryBadge,
     { kind: 'stopped', reason: '자동 수정 한도 도달' },
   );
+});
+
+test('partial and failed reports retain the last verified stage without active actors', () => {
+  const links = new Map();
+  const check = run(2, {
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+    head_branch: pull.head.ref,
+  });
+  const quests = makeQuests(
+    commitTrail,
+    [issue(2)],
+    [pull],
+    [check],
+    [],
+    new Map(),
+    [],
+    links,
+  );
+  const forges = makeForges(commitTrail, [pull], [check], links, quests);
+  const report: Report = {
+    quests,
+    forges,
+    updatedAt: stamp,
+    releases: [],
+    warnings: [],
+  };
+  const first = reportSnapshot(report);
+  const failed = failedReportSnapshot(first).report!;
+  assert.equal(failed.quests[0].stage, first.report?.quests[0].stage);
+  assert.equal(failed.quests[0].issueRecoveryBadge?.kind, 'unverified');
+  assert.equal(failed.quests[0].issueCIStatus, undefined);
+  assert.equal(failed.forges?.[0].quality, undefined);
+  assert.equal(failed.forges?.[0].lastConfirmedAt, stamp);
+  const partial = {
+    ...report,
+    updatedAt: '2026-11-19T11:00:00Z',
+    unverified: { issues: [2], pulls: [pull.number] },
+  };
+  const second = reportSnapshot(partial, { report: failed });
+  assert.equal(second.report?.quests[0].lastConfirmedAt, stamp);
+  assert.equal(second.report?.forges?.[0].recoveryBadge?.kind, 'unverified');
+  const restored = reportSnapshot(
+    { ...report, updatedAt: partial.updatedAt },
+    second,
+  ).report!;
+  assert.equal(restored.quests[0].issueRecoveryBadge, undefined);
+  assert.equal(restored.quests[0].lastConfirmedAt, partial.updatedAt);
+  assert.equal(restored.forges?.[0].quality, 'ci');
+});
+
+test('PR checks accept differently named workflows only on a current push or PR head', () => {
+  const check = run(2, {
+    path: '.github/workflows/verify.yml',
+    head_branch: pull.head.ref,
+    event: 'push',
+  });
+  const find = (...runs: Run[]) =>
+    indexPulls(commitTrail, [pull], runs, new Map()).get(pull.number)?.ci;
+  assert.equal(find(check), check);
+  assert.equal(find({ ...check, head_sha: mergeSha }), undefined);
+  assert.equal(find({ ...check, event: 'schedule' }), undefined);
+  assert.equal(
+    find({ ...check, path: '.github/workflows/ai-completion.yml' }),
+    undefined,
+  );
+  const retry = { ...check, run_attempt: 2, status: 'queued' };
+  assert.equal(find(check, retry), retry);
+});
+
+test('successful preview requests cannot hide running or failing current checks', () => {
+  const preview = run(2, {
+    id: 120,
+    path: '.github/workflows/vercel-preview-request.yml',
+    event: 'pull_request',
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const check = { ...preview, id: 110, path: '.github/workflows/test.yml' };
+  function observe(checks: Run[]) {
+    const runs = [preview, ...checks];
+    const [quest] = makeQuests(
+      commitTrail,
+      [issue(2)],
+      [pull],
+      runs,
+      [],
+      new Map(),
+      [],
+    );
+    const [forge] = makeForges(commitTrail, [pull], runs, new Map(), [quest]);
+    return [quest.issueCIStatus, quest.stage, forge.stage];
+  }
+  assert.deepEqual(
+    observe([{ ...check, status: 'in_progress', conclusion: null }]),
+    ['running', 'ci', 'ci'],
+  );
+  const failure = { ...check, conclusion: 'failure' };
+  assert.deepEqual(observe([failure]), ['finished', 'failed', 'failed']);
+  assert.deepEqual(observe([failure, { ...check, run_attempt: 2 }]), [
+    'passed',
+    'idle',
+    'idle',
+  ]);
 });
 
 test('pull index keeps fork refs independent and retains CI history across head changes', () => {
@@ -2750,4 +3810,158 @@ test('pull index keeps fork refs independent and retains CI history across head 
   assert.deepEqual(index.get(21)?.ciHistory, [explicit]);
   assert.equal(index.get(21)?.ci, undefined);
   assert.deepEqual(index.get(21)?.relatedRuns, []);
+});
+
+test('typed journal events and omitted-run counts keep checkpoint parsing', () => {
+  const failed = run(2, {
+    status: 'completed',
+    conclusion: 'failure',
+    run_started_at: stamp,
+  });
+  const marker = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    reason: 'CI 자동 수정 한도(1회)에 도달했습니다.',
+  });
+  const actions = `https://github.com/${commitTrail.slug}/actions/runs/${failed.id}/attempts/1`;
+  const link = `[PR #${pull.number}](${pull.html_url})`;
+  function journal(typed: boolean) {
+    const type = (code: string) => (typed ? `:${code}` : '');
+    return [
+      `**3차 실행 · 사람 확인 필요** · ${link}`,
+      '',
+      'CI 자동 수정 한도(1회)에 도달했습니다.',
+      '',
+      '**진행 기록**',
+      '이전 기록 일부 생략 · 자세한 내용은 Actions 실행을 확인하세요.',
+      ...(typed
+        ? [
+            '생략된 1~2차: CI 수정 1, 사람 확인 2 <!-- omitted:1-2:ci_repair=1,human_check=2 -->',
+          ]
+        : []),
+      '',
+      `### 3차 실행 · [Actions](${actions})`,
+      `- 2026-11-19T10:01:00.000Z · CI 실패 · e2e/layout.spec.ts:7 ${link} <!-- event:${'1'.repeat(24)}${type('ci_ui')} -->`,
+      `- 2026-11-19T10:02:00.000Z · CI 자동 수정 한도(1회)에 도달했습니다. ${link} <!-- event:${'2'.repeat(24)}${type('limit_reached')} -->`,
+      '',
+      marker.body,
+    ].join('\n');
+  }
+  const typed = { ...marker, body: journal(true) };
+  const legacy = { ...marker, body: journal(false) };
+  assert.equal(readState(typed, commitTrail)?.status, 'needs_human');
+  assert.deepEqual(
+    readState(typed, commitTrail),
+    readState(legacy, commitTrail),
+  );
+  const observe = (bot: Comment) =>
+    makeQuests(commitTrail, [issue(2)], [pull], [failed], [bot], new Map(), []);
+  assert.deepEqual(observe(typed), observe(legacy));
+  assert.equal(observe(typed)[0].stage, observe(marker)[0].stage);
+});
+
+test('preview approval requires the current head, successful check and trusted request', () => {
+  const previewUrl = 'https://commit-trail-preview.vercel.app';
+  const checkpoint = comment(2, 'awaiting_preview', { pull: pull.number });
+  const notice: Comment = {
+    ...comment(pull.number, 'awaiting_preview'),
+    html_url: `${pull.html_url}#issuecomment-20`,
+    body: `커밋 ${sha}의 [Vercel 프리뷰](${previewUrl})가 준비됐습니다. AI PR은 확인 후 AI development의 preview_approved_head에 이 SHA를 입력해 주세요.\n\n<!-- commit-trail-ai-notice:vercel-preview-${sha} -->`,
+  };
+  const completed = run(2, { status: 'completed', conclusion: 'success' });
+  const links = new Map([
+    [pull.number, { issues: [2], previewReadyHead: sha }],
+  ]);
+  const quest = (
+    comments: Comment[],
+    runs = [completed],
+    prs = [pull],
+    pullLinks = links,
+  ) =>
+    makeQuests(
+      commitTrail,
+      [issue(2)],
+      prs,
+      runs,
+      comments,
+      new Map(),
+      [],
+      pullLinks,
+    )[0];
+  const ready = quest([checkpoint, notice]);
+  assert.deepEqual(ready.issueRecoveryBadge, { kind: 'preview', previewUrl });
+  assert.equal(ready.issueLeader, 'resting');
+  assert.deepEqual(
+    makeForges(commitTrail, [pull], [completed], links, [ready])[0]
+      .recoveryBadge,
+    { kind: 'preview', previewUrl },
+  );
+  const followUp = run(2, {
+    id: 200,
+    name: 'AI development CI follow-up',
+    display_title: 'AI development CI follow-up',
+    path: '.github/workflows/ai-development-ci-followup.yml',
+    event: 'workflow_run',
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const followUpCheckpoint = comment(2, 'awaiting_preview', {
+    pull: pull.number,
+    runId: followUp.id,
+  });
+  const resumed = quest([followUpCheckpoint, notice], [completed, followUp]);
+  assert.deepEqual(resumed.issueRecoveryBadge, { kind: 'preview', previewUrl });
+  assert.deepEqual(
+    makeForges(commitTrail, [pull], [completed, followUp], links, [resumed])[0]
+      .recoveryBadge,
+    { kind: 'preview', previewUrl },
+  );
+  for (const ignored of [
+    quest(
+      [followUpCheckpoint, notice],
+      [completed, { ...followUp, path: '.github/workflows/other.yml' }],
+    ),
+    quest(
+      [followUpCheckpoint, notice],
+      [
+        completed,
+        followUp,
+        { ...followUp, run_attempt: 2, status: 'queued', conclusion: null },
+      ],
+    ),
+    quest([checkpoint]),
+    quest([checkpoint, { ...notice, user: { login: 'contributor' } }]),
+    quest([
+      checkpoint,
+      { ...notice, body: notice.body.replace('preview_approved_head', 'wait') },
+    ]),
+    quest([checkpoint, notice], [completed], [{ ...pull, draft: false }]),
+    quest(
+      [checkpoint, notice],
+      [completed],
+      [{ ...pull, head: { ...pull.head, sha: mergeSha } }],
+    ),
+    quest([checkpoint, notice], [completed], [pull], new Map()),
+    quest([checkpoint, notice], [completed, run(2, { id: 200 })]),
+    quest(
+      [
+        checkpoint,
+        notice,
+        comment(2, 'ready', { pull: pull.number, runId: 200 }),
+      ],
+      [
+        completed,
+        run(2, { id: 200, status: 'completed', conclusion: 'success' }),
+      ],
+    ),
+  ])
+    assert.notEqual(ignored.issueRecoveryBadge?.kind, 'preview');
+
+  const stopped = quest([
+    comment(2, 'needs_human', { pull: pull.number, reason: '실패' }),
+    notice,
+  ]);
+  assert.deepEqual(stopped.issueRecoveryBadge, {
+    kind: 'stopped',
+    reason: '실패',
+  });
 });

@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { CheckUnavailable, prepublish } from './prepublish-check.mjs';
 
 const recoveryCases = {
   development: [
@@ -26,7 +27,11 @@ const recoveryCases = {
     'blocked-edit',
     'first-guard',
     'initial-stop',
+    'publisher-auth',
     'merged-resume',
+    'prepublish-repair',
+    'prepublish-limit',
+    'prepublish-unavailable',
   ],
   publication: [
     'journal-before-write',
@@ -235,6 +240,10 @@ function registerRecoveryCase(group, testCase) {
       JSON.parse(
         Buffer.from(last.match(/agentopia-ai-state:([^ ]+)/)[1], 'base64'),
       );
+    const eventTypes = () =>
+      [...last.matchAll(/<!-- event:[a-f0-9]{24}:([a-z_]+) -->/g)].map(
+        ([, type]) => type,
+      );
     let head,
       pr,
       developmentCalls = 0,
@@ -250,6 +259,32 @@ function registerRecoveryCase(group, testCase) {
           : timeout(ms),
       );
     }
+    const checks = [];
+    const typeError =
+      "e2e/layout.spec.ts:7 타입 검사 — TS2339: Property 'remove' does not exist on type 'Node'.";
+    t.mock.method(prepublish, 'createChecker', () => ({
+      async check(input) {
+        checks.push(input);
+        if (scenario === 'prepublish-unavailable')
+          throw new CheckUnavailable(
+            '격리 검사 컨테이너를 실행하지 못했습니다.',
+          );
+        return scenario === 'prepublish-limit' ||
+          (scenario === 'prepublish-repair' && checks.length === 1)
+          ? {
+              ok: false,
+              durationMs: 4_200,
+              summary: '타입 검사',
+              headline: typeError,
+              diagnostic: typeError,
+            }
+          : {
+              ok: true,
+              durationMs: 61_000,
+              summary: '타입 검사·UI 테스트 3개',
+            };
+      },
+    }));
     let journalPosts = 0;
     let prPosts = 0;
     let reviewPosts = 0;
@@ -338,7 +373,14 @@ function registerRecoveryCase(group, testCase) {
             scenario === 'pre-review-ui-failure'
               ? /e2e\/layout.spec.ts:42 locator/
               : /src\/main.tsx:42 Property/;
-          assert.match(JSON.parse(body.input[0].content).failedCI, expected);
+          const { failedCI } = JSON.parse(body.input[0].content);
+          assert.match(failedCI, expected);
+          if (scenario === 'pre-review-ui-failure')
+            assert.ok(
+              failedCI.endsWith(
+                'Expected: 407.75\nReceived: 69.59\n측정 첨부 「배치」: {"width":69.59}',
+              ),
+            );
           assert.equal(saved().recovery.preReviewRepairs, 1);
           assert.equal(saved().recovery.ciRepairs, undefined);
           assert.equal(saved().recovery.reviewRevisions, undefined);
@@ -382,6 +424,15 @@ function registerRecoveryCase(group, testCase) {
             before: commits === 1 ? 'Updated' : 'Revision' + (commits - 1),
             after: 'Revision' + commits,
           });
+        }
+        if (scenario.startsWith('prepublish-') && developmentCalls > 1) {
+          // The diagnostic returns to the same conversation before anything is published.
+          assert.match(
+            body.input.at(-1).content,
+            /게시 전 격리 검사\(타입 검사\)/,
+          );
+          assert.match(body.input.at(-1).content, /TS2339/);
+          assert.equal(commits, 0);
         }
         if (scenario === 'blocked-edit')
           edits[0].path = '.github/workflows/ci.yml';
@@ -546,8 +597,15 @@ function registerRecoveryCase(group, testCase) {
             ...(blocked ? [{ name: 'ai:stop' }] : []),
           ],
         });
-      if (path === '/git/ref/heads/dev')
+      if (path === '/git/ref/heads/dev') {
+        if (
+          scenario === 'publisher-auth' &&
+          options.headers.authorization === 'Bearer mock-publisher'
+        ) {
+          return Response.json({ message: 'Bad credentials' }, { status: 401 });
+        }
         return Response.json({ object: { sha: base } });
+      }
       if (path === '/git/ref/heads/' + branch) {
         if (head) head = git(remote, 'rev-parse', branch);
         if (pr) pr.head.sha = head;
@@ -632,7 +690,9 @@ function registerRecoveryCase(group, testCase) {
             annotation_level: 'failure',
             path: ui ? 'e2e/layout.spec.ts' : 'src/main.tsx',
             start_line: 42,
-            message: ui ? 'locator failed' : 'Property does not exist',
+            message: ui
+              ? 'locator failed\nExpected: 407.75\nReceived: 69.59\n측정 첨부 「배치」: {"width":69.59}'
+              : 'Property does not exist',
           },
         ]);
       }
@@ -844,6 +904,18 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(saved().recovery.modelRecoveries, 2);
       assert.equal(developmentCalls, 3);
       assert.equal(commits, 0);
+      assert.equal(eventTypes().at(-1), 'model_error');
+      return;
+    }
+    if (scenario === 'publisher-auth') {
+      await import(runner + '?publisher-auth');
+      assert.equal(saved().status, 'needs_human');
+      assert.equal(saved().failureCode, 'publisher_auth');
+      assert.match(saved().reason, /AI_AUTOMATION_TOKEN/);
+      assert.equal(developmentCalls, 0);
+      assert.equal(checks.length, 0);
+      assert.equal(head, undefined);
+      assert.equal(saved().recovery.pending, undefined);
       return;
     }
     if (scenario === 'repeated-stale-edit' || scenario === 'blocked-edit') {
@@ -997,6 +1069,50 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(commits, 2);
       return;
     }
+    if (scenario.startsWith('prepublish-')) {
+      const summary = readFileSync(stepSummary, 'utf8');
+      // Check repairs stay in one development conversation (the review adds one more).
+      assert.equal(
+        saved().recovery.modelSessions,
+        scenario === 'prepublish-repair' ? 2 : 1,
+      );
+      if (scenario === 'prepublish-repair') {
+        assert.equal(saved().status, 'ready');
+        assert.equal(developmentCalls, 2);
+        assert.equal(commits, 1);
+        assert.equal(checks.length, 2);
+        assert.deepEqual(
+          checks[1].changes.map(({ path }) => path),
+          ['README.md'],
+        );
+        assert.match(
+          last,
+          /게시 전 검사 실패 · 타입 검사 · 4초 · e2e\/layout\.spec\.ts:7/,
+        );
+        assert.match(
+          last,
+          /게시 전 검사 통과 · 타입 검사·UI 테스트 3개 · 61초/,
+        );
+        assert.match(summary, /게시 전 검사 통과/);
+      } else {
+        assert.equal(saved().status, 'needs_human');
+        assert.equal(commits, 0);
+        assert.equal(creations, 0);
+        if (scenario === 'prepublish-limit') {
+          assert.equal(developmentCalls, 3);
+          assert.equal(checks.length, 3);
+          assert.match(
+            saved().reason,
+            /게시 전 검사를 통과하지 못했습니다\(수정 2\/2회\).*TS2339/,
+          );
+        } else {
+          assert.equal(developmentCalls, 1);
+          assert.match(saved().reason, /게시 전 검사를 실행하지 못했습니다/);
+        }
+        assert.match(summary, /사람 확인 필요/);
+      }
+      return;
+    }
     if (scenario === 'pre-review-cancelled') {
       assert.equal(saved().status, 'waiting_ci');
       assert.match(last, /^\*\*1차 실행 · 리뷰 전 CI 대기/);
@@ -1023,6 +1139,14 @@ function registerRecoveryCase(group, testCase) {
       return;
     }
     if (scenario.startsWith('pre-review-')) {
+      // The progress journal names the failed test and location in one line.
+      assert.match(
+        last,
+        scenario === 'pre-review-ui-failure'
+          ? /리뷰 전 검사 실패 · e2e\/layout\.spec\.ts:42 locator failed Expected: 407\.75 Received: 69\.59 · 자동 수정 예정/
+          : /리뷰 전 검사 실패 · src\/main\.tsx:42 Property does not exist · 자동 수정 예정/,
+      );
+      assert.ok(!last.includes('측정 첨부'));
       assert.equal(developmentCalls, 2);
       assert.equal(commits, 2);
       assert.equal(creations, 1);
@@ -1030,7 +1154,13 @@ function registerRecoveryCase(group, testCase) {
       if (scenario === 'pre-review-repair-limit') {
         assert.equal(reviewCalls, 0);
         assert.equal(saved().status, 'needs_human');
-        assert.match(saved().reason, /리뷰 전 자동 수정 한도/);
+        assert.match(
+          saved().reason,
+          /^리뷰 전 자동 수정 한도\(1회\)에 도달했습니다\. src\/main\.tsx:42 Property does not exist · /,
+        );
+        assert.ok(eventTypes().includes('pre_review_failed'));
+        assert.ok(eventTypes().includes('ci_repair'));
+        assert.equal(eventTypes().at(-1), 'limit_reached');
         await import(runner + '?duplicate-ci');
         assert.equal(developmentCalls, 2);
       } else {
@@ -1074,6 +1204,7 @@ function registerRecoveryCase(group, testCase) {
     if (scenario === 'timeout-stop') {
       assert.equal(saved().status, 'needs_human');
       assert.equal(saved().failureCode, 'stop_requested');
+      assert.equal(eventTypes().at(-1), 'manual_stop');
       assert.equal(developmentCalls, 1);
       assert.equal(commits, 0);
       return;
@@ -1110,8 +1241,10 @@ function registerRecoveryCase(group, testCase) {
         developmentCalls,
         commits + Number(scenario === 'review-no-change'),
       );
-      if (scenario === 'review-limit')
+      if (scenario === 'review-limit') {
         assert.match(saved().reason, /수정 한도/);
+        assert.equal(eventTypes().at(-1), 'limit_reached');
+      }
       if (scenario === 'review-no-change')
         assert.match(saved().reason, /적용할 변경/);
       const calls = developmentCalls + reviewCalls;
@@ -1288,6 +1421,7 @@ function registerRecoveryCase(group, testCase) {
       pr.merge_commit_sha = 'b'.repeat(40);
       await manualResume();
       assert.match(saved().reason, /머지/);
+      assert.equal(eventTypes().at(-1), 'manual_resume');
       assert.equal(developmentCalls, 1);
       assert.equal(reviewCalls, 1);
       return;
@@ -1375,6 +1509,8 @@ function registerRecoveryCase(group, testCase) {
       ['manual-head', 'edited-issue', 'edited-pr'].includes(scenario)
     ) {
       assert.equal(saved().status, 'needs_human');
+      if (scenario !== 'edited-issue' && !uncertain)
+        assert.equal(eventTypes().at(-1), 'manual_change');
       return;
     }
     assert.equal(saved().status, 'ready');

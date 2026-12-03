@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs';
 
 const maxCommentLength = 65_536;
 const omission =
-  '이전 기록 일부 생략 · 자세한 내용은 Actions 실행을 확인하세요.\n\n';
+  '이전 기록 일부 생략 · 자세한 내용은 Actions 실행을 확인하세요.\n';
+// The visible counts are rebuilt from this hidden marker when more runs are omitted.
+const omittedSummary =
+  /^생략된 [^\n]* <!-- omitted:(\d+)-(\d+):((?:[a-z_]+=\d+,?)*) -->\n/;
+const eventMarker = /<!-- event:[a-f0-9]+(?::([a-z_]+))? -->/g;
+// A run reduced to its heading keeps the counts of the events it dropped.
+const fullMarker = /<!-- history-full(?::((?:[a-z_]+=\d+,?)*))? -->/g;
 const divider = '\n\n**진행 기록**\n';
 const marker = /\n*<!-- agentopia-ai-state:([A-Za-z0-9+/=]+) -->$/;
 const labels = {
@@ -21,6 +27,75 @@ const labels = {
   closed_unplanned: '종료',
   superseded: '요구사항 변경으로 종료',
 };
+// Event type codes in the hidden event marker. Order sets the omitted-run summary order.
+export const eventTypes = {
+  progress: '진행',
+  review_passed: '리뷰 통과',
+  review_changes: '리뷰 수정 요청',
+  ci_waiting: 'CI 대기',
+  ci_passed: 'CI 통과',
+  ci_repair: 'CI 수정',
+  ci_format: '포맷 검사 실패',
+  ci_typecheck: '타입·빌드 검사 실패',
+  ci_test: '테스트 실패',
+  ci_ui: 'UI 검사 실패',
+  ci_failed: 'CI 실패',
+  pre_review_failed: '리뷰 전 CI 실패',
+  limit_reached: '한도 도달',
+  human_check: '사람 확인',
+  manual_stop: '수동 중단',
+  manual_change: '수동 변경',
+  manual_resume: '수동 재개',
+  manual_merge: '수동 머지',
+  auto_merge: '자동 머지 요청',
+  completion_interrupted: '완료 단계 중단',
+  model_error: '모델 오류',
+  github_error: 'GitHub 오류',
+  execution_failed: '실행 실패',
+  merged: '완료',
+  reopened: '다시 열림',
+  closed: '종료',
+};
+const untyped = 'other';
+const known = (type) => (Object.hasOwn(eventTypes, type) ? type : untyped);
+
+function addCount(counts, type, count = 1) {
+  counts[known(type)] = (counts[known(type)] ?? 0) + count;
+}
+
+function addCounts(counts, data) {
+  for (const pair of data.split(',').filter(Boolean)) {
+    const [type, count] = pair.split('=');
+    addCount(counts, type, Number(count));
+  }
+}
+
+// Counts the events of removed history, including runs already reduced to a heading.
+function countEvents(text, counts) {
+  for (const [, type] of text.matchAll(eventMarker)) addCount(counts, type);
+  for (const [, data = ''] of text.matchAll(fullMarker))
+    addCounts(counts, data);
+}
+
+function describeCounts(counts) {
+  const order = [...Object.keys(eventTypes), untyped];
+  const entries = Object.entries(counts).sort(
+    ([a], [b]) => order.indexOf(a) - order.indexOf(b),
+  );
+  const text = entries.length
+    ? entries
+        .map(([type, count]) => `${eventTypes[type] ?? '기타'} ${count}`)
+        .join(', ')
+    : '기록 없음';
+  const data = entries.map(([type, count]) => `${type}=${count}`).join(',');
+  return { text, data };
+}
+
+function omittedLine({ from, to, counts }) {
+  const { text, data } = describeCounts(counts);
+  const range = from === to ? `${from}차` : `${from}~${to}차`;
+  return `생략된 ${range}: ${text} <!-- omitted:${from}-${to}:${data} -->\n`;
+}
 
 function plain(value) {
   return String(value ?? '')
@@ -50,7 +125,19 @@ export function progressBody({
   const offset = visible.indexOf(divider);
   let history = offset < 0 ? '' : visible.slice(offset + divider.length);
   let shortened = history.startsWith(omission);
-  if (shortened) history = history.slice(omission.length);
+  let omitted;
+  if (shortened) {
+    history = history.slice(omission.length);
+    const summary = omittedSummary.exec(history);
+    if (summary) {
+      const counts = {};
+      addCounts(counts, summary[3]);
+      omitted = { from: Number(summary[1]), to: Number(summary[2]), counts };
+      history = history.slice(summary[0].length);
+    }
+    // Older comments separate the notice from the history with a blank line.
+    history = history.replace(/^\n/, '');
+  }
   const sections = history ? history.split(/\n\n(?=### \d+차 실행 · )/) : [];
   const firstOrdinal = Number(/^### (\d+)차/.exec(history)?.[1] ?? 1);
   function append(record, entry, time) {
@@ -68,13 +155,17 @@ export function progressBody({
       index = sections.length;
       sections.push(`### ${firstOrdinal + index}차 실행 · [Actions](${run})`);
     }
-    if (entry && !sections[index].includes('<!-- history-full -->')) {
+    if (entry && !sections[index].includes('<!-- history-full')) {
       const key = createHash('sha256')
         .update(String(entry.key))
         .digest('hex')
         .slice(0, 24);
-      const id = `<!-- event:${key} -->`;
+      // Older markers have no type, so deduplicate on the key alone.
+      const id = `<!-- event:${key}`;
       if (!sections[index].includes(id)) {
+        const type = Object.hasOwn(eventTypes, entry.type)
+          ? `:${entry.type}`
+          : '';
         const links = [];
         if (record.pullNumber)
           links.push(
@@ -93,7 +184,7 @@ export function progressBody({
             `[CI](${root}/actions/runs/${Number(entry.ci.id)}/attempts/${Number(entry.ci.run_attempt)})`,
           );
         sections[index] +=
-          `\n- ${time} · ${plain(entry.text)} ${links.join(' · ')} ${id}`;
+          `\n- ${time} · ${plain(entry.text)} ${links.join(' · ')} ${id}${type} -->`;
       }
     }
     return firstOrdinal + index;
@@ -114,21 +205,25 @@ export function progressBody({
   const footer = `\n\n<!-- agentopia-ai-state:${encoded} -->`;
   const budget =
     maxCommentLength - header.length - divider.length - footer.length;
+  const prefix = () =>
+    shortened ? omission + (omitted ? omittedLine(omitted) : '') + '\n' : '';
+  let dropped = firstOrdinal;
   history = sections.join('\n\n');
-  while (
-    sections.length > 1 &&
-    history.length + (shortened ? omission.length : 0) > budget
-  ) {
-    sections.shift();
+  while (sections.length > 1 && history.length + prefix().length > budget) {
+    // Keep per-type counts of the events in each removed run.
+    const counts = { ...omitted?.counts };
+    countEvents(sections.shift(), counts);
+    omitted = { from: omitted?.from ?? dropped, to: dropped, counts };
+    dropped++;
     history = sections.join('\n\n');
     shortened = true;
   }
-  if (history.length + (shortened ? omission.length : 0) > budget) {
+  if (history.length + prefix().length > budget) {
     shortened = true;
     // A long single run keeps its newest details and the older event IDs for deduplication.
-    let excess = history.length + omission.length - budget;
+    let excess = history.length + prefix().length - budget;
     history = history.replace(
-      /^- .*? (<!-- event:[a-f0-9]+ -->)$/gm,
+      /^- .*? (<!-- event:[a-f0-9]+(?::[a-z_]+)? -->)$/gm,
       (line, id) => {
         if (excess <= 0) return line;
         excess -= line.length - id.length;
@@ -136,11 +231,15 @@ export function progressBody({
       },
     );
   }
-  if (shortened && history.length + omission.length > budget) {
-    // Even deduplication keys can fill a comment; keep the run link and checkpoint writable.
-    history = sections[0].split('\n', 1)[0] + '\n<!-- history-full -->';
+  if (shortened && history.length + prefix().length > budget) {
+    // Even deduplication keys can fill a comment; keep the run link, the event counts and the checkpoint.
+    // Later events of this run are not written, so the counts cannot be repeated by redelivery.
+    const counts = {};
+    countEvents(history, counts);
+    const { text, data } = describeCounts(counts);
+    history = `${sections[0].split('\n', 1)[0]}\n세부 기록 생략: ${text} <!-- history-full:${data} -->`;
   }
-  return `${header}${divider}${shortened ? omission : ''}${history}${footer}`;
+  return `${header}${divider}${prefix()}${history}${footer}`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

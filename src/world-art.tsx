@@ -1,7 +1,12 @@
 import { useId } from 'react';
 import { useDisplayMode } from './display-mode.tsx';
 import { heritageSize } from './object-sizes.ts';
-import { simpleFacility, simpleHeritage, simpleSprites } from './simple-art.ts';
+import {
+  simpleFacility,
+  simpleHeritage,
+  simpleSprites,
+  themedSimplePalace,
+} from './simple-art.ts';
 import adventurerClaude from '../assets/characters/adventurer-claude.svg';
 import adventurerCodex from '../assets/characters/adventurer-codex.svg';
 import monsterBoss from '../assets/characters/monster-boss.svg';
@@ -179,8 +184,31 @@ export function WorldArt({
         className={className}
       />
     );
+  const themedSrc =
+    mode === 'simple' && inlineTemplates[sprite]
+      ? sprite === 'palace'
+        ? themedSimplePalace
+        : (bar ?? simpleHeritage[2]).themedSrc
+      : undefined;
   return (
     <img
+      ref={
+        themedSrc &&
+        ((image) => {
+          if (!image) return;
+          // An SVG image cannot inherit document CSS. Resolve the same accent
+          // used by inline world art without changing the fallback asset.
+          const accent = getComputedStyle(image)
+            .getPropertyValue('--kingdom-accent')
+            .trim();
+          if (!accent) {
+            image.removeAttribute('srcset');
+            return;
+          }
+          const source = themedSrc(accent);
+          if (image.srcset !== source) image.srcset = source;
+        })
+      }
       src={bar?.src ?? spriteUrl(sprite, mode)}
       data-sprite={sprite}
       width={bar?.width ?? spriteSize}

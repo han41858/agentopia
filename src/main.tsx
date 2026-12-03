@@ -7,6 +7,7 @@ import { WorldArt } from './world-art.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -34,6 +35,7 @@ import {
 } from './detail-dialogs.tsx';
 import type { HeritageSelection } from './detail-dialogs.tsx';
 import { TokenDialog, RepositoryDialog } from './settings-dialogs.tsx';
+import { KingdomOrderDialog } from './kingdom-order-dialog.tsx';
 import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
@@ -47,6 +49,13 @@ function App() {
   const isSimple = useDisplayMode() === 'simple';
   const [settings, setSettings] = useState(readSettings);
   const { token, repositories } = settings;
+  const repositoryMembership = JSON.stringify(
+    repositories.map(({ slug }) => slug).sort(),
+  );
+  const refreshRegions = useMemo(
+    () => (JSON.parse(repositoryMembership) as string[]).map(repositoryRegion),
+    [repositoryMembership],
+  );
   const worldRegions = useMemo(
     () => repositories.map(({ slug }) => repositoryRegion(slug)),
     [repositories],
@@ -96,12 +105,13 @@ function App() {
   const refreshJobs = useRef<RefreshJobs>({ token, jobs: new Map() });
   const [showConnect, setShowConnect] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
   const { toolsOpen, setToolsOpen, narrowHeader, headerTools, bookmark } =
     useHeaderTools();
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   useEffect(installTouchPress, []);
   useEffect(() => {
-    if (showAdd || showConnect || !settingsTrigger.current) return;
+    if (showAdd || showConnect || showOrder || !settingsTrigger.current) return;
 
     const trigger = narrowHeader ? bookmark.current : settingsTrigger.current;
     settingsTrigger.current = null;
@@ -110,10 +120,10 @@ function App() {
     if (!document.querySelector('dialog[open]')) {
       trigger?.focus({ preventScroll: true });
     }
-  }, [bookmark, narrowHeader, showAdd, showConnect]);
+  }, [bookmark, narrowHeader, showAdd, showConnect, showOrder]);
 
   function openSettings(
-    kind: 'repository' | 'token',
+    kind: 'repository' | 'token' | 'order',
     trigger: HTMLButtonElement,
   ) {
     settingsTrigger.current = trigger;
@@ -122,11 +132,27 @@ function App() {
       setToolsOpen(false);
     }
     if (kind === 'repository') setShowAdd(true);
-    else setShowConnect(true);
+    else if (kind === 'token') setShowConnect(true);
+    else setShowOrder(true);
   }
 
   const restoreSettings = useCallback(
     (next: ReturnType<typeof readSettings>) => {
+      const currentRepositories = new Map(
+        repositories.map(({ slug, private: restricted }) => [slug, restricted]),
+      );
+      const sameRepositories =
+        next.repositories.length === repositories.length &&
+        next.repositories.every(
+          ({ slug, private: restricted }) =>
+            currentRepositories.has(slug) &&
+            currentRepositories.get(slug) === restricted,
+        );
+      setShowOrder(false);
+      if (next.token === token && sameRepositories) {
+        setSettings(next);
+        return;
+      }
       refreshJobs.current.jobs.clear();
       setSelectedHeritage(undefined);
       setSelectedRoad(undefined);
@@ -137,13 +163,13 @@ function App() {
       setLoading(true);
       if (next.token !== token) setShowAdd(false);
     },
-    [token],
+    [repositories, token],
   );
   useSettingsStorage(settings, restoreSettings);
 
   useRegionRefresh({
     token,
-    worldRegions,
+    worldRegions: refreshRegions,
     refreshInterval,
     refresh,
     refreshJobs,
@@ -364,6 +390,15 @@ function App() {
               >
                 <Ticket size={19} aria-hidden="true" />
               </button>
+              <button
+                className="connect kingdom-order-button"
+                aria-label="왕국 순서 조정"
+                title="왕국 순서 조정"
+                disabled={repositories.length < 2}
+                onClick={(event) => openSettings('order', event.currentTarget)}
+              >
+                <ArrowLeftRight size={19} aria-hidden="true" />
+              </button>
               {!narrowHeader && refreshButton}
               <div className="refresh-usage">
                 <GitHubUsage
@@ -433,6 +468,29 @@ function App() {
           snapshot={snapshots[selected.slug]}
           remove={() => removeRegion(selected)}
           close={() => setSelected(undefined)}
+        />
+      )}
+      {showOrder && (
+        <KingdomOrderDialog
+          regions={worldRegions}
+          close={() => setShowOrder(false)}
+          apply={(slugs) => {
+            setSettings((current) => {
+              const bySlug = new Map(
+                current.repositories.map((repo) => [repo.slug, repo]),
+              );
+              if (
+                bySlug.size !== slugs.length ||
+                slugs.some((slug) => !bySlug.has(slug))
+              )
+                return current;
+              return {
+                ...current,
+                repositories: slugs.map((slug) => bySlug.get(slug)!),
+              };
+            });
+            setShowOrder(false);
+          }}
         />
       )}
       {showAdd && (

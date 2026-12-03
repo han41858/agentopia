@@ -383,7 +383,10 @@ for (const [agent, summary, count, diagnostic, retryValid] of [
         const body = JSON.parse(options.body);
         assert.match(body.instructions ?? body.system, /편집은 최대 1건/);
         if (calls === 2) {
-          assert.equal(body.tool_choice.type ?? body.tool_choice, 'none');
+          assert.equal(
+            body.tool_choice?.type ?? body.tool_choice ?? 'auto',
+            count > 1 ? 'auto' : 'none',
+          );
           assert.match(
             (body.input ?? body.messages).at(-1).content,
             diagnostic,
@@ -755,8 +758,11 @@ for (const outcome of [
       });
     }
     const corrected = ['valid', 'malformed', 'syntax'].includes(outcome);
-    assert.equal(calls, corrected ? 2 : 1);
-    assert.equal(log.at(-1).correction, corrected ? 'json' : undefined);
+    assert.equal(calls, outcome === 'syntax' ? 3 : corrected ? 2 : 1);
+    assert.equal(
+      log.at(-1).correction,
+      outcome === 'syntax' ? 'edits' : corrected ? 'json' : undefined,
+    );
     assert.ok(!JSON.stringify(log).includes('private reason'));
   });
 }
@@ -882,3 +888,195 @@ test('development timeout is distinguishable from an unclassified transport fail
     (error) => error.requestTimedOut === true,
   );
 });
+
+for (const agent of ['codex', 'claude']) {
+  for (const outcome of ['repaired', 'limit']) {
+    test(`${agent} returns isolated check failures to the same conversation: ${outcome}`, async () => {
+      let calls = 0;
+      let checks = 0;
+      const diagnostic =
+        "e2e/layout.spec.ts:7 타입 검사 — TS2339: Property 'remove' does not exist on type 'Node'.";
+      const models = createModels({
+        keys: { [agent]: 'mock' },
+        modelNames: { [agent]: 'mock' },
+        log: () => {},
+        request: async (_, options) => {
+          calls++;
+          const body = JSON.parse(options.body);
+          if (calls > 1) {
+            const history = agent === 'codex' ? body.input : body.messages;
+            const note = history.at(-1).content;
+            const text = typeof note === 'string' ? note : note[0].text;
+            assert.match(text, /게시 전 격리 검사\(타입 검사\)/);
+            assert.ok(text.includes(JSON.stringify(diagnostic)));
+          }
+          const text = JSON.stringify({
+            status: 'completed',
+            title: '🐛 화면: 테스트 수정',
+            summary: '테스트를 수정했습니다.',
+            edits: [
+              { path: 'e2e/layout.spec.ts', before: 'A', after: `B${calls}` },
+            ],
+          });
+          return Response.json(
+            agent === 'codex'
+              ? {
+                  status: 'completed',
+                  output: [
+                    {
+                      type: 'message',
+                      content: [{ type: 'output_text', text }],
+                    },
+                  ],
+                }
+              : { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+          );
+        },
+      });
+      const result = await models.run({
+        agent,
+        mode: 'development',
+        instructions: 'Develop',
+        context: 'Test',
+        prepareChanges: (edits) =>
+          edits.map(({ path, after }) => ({ path, text: after })),
+        checkChanges: async () => {
+          checks++;
+          return outcome === 'repaired' && checks === 2
+            ? null
+            : { summary: '타입 검사', diagnostic, headline: diagnostic };
+        },
+      });
+      if (outcome === 'repaired') {
+        assert.equal(result.status, 'completed');
+        assert.deepEqual(result.changes, [
+          { path: 'e2e/layout.spec.ts', text: 'B2' },
+        ]);
+        assert.equal(calls, 2);
+      } else {
+        assert.equal(result.status, 'needs_human');
+        assert.deepEqual(result.edits, []);
+        assert.match(result.summary, /수정 2\/2회.*TS2339/);
+        assert.equal(calls, 1 + config.limits.prepublishRepairs);
+        assert.equal(checks, calls);
+      }
+    });
+  }
+}
+
+for (const agent of ['codex', 'claude']) {
+  test(`${agent} keeps isolated check repairs after a result correction`, async () => {
+    let calls = 0;
+    let checks = 0;
+    const diagnostic = 'e2e/dialogs.spec.ts:1766 상세 창 — Expected: "stopped"';
+    const reply = (text) =>
+      Response.json(
+        agent === 'codex'
+          ? {
+              status: 'completed',
+              output: [
+                { type: 'message', content: [{ type: 'output_text', text }] },
+              ],
+            }
+          : { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+      );
+    const models = createModels({
+      keys: { [agent]: 'mock' },
+      modelNames: { [agent]: 'mock' },
+      log: () => {},
+      request: async (_, options) => {
+        calls++;
+        const body = JSON.parse(options.body);
+        const history = agent === 'codex' ? body.input : body.messages;
+        const note = history.at(-1).content;
+        const text = typeof note === 'string' ? note : note.at(-1).text;
+        // The first answer is not JSON, so the second call is a correction.
+        if (calls === 1) return reply('결과 형식이 아닙니다.');
+        if (calls === 3) assert.match(text, /게시 전 격리 검사/);
+        return reply(
+          JSON.stringify({
+            status: 'completed',
+            title: '🐛 화면: 테스트 수정',
+            summary: '테스트를 수정했습니다.',
+            edits: [
+              { path: 'e2e/dialogs.spec.ts', before: 'A', after: `B${calls}` },
+            ],
+          }),
+        );
+      },
+    });
+    const result = await models.run({
+      agent,
+      mode: 'development',
+      instructions: 'Develop',
+      context: 'Test',
+      prepareChanges: (edits) =>
+        edits.map(({ path, after }) => ({ path, text: after })),
+      checkChanges: async () => {
+        checks++;
+        return checks === 2
+          ? null
+          : { summary: 'UI 테스트', diagnostic, headline: diagnostic };
+      },
+    });
+    assert.equal(result.status, 'completed');
+    assert.deepEqual(result.changes, [
+      { path: 'e2e/dialogs.spec.ts', text: 'B3' },
+    ]);
+    assert.equal(calls, 3);
+    assert.equal(checks, 2);
+  });
+}
+
+for (const agent of ['codex', 'claude']) {
+  test(`${agent} does not grant a second format correction during check repairs`, async () => {
+    let calls = 0;
+    let checks = 0;
+    const reply = (text) =>
+      Response.json(
+        agent === 'codex'
+          ? {
+              status: 'completed',
+              output: [
+                { type: 'message', content: [{ type: 'output_text', text }] },
+              ],
+            }
+          : { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+      );
+    const models = createModels({
+      keys: { [agent]: 'mock' },
+      modelNames: { [agent]: 'mock' },
+      log: () => {},
+      request: async () => {
+        calls++;
+        // Invalid JSON, a valid correction, then invalid JSON in the repair.
+        if (calls !== 2) return reply('결과 형식이 아닙니다.');
+        return reply(
+          JSON.stringify({
+            status: 'completed',
+            title: '🐛 화면: 테스트 수정',
+            summary: '테스트를 수정했습니다.',
+            edits: [{ path: 'e2e/dialogs.spec.ts', before: 'A', after: 'B' }],
+          }),
+        );
+      },
+    });
+    await assert.rejects(
+      models.run({
+        agent,
+        mode: 'development',
+        instructions: 'Develop',
+        context: 'Test',
+        prepareChanges: (edits) =>
+          edits.map(({ path, after }) => ({ path, text: after })),
+        checkChanges: async () => {
+          checks++;
+          return { summary: 'UI 테스트', diagnostic: 'x', headline: 'x' };
+        },
+      }),
+      /유효한 JSON/,
+    );
+    assert.equal(calls, 3);
+    assert.equal(checks, 1);
+  });
+}

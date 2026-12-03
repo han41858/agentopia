@@ -10,6 +10,8 @@ import {
   Trophy,
   Pause,
   CircleHelp,
+  CircleDashed,
+  Search,
   Play,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
@@ -33,6 +35,20 @@ import { ActivityAura, ReviewOpinionBadge } from './activity-effects.tsx';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind } from './facility-kind.ts';
 import { alerts } from './snapshot.ts';
+
+import {
+  issueMarkerBadge,
+  partyLeaderState,
+  pullMarkerBadge,
+  recoveryLabel,
+} from './stage-display.ts';
+
+export {
+  issueMarkerBadge,
+  partyLeaderState,
+  pullMarkerBadge,
+  recoveryLabel,
+} from './stage-display.ts';
 
 export function kingdomHue(slug: string) {
   let hash = 2166136261;
@@ -96,17 +112,9 @@ function markerMemberLabel(member: NonNullable<Quest['adventurers']>[number]) {
 
 function recoveryTooltip(title: string, badge?: RecoveryBadge) {
   if (!badge) return title;
-  const name = {
-    pending: '실행 대기',
-    waiting: '재시도 대기',
-    failed: '사람 확인 필요',
-    repairing: '자동 수정 중',
-    checking: '수정 후 CI 재검사 중',
-    stopped: '사람 확인 필요',
-  }[badge.kind];
   return [
     title,
-    name,
+    recoveryLabel(badge),
     badge.attempt && badge.limit
       ? `${badge.attempt}/${badge.limit}회`
       : undefined,
@@ -116,6 +124,27 @@ function recoveryTooltip(title: string, badge?: RecoveryBadge) {
     .join(' · ');
 }
 
+const recoveryIcons = {
+  pause: Pause,
+  preview: Search,
+  intervention: CircleHelp,
+  unverified: CircleDashed,
+};
+
+const recoveryGlyphs: Record<
+  RecoveryBadge['kind'],
+  keyof typeof recoveryIcons | null
+> = {
+  pending: 'pause',
+  waiting: 'pause',
+  failed: 'intervention',
+  stopped: 'intervention',
+  preview: 'preview',
+  unverified: 'unverified',
+  repairing: null,
+  checking: null,
+};
+
 function RecoveryGlyph({
   badge,
   className,
@@ -123,30 +152,19 @@ function RecoveryGlyph({
   badge: RecoveryBadge;
   className: string;
 }) {
-  const Icon = {
-    pending: Pause,
-    waiting: Pause,
-    failed: CircleHelp,
-    stopped: CircleHelp,
-    repairing: null,
-    checking: null,
-  }[badge.kind];
+  const glyphKind = recoveryGlyphs[badge.kind];
+  const Icon = glyphKind && recoveryIcons[glyphKind];
   return (
     Icon && (
       <Icon
         className={className}
         data-status={badge.kind === 'failed' ? 'stopped' : badge.kind}
+        data-glyph={glyphKind}
         size={14}
         aria-hidden="true"
       />
     )
   );
-}
-
-function markerBadge(recovery?: RecoveryBadge, ciQueued = false) {
-  if (ciQueued && (!recovery || recovery.kind === 'checking'))
-    return { kind: recovery ? 'waiting' : 'pending' } as const;
-  return recovery;
 }
 
 function RunningGlyph({ animated }: { animated: boolean }) {
@@ -189,22 +207,22 @@ export function MonsterMarker({
   const resting = monsterRest(quest);
   const runningCI = quest.issueCIStatus === 'running' && !defeated;
   const stage = runningCI && quest.stage === 'failed' ? 'ci' : quest.stage;
-  const badge = !defeated
-    ? markerBadge(
-        runningCI && quest.issueRecoveryBadge?.kind === 'failed'
-          ? undefined
-          : quest.issueRecoveryBadge,
-        quest.issueCIStatus === 'waiting',
-      )
-    : undefined;
+  const badge = issueMarkerBadge(quest);
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="monster-recovery" />
   );
+  const runningAutomation =
+    quest.issueLeader === 'active' ? quest.issueAutomationRun : undefined;
   const hasActor =
-    runningCI || members.some((member) => member.active && !member.fallen);
+    runningCI ||
+    Boolean(runningAutomation) ||
+    members.some((member) => member.active && !member.fallen);
   const isRunning =
     !defeated &&
-    (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
+    (runningAutomation ||
+      !badge ||
+      badge.kind === 'repairing' ||
+      badge.kind === 'checking') &&
     (hasActor || quest.workActive);
   const tooltip = recoveryTooltip(
     `이슈 #${quest.number} · ${quest.title}`,
@@ -220,9 +238,11 @@ export function MonsterMarker({
         : undefined,
     quest.victory ? '연결된 PR 병합됨' : undefined,
     quest.issueLeader && stage !== 'ci'
-      ? quest.issueLeader === 'active'
-        ? markerStageLabels.ci
-        : 'GitHub · 대기'
+      ? quest.issueLeader === 'resting'
+        ? 'GitHub · 대기'
+        : runningAutomation
+          ? `GitHub · ${runningAutomation.label}`
+          : markerStageLabels.ci
       : undefined,
     ...members.map(markerMemberLabel),
   ]
@@ -322,23 +342,6 @@ export function pullActivity(pull: PullQuest) {
   return undefined;
 }
 
-export function partyLeaderState(pull: PullQuest) {
-  if (pull.cancelled || pull.merged) return;
-  if (pull.quality === 'ci' && !pull.ciQueued) return 'active';
-  if (pull.ciParticipated || pull.automationParticipated) return 'resting';
-}
-
-export function pullMarkerBadge(pull: PullQuest) {
-  const runningCI =
-    partyLeaderState(pull) === 'active' && pull.quality === 'ci';
-  return markerBadge(
-    runningCI && pull.recoveryBadge?.kind === 'failed'
-      ? undefined
-      : pull.recoveryBadge,
-    pull.stage === 'ci' && pull.ciQueued,
-  );
-}
-
 export type InspectionSource = 'pointer' | 'focus';
 
 type InspectMarker = (active: boolean, source: InspectionSource) => void;
@@ -373,7 +376,7 @@ export function FacilityMarker({
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="facility-recovery" />
   );
-  const hasActor = runningCI || activeMembers.length > 0;
+  const hasActor = leader === 'active' || activeMembers.length > 0;
   const isRunning =
     (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
     (hasActor || pull.workActive);
@@ -389,7 +392,11 @@ export function FacilityMarker({
           ? issueCILabels.waiting
           : markerStageLabels[stage]
       : undefined,
-    leader === 'active' && stage !== 'ci' ? markerStageLabels.ci : undefined,
+    pull.automationActive
+      ? 'GitHub Actions · 자동화 실행 중'
+      : runningCI && stage !== 'ci'
+        ? markerStageLabels.ci
+        : undefined,
     isRunning && stage === 'idle' ? '작업 실행 중' : undefined,
     leader === 'resting'
       ? pull.ciParticipated
