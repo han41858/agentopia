@@ -189,6 +189,10 @@ svg {
 .kingdom-order-button {
   justify-content: center;
 }
+.kingdom-order-button:disabled {
+  cursor: not-allowed;
+  border-color: #536372;
+}
 .ticket-button[data-tone='checking'] {
   color: #e6c488;
 }
