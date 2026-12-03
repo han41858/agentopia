@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Region } from '../server/model.ts';
 import { Dialog } from './dialog.tsx';
@@ -10,8 +10,11 @@ type Gesture = {
   slug: string;
   mode: 'pending' | 'scroll' | 'drag';
   startX: number;
+  startY: number;
+  cardBox: DOMRect;
   scrollStart: number;
   x: number;
+  y: number;
   started: number;
   before: Region[];
 };
@@ -21,6 +24,13 @@ function move(regions: Region[], from: number, to: number) {
   const next = [...regions];
   next.splice(to, 0, next.splice(from, 1)[0]);
   return next;
+}
+
+function positionDragCard(overlay: HTMLDivElement, active: Gesture) {
+  const origin = overlay.parentElement!.getBoundingClientRect();
+  const x = active.cardBox.left + active.x - active.startX - origin.left;
+  const y = active.cardBox.top + active.y - active.startY - origin.top;
+  overlay.style.translate = `${x}px ${y}px`;
 }
 
 export function KingdomOrderDialog({
@@ -37,12 +47,49 @@ export function KingdomOrderDialog({
   const [announcement, setAnnouncement] = useState('');
   const strip = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
+  const dragCard = useRef<HTMLDivElement | null>(null);
   const gesture = useRef<Gesture | null>(null);
+  const cardOffsets = useRef(new Map<HTMLButtonElement, number>());
+  const draggedRegion = draft.find(({ slug }) => slug === dragging);
   const changed = draft.some(
     ({ slug }, index) => slug !== regions[index]?.slug,
   );
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  useLayoutEffect(() => {
+    const list = strip.current;
+    if (!list) return;
+    const cards = list.querySelectorAll<HTMLButtonElement>(
+      'button[data-kingdom]',
+    );
+    const previous = cardOffsets.current;
+    const next = new Map(Array.from(cards, (card) => [card, card.offsetLeft]));
+    cardOffsets.current = next;
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const origin =
+      list.getBoundingClientRect().left + list.clientLeft - list.scrollLeft;
+
+    for (const [card, offset] of next) {
+      const before = previous.get(card);
+      const active = card.dataset.kingdom === dragging;
+      if (!active && !reduceMotion && before === offset) continue;
+
+      // Retarget from the current visual position during rapid direction changes.
+      const translation = card.getBoundingClientRect().left - origin - offset;
+      for (const animation of card.getAnimations()) {
+        if (animation.id === 'kingdom-card-reorder') animation.cancel();
+      }
+      if (active || reduceMotion || !dragging || before === undefined) continue;
+      const distance = before - offset + translation;
+      if (Math.abs(distance) < 1) continue;
+      const animation = card.animate(
+        [{ translate: `${distance}px` }, { translate: '0px' }],
+        { duration: 180, easing: 'ease-out' },
+      );
+      animation.id = 'kingdom-card-reorder';
+    }
+  }, [draft, dragging]);
 
   function track(now: number) {
     const active = gesture.current;
@@ -53,6 +100,7 @@ export function KingdomOrderDialog({
       setDragging(active.slug);
     }
     if (active.mode === 'drag') {
+      if (dragCard.current) positionDragCard(dragCard.current, active);
       const { left, right } = list.getBoundingClientRect();
       const edge = 36;
       const speed =
@@ -61,19 +109,26 @@ export function KingdomOrderDialog({
           : Math.min(edge, Math.max(0, active.x - right + edge));
       if (speed) list.scrollLeft += speed / 4;
 
-      const cards = Array.from(list.querySelectorAll('button[data-kingdom]'));
+      const cards = Array.from(
+        list.querySelectorAll<HTMLButtonElement>('button[data-kingdom]'),
+      );
+      // Insertion follows the layout slots while other cards animate over them.
+      const origin = left + list.clientLeft - list.scrollLeft;
       const from = cards.findIndex(
         (card) => card.getAttribute('data-kingdom') === active.slug,
       );
       if (from !== -1) {
         const to = cards.reduce((position, card, index) => {
           if (index === from) return position;
-          const box = card.getBoundingClientRect();
-          return position + Number(active.x >= box.left + box.width / 2);
+          return (
+            position +
+            Number(active.x >= origin + card.offsetLeft + card.offsetWidth / 2)
+          );
         }, 0);
-        const current = cards[from].getBoundingClientRect();
+        const current = cards[from];
+        const start = origin + current.offsetLeft;
         // Do not jump across the card being moved while the pointer is over it.
-        if (active.x < current.left || active.x > current.right)
+        if (active.x < start || active.x > start + current.offsetWidth)
           setDraft((prior) =>
             move(
               prior,
@@ -96,8 +151,11 @@ export function KingdomOrderDialog({
       slug,
       mode: touch ? 'pending' : 'drag',
       startX: event.clientX,
+      startY: event.clientY,
+      cardBox: event.currentTarget.getBoundingClientRect(),
       scrollStart: list.scrollLeft,
       x: event.clientX,
+      y: event.clientY,
       started: performance.now(),
       before: draft,
     };
@@ -110,6 +168,7 @@ export function KingdomOrderDialog({
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
     active.x = event.clientX;
+    active.y = event.clientY;
     const delta = active.x - active.startX;
     if (active.mode === 'pending' && Math.abs(delta) >= 8)
       active.mode = 'scroll';
@@ -178,6 +237,25 @@ export function KingdomOrderDialog({
           </button>
         ))}
       </div>
+      {draggedRegion && (
+        <div className="kingdom-order-drag-layer" aria-hidden="true">
+          <div
+            className="kingdom-theme kingdom-order-card kingdom-order-drag-card"
+            style={kingdomTheme(draggedRegion.slug)}
+            ref={(card) => {
+              dragCard.current = card;
+              const active = gesture.current;
+              if (!card || !active) return;
+              card.style.width = `${active.cardBox.width}px`;
+              card.style.height = `${active.cardBox.height}px`;
+              positionDragCard(card, active);
+            }}
+          >
+            <WorldArt sprite="palace" size={52} />
+            <span>{draggedRegion.name}</span>
+          </div>
+        </div>
+      )}
       <span className="sr-only" role="status">
         {announcement}
       </span>

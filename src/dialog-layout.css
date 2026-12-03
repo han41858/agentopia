@@ -440,6 +440,7 @@
 }
 
 .kingdom-order-strip {
+  position: relative;
   display: flex;
   gap: 8px;
   overflow-x: auto;
@@ -480,7 +481,24 @@
   outline: 2px dashed currentColor;
   outline-offset: -3px;
   cursor: grabbing;
-  background: color-mix(in srgb, var(--kingdom-accent) 14%, var(--panel));
+  border-color: transparent;
+  background: transparent;
+}
+
+.kingdom-order-card[data-dragging] > * {
+  visibility: hidden;
+}
+
+.kingdom-order-drag-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.kingdom-order-drag-card {
+  position: absolute;
+  inset: 0 auto auto 0;
 }
 
 .kingdom-order-actions {
