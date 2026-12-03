@@ -583,13 +583,29 @@ export function selectIssueAutomation(
     return entry;
   }
 
+  const previewFollowUps = new Map<number, Run>();
   for (const run of runs) {
     const number = runIssue(run);
     if (number !== undefined) forIssue(number).runs.push(run);
+    if (
+      run.event === 'workflow_run' &&
+      run.path.split('@')[0] ===
+        '.github/workflows/ai-development-ci-followup.yml' &&
+      run.run_attempt > (previewFollowUps.get(run.id)?.run_attempt ?? 0)
+    ) {
+      previewFollowUps.set(run.id, run);
+    }
   }
   for (const comment of comments) {
     const state = readState(comment, region);
-    if (state) forIssue(state.issue).records.push({ state, comment });
+    if (!state) continue;
+    const entry = forIssue(state.issue);
+    entry.records.push({ state, comment });
+    // This follow-up has no issue number in its run title. The bot checkpoint
+    // associates it with the issue; selection below still compares attempts.
+    const followUp =
+      state.status === 'awaiting_preview' && previewFollowUps.get(state.runId);
+    if (followUp) entry.runs.push(followUp);
   }
 
   for (const entry of byIssue.values()) {
