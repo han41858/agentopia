@@ -7,6 +7,12 @@ on:
   pull_request:
     types: [closed]
     branches: [dev]
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: '진행 기록을 다시 동기화할 dev 머지 PR 번호'
+        required: true
+        type: number
 permissions: {}
 jobs:
   target:
@@ -18,7 +24,8 @@ jobs:
         (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
          github.event.pull_request.base.ref == 'dev' &&
          github.event.pull_request.base.repo.full_name == github.repository &&
-         github.event.pull_request.head.repo.full_name == github.repository))
+         github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,23 +33,24 @@ jobs:
       pull-requests: read
     outputs:
       issue: ${{ steps.issue.outputs.issue || steps.pull.outputs.issue }}
+      pull: ${{ steps.pull.outputs.pull }}
     steps:
       - if: github.event_name == 'issues'
         id: issue
         run: printf 'issue=%s\n' "$AI_ISSUE" >> "$GITHUB_OUTPUT"
         env:
           AI_ISSUE: ${{ github.event.issue.number }}
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'issues'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: refs/heads/dev
           persist-credentials: false
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'issues'
         id: pull
         run: python3 .github/scripts/progress-sync.py --resolve-merge-issue
         env:
           GH_TOKEN: ${{ github.token }}
-          AI_PULL: ${{ github.event.pull_request.number }}
+          AI_PULL: ${{ inputs.pull || github.event.pull_request.number }}
   journal:
     name: 이슈·PR 진행 기록 동기화
     needs: target
@@ -66,9 +74,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AI_ISSUE: ${{ needs.target.outputs.issue }}
-          AI_PULL: ${{ github.event.pull_request.number }}
+          AI_PULL: ${{ needs.target.outputs.pull }}
           AI_CLOSURE: '1'
-      - if: github.event_name == 'pull_request'
+      - if: needs.target.outputs.pull != ''
         name: PR 머지 후 순차 상위 이슈 재평가
         run: python3 .github/scripts/sequential_development.py --notify-parent
         env:
