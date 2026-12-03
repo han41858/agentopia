@@ -1,0 +1,152 @@
+"""Read-only cohort report for Agentopia AI development runs."""
+import argparse
+from collections import Counter
+from datetime import date
+import json
+import re
+import subprocess
+from urllib.parse import urlencode
+
+from issue_journal import GitHubError, OUTCOMES, REPO, checkpoint, event_counts, repo
+
+
+RUN_TITLE = re.compile(
+    r"AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue) #([1-9]\d*)"
+)
+
+
+def period_runs(start, end):
+    query = urlencode({"created": f"{start}..{end}", "per_page": 100})
+    result = subprocess.run([
+        "gh", "api", "--paginate",
+        f"repos/{REPO}/actions/workflows/ai-development.yml/runs?{query}",
+        "--jq", ".workflow_runs[] | @json",
+    ], capture_output=True, text=True, check=True)
+    return [json.loads(line) for line in result.stdout.splitlines() if line]
+
+
+def gate_skipped(jobs):
+    for job in jobs:
+        steps = {step["name"]: step.get("conclusion") for step in job.get("steps", [])}
+        if (
+            steps.get("Check sequential development reservation") == "success"
+            and steps.get("Verify the AI environment branch policy") == "skipped"
+            and steps.get("Develop and review a draft PR") == "skipped"
+        ):
+            return True
+    return False
+
+
+def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
+    """Count runs once per ID and classify each linked issue once."""
+    by_issue = {}
+    run_results = Counter()
+    seen = set()
+    unmatched = 0
+    for run in runs:
+        if run["id"] in seen:
+            continue
+        seen.add(run["id"])
+        run_results[run.get("conclusion") or run.get("status") or "unknown"] += 1
+        match = RUN_TITLE.fullmatch(run.get("display_title") or "")
+        if not match:
+            unmatched += 1
+            continue
+        by_issue.setdefault(int(match[1]), []).append(run)
+
+    issue_results = Counter()
+    journal_events = Counter()
+    blockers = []
+    skipped = 0
+    missing_journal_runs = 0
+    unreadable_runs = 0
+    for number, observed in sorted(by_issue.items()):
+        try:
+            issue = read_issue(number)
+            comment, state = read_checkpoint(number)
+        except GitHubError:
+            issue_results["unreadable"] += 1
+            unreadable_runs += len(observed)
+            continue
+        body = comment["body"] if comment else ""
+        journal_events.update(event_counts(body))
+        recorded_runs = {
+            int(value) for value in re.findall(
+                r"^### \d+차 실행[^\n]*?/actions/runs/(\d+)(?:/attempts/\d+)?\)",
+                body, re.MULTILINE,
+            )
+        }
+        if state and isinstance(state.get("runId"), int):
+            recorded_runs.add(state["runId"])
+        issue_skipped = 0
+        for run in observed:
+            if run["id"] in recorded_runs:
+                continue
+            if run.get("conclusion") == "success":
+                try:
+                    if gate_skipped(read_jobs(run)):
+                        issue_skipped += 1
+                        continue
+                except GitHubError:
+                    unreadable_runs += 1
+                    continue
+            missing_journal_runs += 1
+        skipped += issue_skipped
+
+        if issue.get("state") == "closed" and issue.get("state_reason") == "completed":
+            outcome = ((state or {}).get("outcome") or {}).get("result")
+            issue_results[outcome if outcome in OUTCOMES else "unclassified"] += 1
+        elif issue.get("state") == "closed":
+            issue_results["closed_other"] += 1
+        elif state and state.get("status") in {"needs_human", "failed"}:
+            issue_results[state["status"]] += 1
+            blockers.append({
+                "issue": number,
+                "phase": state.get("phase"),
+                "reason_code": state.get("failureCode"),
+                "reason": " ".join((state.get("reason") or "").split())[:240] or None,
+            })
+        elif state:
+            issue_results["open_recorded"] += 1
+        elif issue_skipped == len(observed):
+            issue_results["sequence_waiting"] += 1
+        else:
+            issue_results["missing_journal"] += 1
+
+    return {
+        "runs": {
+            "total": len(seen),
+            "by_actions_result": dict(run_results),
+            "sequence_skipped": skipped,
+            "missing_journal": missing_journal_runs,
+            "unreadable": unreadable_runs,
+            "unmatched_title": unmatched,
+        },
+        "issues": {"total": len(by_issue), "current_outcomes": dict(issue_results)},
+        "current_blockers": blockers,
+        "lifetime_journal_events_for_cohort": dict(journal_events),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
+    parser.add_argument("--through", dest="end", required=True, type=date.fromisoformat)
+    args = parser.parse_args()
+    if args.start > args.end:
+        parser.error("--from must be on or before --through")
+    runs = period_runs(args.start, args.end)
+
+    def jobs(run):
+        return repo(
+            f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"
+        )["jobs"]
+
+    data = report_snapshot(runs, lambda number: repo(f"issues/{number}"), checkpoint, jobs)
+    data["run_window_utc"] = {"from": str(args.start), "through": str(args.end)}
+    data["window_may_be_truncated"] = len(runs) >= 1000
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

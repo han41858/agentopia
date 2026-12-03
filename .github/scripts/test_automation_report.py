@@ -1,0 +1,51 @@
+import unittest
+
+from automation_report import report_snapshot
+
+
+def run(identifier, issue, conclusion="success"):
+    return {"id": identifier, "display_title": f"AI development for Issue #{issue}",
+            "conclusion": conclusion, "status": "completed", "run_attempt": 1}
+
+
+class AutomationReportTest(unittest.TestCase):
+    def test_deduplicates_issue_completion_and_distinguishes_success_from_sequence_wait(self):
+        runs = [run(10, 1), run(11, 1), run(11, 1), run(12, 2), run(13, 3),
+                run(14, 4, "failure"), run(15, 5)]
+        issues = {
+            1: {"state": "closed", "state_reason": "completed"},
+            2: {"state": "open"},
+            3: {"state": "open"},
+            4: {"state": "open"},
+            5: {"state": "closed", "state_reason": "completed"},
+        }
+        comment = {"body": ("### 1차 실행 · [Actions](https://github.com/han41858/agentopia/actions/runs/10/attempts/1)\n"
+                            "<!-- omitted:1-2:manual_resume=2 -->")}
+        journals = {
+            1: (comment, {"runId": 11, "outcome": {"result": "manual"}}),
+            2: ({"body": ""}, {"runId": 12, "status": "needs_human",
+                                "phase": "개발", "failureCode": "read_budget", "reason": "테스트 근거 부족"}),
+            5: ({"body": ""}, {"runId": 15, "status": "merged"}),
+        }
+        steps = [
+            {"name": "Check sequential development reservation", "conclusion": "success"},
+            {"name": "Verify the AI environment branch policy", "conclusion": "skipped"},
+            {"name": "Develop and review a draft PR", "conclusion": "skipped"},
+        ]
+        report = report_snapshot(runs, issues.__getitem__,
+                                 lambda issue: journals.get(issue, (None, None)),
+                                 lambda _: [{"steps": steps}])
+        self.assertEqual(report["runs"]["total"], 6)
+        self.assertEqual(report["runs"]["by_actions_result"], {"success": 5, "failure": 1})
+        self.assertEqual(report["runs"]["sequence_skipped"], 1)
+        self.assertEqual(report["runs"]["missing_journal"], 1)
+        self.assertEqual(report["issues"]["current_outcomes"], {
+            "manual": 1, "needs_human": 1, "sequence_waiting": 1,
+            "missing_journal": 1, "unclassified": 1,
+        })
+        self.assertEqual(report["current_blockers"][0]["reason_code"], "read_budget")
+        self.assertEqual(report["lifetime_journal_events_for_cohort"], {"manual_resume": 2})
+
+
+if __name__ == "__main__":
+    unittest.main()
