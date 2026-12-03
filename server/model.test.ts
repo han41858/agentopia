@@ -166,7 +166,11 @@ test('Actions history sorts mixed runs before limiting the issue and PR lists', 
       run_started_at: `2026-11-19T${time}Z`,
       ...overrides,
     });
-  const currentCI = ci(103, '01:23:05', { conclusion: 'failure' });
+  const currentCI = ci(103, '01:23:05', {
+    conclusion: 'failure',
+    path: '.github/workflows/tests.yml',
+    event: 'pull_request',
+  });
   const laterInMinute = ci(104, '01:23:45', {
     status: 'in_progress',
     conclusion: null,
@@ -426,7 +430,7 @@ test('the issue party leader moves only during current CI and rests after CI pas
   ]);
   assert.deepEqual(
     observe({ ...completedCI, conclusion: 'skipped' }, finishedDevelopment),
-    ['finished', 'resting'],
+    ['waiting', 'resting'],
   );
 });
 
@@ -3367,6 +3371,43 @@ test('PR checks accept differently named workflows only on a current push or PR 
   );
   const retry = { ...check, run_attempt: 2, status: 'queued' };
   assert.equal(find(check, retry), retry);
+});
+
+test('successful preview requests cannot hide running or failing current checks', () => {
+  const preview = run(2, {
+    id: 120,
+    path: '.github/workflows/vercel-preview-request.yml',
+    event: 'pull_request',
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const check = { ...preview, id: 110, path: '.github/workflows/test.yml' };
+  function observe(checks: Run[]) {
+    const runs = [preview, ...checks];
+    const [quest] = makeQuests(
+      commitTrail,
+      [issue(2)],
+      [pull],
+      runs,
+      [],
+      new Map(),
+      [],
+    );
+    const [forge] = makeForges(commitTrail, [pull], runs, new Map(), [quest]);
+    return [quest.issueCIStatus, quest.stage, forge.stage];
+  }
+  assert.deepEqual(
+    observe([{ ...check, status: 'in_progress', conclusion: null }]),
+    ['running', 'ci', 'ci'],
+  );
+  const failure = { ...check, conclusion: 'failure' };
+  assert.deepEqual(observe([failure]), ['finished', 'failed', 'failed']);
+  assert.deepEqual(observe([failure, { ...check, run_attempt: 2 }]), [
+    'passed',
+    'idle',
+    'idle',
+  ]);
 });
 
 test('pull index keeps fork refs independent and retains CI history across head changes', () => {

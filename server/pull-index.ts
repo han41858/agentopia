@@ -1,5 +1,6 @@
 import { branchIssueNumber } from './branch-roads.ts';
-import type { Region, Pull, PullLinks, Run } from './model.ts';
+import { runStage } from './model.ts';
+import type { Region, Pull, PullLinks, Run, Stage } from './model.ts';
 
 export function pullIssue(pull: Pull, region: Region) {
   if (pull.head.repo?.full_name.toLowerCase() !== region.slug) return;
@@ -39,6 +40,42 @@ export function linkedPullIssues(
       numbers.add(number);
   }
   return [...numbers];
+}
+
+const checkPriority: Partial<Record<Stage, number>> = {
+  developing: 5,
+  failed: 4,
+  attention: 3,
+  queued: 2,
+  complete: 1,
+};
+
+function currentCheck(history: Run[], head: string): Run | undefined {
+  const latest = new Map<string, Run>();
+  for (const run of history) {
+    if (run.head_sha !== head) continue;
+    const key = run.path.split('@')[0] + ':' + run.event;
+    const prior = latest.get(key);
+    if (
+      !prior ||
+      run.id > prior.id ||
+      (run.id === prior.id && run.run_attempt > prior.run_attempt)
+    )
+      latest.set(key, run);
+  }
+  let result: Run | undefined;
+  let priority = 0;
+  for (const run of latest.values()) {
+    const candidate = checkPriority[runStage(run)] ?? 0;
+    if (
+      candidate > priority ||
+      (candidate === priority && result && run.id > result.id)
+    ) {
+      result = run;
+      priority = candidate;
+    }
+  }
+  return result;
 }
 
 export function indexPulls(
@@ -89,14 +126,12 @@ export function indexPulls(
         )
       ) {
         entry.ciHistory.push(run);
-        if (
-          current &&
-          (!entry.ci ||
-            (run.id === entry.ci.id && run.run_attempt > entry.ci.run_attempt))
-        )
-          entry.ci = run;
       }
     }
+  }
+  for (const pull of pulls) {
+    const entry = byNumber.get(pull.number)!;
+    entry.ci = currentCheck(entry.ciHistory, pull.head.sha);
   }
   return byNumber;
 }
