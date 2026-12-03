@@ -1,8 +1,9 @@
 name: Labeled Vercel preview
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, labeled]
+  workflow_run:
+    workflows: [Vercel preview request]
+    types: [completed]
   issues:
     types: [labeled]
 
@@ -15,11 +16,11 @@ permissions:
 jobs:
   preview:
     if: >-
-      (github.event.action != 'labeled' || github.event.label.name == 'preview') &&
-      (github.event_name == 'issues' ||
-        (github.event.pull_request.head.repo.full_name == github.repository &&
-         github.event.pull_request.head.ref != 'main' &&
-         github.event.pull_request.head.ref != 'dev'))
+      (github.event_name == 'issues' && github.event.label.name == 'preview') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     environment: vercel-preview
     runs-on: ubuntu-latest
     concurrency:
