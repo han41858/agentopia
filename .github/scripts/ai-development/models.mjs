@@ -505,6 +505,8 @@ export function createModels({
         (mode === 'review' ? reviewFormat : developmentFormat) +
         '\n관련 경로를 모르면 search_files로 문자열을 검색하세요. 긴 파일은 find_in_file로 관련 위치를 찾은 뒤 필요한 부분만 read_file로 읽으세요. 끝부분이 필요하면 line=-1로 바로 확인하세요. 허용된 파일의 미확인 구간은 사용자에게 붙여 달라고 요청하기 전에 직접 조회하세요.';
       let correction;
+      // One result-format correction per conversation, kept across repair turns.
+      let usedCorrection;
       let checkRepairs = 0;
       let specReadTurn;
       let reviewCanPass = true;
@@ -818,6 +820,7 @@ export function createModels({
                 summary: `게시 전 검사를 통과하지 못했습니다(수정 ${checkRepairs}/${limit}회). ${failed.headline}`,
               };
             checkRepairs++;
+            usedCorrection ??= correction;
             correction = undefined;
             input.push(
               ...(isCodex
@@ -850,6 +853,7 @@ export function createModels({
               !(error instanceof InvalidResultJSON)) ||
             finalTurn ||
             correction === 'edits' ||
+            usedCorrection ||
             !(
               error instanceof ModelError ||
               error instanceof CorrectableEditError

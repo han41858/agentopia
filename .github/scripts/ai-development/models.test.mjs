@@ -1021,3 +1021,56 @@ for (const agent of ['codex', 'claude']) {
     assert.equal(checks, 2);
   });
 }
+
+for (const agent of ['codex', 'claude']) {
+  test(`${agent} does not grant a second format correction during check repairs`, async () => {
+    let calls = 0;
+    let checks = 0;
+    const reply = (text) =>
+      Response.json(
+        agent === 'codex'
+          ? {
+              status: 'completed',
+              output: [
+                { type: 'message', content: [{ type: 'output_text', text }] },
+              ],
+            }
+          : { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+      );
+    const models = createModels({
+      keys: { [agent]: 'mock' },
+      modelNames: { [agent]: 'mock' },
+      log: () => {},
+      request: async () => {
+        calls++;
+        // Invalid JSON, a valid correction, then invalid JSON in the repair.
+        if (calls !== 2) return reply('결과 형식이 아닙니다.');
+        return reply(
+          JSON.stringify({
+            status: 'completed',
+            title: '🐛 화면: 테스트 수정',
+            summary: '테스트를 수정했습니다.',
+            edits: [{ path: 'e2e/dialogs.spec.ts', before: 'A', after: 'B' }],
+          }),
+        );
+      },
+    });
+    await assert.rejects(
+      models.run({
+        agent,
+        mode: 'development',
+        instructions: 'Develop',
+        context: 'Test',
+        prepareChanges: (edits) =>
+          edits.map(({ path, after }) => ({ path, text: after })),
+        checkChanges: async () => {
+          checks++;
+          return { summary: 'UI 테스트', diagnostic: 'x', headline: 'x' };
+        },
+      }),
+      /유효한 JSON/,
+    );
+    assert.equal(calls, 3);
+    assert.equal(checks, 1);
+  });
+}
