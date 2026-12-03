@@ -604,9 +604,18 @@ for (const width of [390, 1280]) {
     });
     const refresh = page.getByRole('button', { name: '새로 고침' });
     const clickRefresh = async () => {
-      if (!(await refresh.isVisible()))
-        await page.locator('.header-bookmark').click();
+      if (width === 390) {
+        const bookmark = page.locator('.header-bookmark');
+        if ((await bookmark.getAttribute('aria-expanded')) === 'false')
+          await page.getByRole('button', { name: '상단 도구 열기' }).click();
+        await expect(page.locator('.header-tools')).toHaveAttribute(
+          'data-open',
+          'true',
+        );
+      }
+      const expectedRequests = forced + 1;
       await refresh.click();
+      await expect.poll(() => forced).toBe(expectedRequests);
       await settled(page);
     };
     await clickRefresh();
