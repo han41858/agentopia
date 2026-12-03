@@ -1474,7 +1474,7 @@ export function makeQuests(
               ? {
                   kind: 'stopped' as const,
                   stageLabel: '완료 단계 실패',
-                  reason: 'AI completion 실행이 실패했습니다.',
+                  reason: 'AI 개발 머지 및 종료 실행이 실패했습니다.',
                 }
               : currentCIReplacesStop
                 ? undefined
