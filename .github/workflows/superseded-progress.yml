@@ -1,5 +1,8 @@
 name: 이슈 상태 동기화
-run-name: ${{ github.event.pull_request.number && format('이슈 상태 동기화 · PR #{0}', github.event.pull_request.number) || format('이슈 상태 동기화 · 이슈 #{0}', github.event.issue.number) }}
+run-name: >-
+  ${{ (inputs.pull || github.event.pull_request.number) &&
+      format('이슈 상태 동기화 · PR #{0}', inputs.pull || github.event.pull_request.number) ||
+      format('이슈 상태 동기화 · 이슈 #{0}', github.event.issue.number) }}
 on:
   issues:
     types: [closed, reopened, edited]
