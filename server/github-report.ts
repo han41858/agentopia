@@ -427,6 +427,7 @@ export async function getReport(
     releases,
     pullLinks,
     index,
+    !warnings.has('Actions'),
   );
   const forges = makeForges(region, pulls, runs, pullLinks, quests, index);
   return {

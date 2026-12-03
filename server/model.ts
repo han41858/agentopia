@@ -215,6 +215,7 @@ export type Issue = {
   user?: { login: string } | null;
   labels: { name: string }[];
   comments?: number;
+  updated_at?: string;
   sub_issues_summary?: { total: number };
 };
 export type Pull = {
@@ -1075,7 +1076,20 @@ export function makeQuests(
   releases: Release[],
   pullLinks: ReadonlyMap<number, PullLinks> = new Map(),
   index = indexPulls(region, pulls, runs, pullLinks),
+  actionsAvailable = true,
 ): Quest[] {
+  const now = Date.now();
+  const oldestRun = runs.reduce(
+    (oldest, run) => Math.min(oldest, Date.parse(run.created_at) || Infinity),
+    Infinity,
+  );
+  const sequentialParents = new Set(
+    issues
+      .filter(({ labels }) =>
+        labels.some(({ name }) => name === 'ai:sequential'),
+      )
+      .map(({ number }) => number),
+  );
   const byIssue = selectIssueAutomation(region, runs, comments);
 
   const pullsByIssue = new Map<number, Pull[]>();
@@ -1476,17 +1490,32 @@ export function makeQuests(
       if (state?.status === 'awaiting_preview' && recordedPull && !previewBadge)
         return { kind: 'waiting', stageLabel: '프리뷰 준비 중' };
       if (
-        (recordedPull &&
-          ciFailed &&
-          ((state?.recovery?.pending && (!run || run.status === 'completed')) ||
-            state?.status === 'waiting_ci' ||
-            state?.status === 'ready')) ||
-        (stage === 'returned' && !state && developRequested)
+        recordedPull &&
+        ciFailed &&
+        ((state?.recovery?.pending && (!run || run.status === 'completed')) ||
+          state?.status === 'waiting_ci' ||
+          state?.status === 'ready')
       )
         return { kind: 'waiting', stageLabel: '재시도 대기' };
+      if (
+        stage === 'returned' &&
+        !state &&
+        developRequested &&
+        sequentialParents.has(parents.get(issue.number) ?? -1)
+      )
+        return { kind: 'waiting', stageLabel: '순서 대기' };
       if (stage === 'returned' && state)
         return { kind: 'stopped', stageLabel: '작업 종료 후 기록 없음' };
-      if (developRequested && !automation.length && !state)
+      const updated = Date.parse(issue.updated_at ?? '');
+      if (
+        developRequested &&
+        actionsAvailable &&
+        !automation.length &&
+        !state &&
+        updated <= now &&
+        now - updated <= 10 * 60_000 &&
+        (runs.length < 100 || updated > oldestRun)
+      )
         return { kind: 'pending', stageLabel: '실행 요청됨' };
     })();
     const recoveryBadge =

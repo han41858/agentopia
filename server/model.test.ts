@@ -444,7 +444,12 @@ test('open issues show the gap between automation stages', () => {
     conclusion: 'success',
   });
   const failedCI = { ...ci, conclusion: 'failure' };
-  const target: Issue = { ...issue(2), labels: [{ name: 'ai:develop' }] };
+  const target: Issue = {
+    ...issue(2),
+    labels: [{ name: 'ai:develop' }],
+    updated_at: new Date().toISOString(),
+  };
+  const parent = { ...issue(1), labels: [{ name: 'ai:sequential' }] };
   const checkpoint = (status: string) =>
     comment(2, status, { pullNumber: pull.number });
   function observe(
@@ -452,15 +457,20 @@ test('open issues show the gap between automation stages', () => {
     comments: Comment[] = [],
     current: Pull = pull,
     entry = target,
+    actionsAvailable = true,
+    sequential = false,
   ) {
     return makeQuests(
       commitTrail,
-      [entry],
+      sequential ? [entry, parent] : [entry],
       [current],
       runs,
       comments,
-      new Map(),
+      sequential ? new Map([[2, 1]]) : new Map(),
       [],
+      undefined,
+      undefined,
+      actionsAvailable,
     )[0];
   }
   function badge(quest: ReturnType<typeof observe>) {
@@ -471,6 +481,14 @@ test('open issues show the gap between automation stages', () => {
   }
 
   assert.deepEqual(badge(observe([])), ['pending', '실행 요청됨']);
+  assert.equal(
+    observe([], [], pull, target, false).issueRecoveryBadge,
+    undefined,
+  );
+  assert.equal(
+    observe([], [], pull, { ...target, updated_at: stamp }).issueRecoveryBadge,
+    undefined,
+  );
   assert.deepEqual(badge(observe([{ ...development, status: 'queued' }])), [
     'pending',
     undefined,
@@ -513,7 +531,11 @@ test('open issues show the gap between automation stages', () => {
     ),
     ['waiting', '재시도 대기'],
   );
-  assert.deepEqual(badge(observe([finished])), ['waiting', '재시도 대기']);
+  assert.equal(observe([finished]).issueRecoveryBadge, undefined);
+  assert.deepEqual(badge(observe([finished], [], pull, target, true, true)), [
+    'waiting',
+    '순서 대기',
+  ]);
   assert.deepEqual(
     badge(observe([finished], [checkpoint('awaiting_preview')])),
     ['waiting', '프리뷰 준비 중'],
