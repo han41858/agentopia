@@ -706,7 +706,7 @@
   }
   .world-controls {
     --tools-reveal-edge: 100%;
-    grid-template-areas: 'refresh mode add token';
+    grid-template-areas: 'refresh mode add token order';
     isolation: isolate;
     visibility: hidden;
     /* Reveal the button row behind the bookmark without clipping usage below it. */
@@ -728,8 +728,8 @@
     pointer-events: none;
   }
   .refresh-usage .github-usage-tooltip {
-    /* Let the tooltip extend under the three tools to the right of refresh. */
-    right: calc(-3 * (var(--header-button-size) + var(--header-tool-gap)));
+    /* Let the tooltip extend under the four tools to the right of refresh. */
+    right: calc(-4 * (var(--header-button-size) + var(--header-tool-gap)));
   }
   .header-bookmark {
     position: relative;
@@ -825,5 +825,11 @@
     .map-viewport
     :is(.adventurer-glyph.active .adventurer-avatar, .working-party-leader) {
     animation: forge-test 1.6s ease-in-out infinite !important;
+  }
+}
+
+@media (max-width: 340px) {
+  .header-tools {
+    --header-tool-gap: 0.5px;
   }
 }

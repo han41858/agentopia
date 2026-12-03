@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+import type { Region } from '../server/model.ts';
+import { Dialog } from './dialog.tsx';
+import { kingdomTheme } from './map-markers.tsx';
+import { WorldArt } from './world-art.tsx';
+
+type Gesture = {
+  id: number;
+  slug: string;
+  mode: 'pending' | 'scroll' | 'drag';
+  startX: number;
+  scrollStart: number;
+  x: number;
+  started: number;
+  before: Region[];
+};
+
+function move(regions: Region[], from: number, to: number) {
+  if (from < 0 || to < 0 || to >= regions.length || from === to) return regions;
+  const next = [...regions];
+  next.splice(to, 0, next.splice(from, 1)[0]);
+  return next;
+}
+
+export function KingdomOrderDialog({
+  regions,
+  close,
+  apply,
+}: {
+  regions: Region[];
+  close: () => void;
+  apply: (slugs: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(regions);
+  const [dragging, setDragging] = useState<string>();
+  const [announcement, setAnnouncement] = useState('');
+  const strip = useRef<HTMLDivElement>(null);
+  const frame = useRef(0);
+  const gesture = useRef<Gesture | null>(null);
+  const changed = draft.some(
+    ({ slug }, index) => slug !== regions[index]?.slug,
+  );
+
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  function track(now: number) {
+    const active = gesture.current;
+    const list = strip.current;
+    if (!active || !list) return;
+    if (active.mode === 'pending' && now - active.started >= 240) {
+      active.mode = 'drag';
+      setDragging(active.slug);
+    }
+    if (active.mode === 'drag') {
+      const { left, right } = list.getBoundingClientRect();
+      const edge = 36;
+      const speed =
+        active.x < left + edge
+          ? -Math.min(edge, left + edge - active.x)
+          : Math.min(edge, Math.max(0, active.x - right + edge));
+      if (speed) list.scrollLeft += speed / 4;
+
+      const cards = Array.from(list.querySelectorAll('button[data-kingdom]'));
+      const from = cards.findIndex(
+        (card) => card.getAttribute('data-kingdom') === active.slug,
+      );
+      if (from !== -1) {
+        const to = cards.reduce((position, card, index) => {
+          if (index === from) return position;
+          const box = card.getBoundingClientRect();
+          return position + Number(active.x >= box.left + box.width / 2);
+        }, 0);
+        const current = cards[from].getBoundingClientRect();
+        // Do not jump across the card being moved while the pointer is over it.
+        if (active.x < current.left || active.x > current.right)
+          setDraft((prior) =>
+            move(
+              prior,
+              prior.findIndex(({ slug }) => slug === active.slug),
+              to,
+            ),
+          );
+      }
+    }
+    frame.current = requestAnimationFrame(track);
+  }
+
+  function start(event: PointerEvent<HTMLButtonElement>, slug: string) {
+    const list = strip.current;
+    if (!list || !event.isPrimary || event.button !== 0 || gesture.current)
+      return;
+    const touch = event.pointerType === 'touch';
+    gesture.current = {
+      id: event.pointerId,
+      slug,
+      mode: touch ? 'pending' : 'drag',
+      startX: event.clientX,
+      scrollStart: list.scrollLeft,
+      x: event.clientX,
+      started: performance.now(),
+      before: draft,
+    };
+    list.setPointerCapture(event.pointerId);
+    if (!touch) setDragging(slug);
+    frame.current = requestAnimationFrame(track);
+  }
+
+  function update(event: PointerEvent<HTMLDivElement>) {
+    const active = gesture.current;
+    if (!active || active.id !== event.pointerId) return;
+    active.x = event.clientX;
+    const delta = active.x - active.startX;
+    if (active.mode === 'pending' && Math.abs(delta) >= 8)
+      active.mode = 'scroll';
+    if (active.mode === 'scroll')
+      event.currentTarget.scrollLeft = active.scrollStart - delta;
+  }
+
+  function end(event: PointerEvent<HTMLDivElement>, cancelled = false) {
+    const active = gesture.current;
+    if (!active || active.id !== event.pointerId) return;
+    gesture.current = null;
+    cancelAnimationFrame(frame.current);
+    setDragging(undefined);
+    if (cancelled && active.mode === 'drag') setDraft(active.before);
+  }
+
+  return (
+    <Dialog
+      title="왕국 순서 조정"
+      close={close}
+      className="kingdom-order-dialog"
+    >
+      <p>왕궁을 좌우로 드래그하여 배치 순서를 변경하세요.</p>
+      <div
+        className="kingdom-order-strip"
+        aria-label="왕국 목록"
+        role="group"
+        ref={strip}
+        onPointerMove={update}
+        onPointerUp={(event) => end(event)}
+        onPointerCancel={(event) => end(event, true)}
+        onLostPointerCapture={(event) => end(event, true)}
+      >
+        {draft.map((region, index) => (
+          <button
+            key={region.slug}
+            type="button"
+            className="kingdom-theme kingdom-order-card"
+            style={kingdomTheme(region.slug)}
+            data-kingdom={region.slug}
+            data-dragging={dragging === region.slug || undefined}
+            aria-label={`${region.name}, ${index + 1}/${draft.length}`}
+            aria-keyshortcuts="ArrowLeft ArrowRight"
+            onPointerDown={(event) => start(event, region.slug)}
+            onKeyDown={(event) => {
+              if (
+                gesture.current ||
+                !['ArrowLeft', 'ArrowRight'].includes(event.key)
+              )
+                return;
+              event.preventDefault();
+              const to = index + (event.key === 'ArrowLeft' ? -1 : 1);
+              const next = move(draft, index, to);
+              if (next === draft) return;
+              setDraft(next);
+              setAnnouncement(`${region.name}, ${to + 1}/${draft.length}`);
+              const card = event.currentTarget;
+              requestAnimationFrame(() => {
+                card.focus({ preventScroll: true });
+                card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              });
+            }}
+          >
+            <WorldArt sprite="palace" size={52} />
+            <span title={region.name}>{region.name}</span>
+          </button>
+        ))}
+      </div>
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
+      <div className="kingdom-order-actions">
+        <button className="text-button" type="button" onClick={close}>
+          취소
+        </button>
+        <button
+          className="primary"
+          type="button"
+          disabled={!changed || Boolean(dragging)}
+          onClick={() => apply(draft.map(({ slug }) => slug))}
+        >
+          적용
+        </button>
+      </div>
+    </Dialog>
+  );
+}
