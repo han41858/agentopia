@@ -92,7 +92,9 @@ export type RecoveryBadge = {
     | 'checking'
     | 'stopped'
     | 'failed'
-    | 'preview';
+    | 'preview'
+    | 'unverified';
+  stageLabel?: string;
   previewUrl?: string;
   reason?: string;
   attempt?: number;
@@ -729,6 +731,7 @@ const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
   checking: 'ci',
   stopped: 'attention',
   preview: 'idle',
+  unverified: 'idle',
 };
 
 function confirmedIntervention(

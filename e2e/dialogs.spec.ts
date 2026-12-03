@@ -2110,7 +2110,11 @@ test('프리뷰 승인 대기는 이슈와 PR에 돋보기와 프리뷰 링크�
   )!;
   const previewUrl = 'https://alpha-preview.vercel.app';
   issue.stage = 'idle';
-  issue.issueRecoveryBadge = { kind: 'preview', previewUrl };
+  issue.issueRecoveryBadge = {
+    kind: 'preview',
+    previewUrl,
+    stageLabel: '프리뷰 승인 대기',
+  };
   pull.stage = 'idle';
   pull.recoveryBadge = { kind: 'preview', previewUrl };
 
@@ -2124,14 +2128,20 @@ test('프리뷰 승인 대기는 이슈와 PR에 돋보기와 프리뷰 링크�
   await page.goto('/');
   await settled(page);
 
-  for (const marker of [/^이슈 #1 /, /PR #11/]) {
+  for (const [marker, label] of [
+    [/^이슈 #1 /, '프리뷰 승인 대기'],
+    [/PR #11/, '프리뷰 확인 필요'],
+  ] as const) {
     const button = page.getByRole('button', { name: marker }).first();
-    await expect(button.locator('svg[data-status="preview"]')).toBeVisible();
+    const badge = button.locator('svg[data-status="preview"]');
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveClass(/lucide-search/);
+    await expect(badge).toHaveAttribute('data-glyph', 'preview');
+    await expect(button).toHaveAttribute('title', new RegExp(label));
+    await expect(button).toHaveAccessibleName(new RegExp(label));
     await button.click();
     const dialog = page.getByRole('dialog');
-    await expect(
-      dialog.getByText('프리뷰 확인 필요', { exact: true }),
-    ).toBeVisible();
+    await expect(dialog.getByText(label, { exact: true })).toBeVisible();
     await expect(
       dialog.getByRole('link', { name: '프리뷰 열기' }),
     ).toHaveAttribute('href', previewUrl);

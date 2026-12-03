@@ -178,9 +178,17 @@
   width: 14px;
   height: 14px;
 }
-:is(.monster-recovery, .facility-recovery)[data-status='stopped'] {
+:is(.monster-recovery, .facility-recovery) {
+  animation: none;
+}
+
+:is(.monster-recovery, .facility-recovery)[data-glyph='intervention'] {
   color: #f4dbff;
   background: #553563;
+}
+:is(.monster-recovery, .facility-recovery)[data-glyph='unverified'] {
+  color: #e1e9f4;
+  background: #3d4656;
 }
 .marker-running {
   position: absolute;
@@ -834,7 +842,7 @@
   }
 }
 
-:is(.monster-recovery, .facility-recovery)[data-status='preview'] {
+:is(.monster-recovery, .facility-recovery)[data-glyph='preview'] {
   color: #c9f4fa;
   background: #254957;
 }

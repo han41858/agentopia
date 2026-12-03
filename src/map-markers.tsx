@@ -10,6 +10,7 @@ import {
   Trophy,
   Pause,
   CircleHelp,
+  CircleDashed,
   Search,
   Play,
 } from 'lucide-react';
@@ -95,20 +96,26 @@ function markerMemberLabel(member: NonNullable<Quest['adventurers']>[number]) {
     : partyLabel(member, '대기');
 }
 
+const recoveryLabels: Record<RecoveryBadge['kind'], string> = {
+  pending: '실행 대기',
+  waiting: '재시도 대기',
+  failed: '사람 확인 필요',
+  repairing: '자동 수정 중',
+  checking: '수정 후 CI 재검사 중',
+  stopped: '사람 확인 필요',
+  preview: '프리뷰 확인 필요',
+  unverified: '확인 중',
+};
+
+export function recoveryLabel(badge: RecoveryBadge) {
+  return badge.stageLabel?.trim() || recoveryLabels[badge.kind];
+}
+
 function recoveryTooltip(title: string, badge?: RecoveryBadge) {
   if (!badge) return title;
-  const name = {
-    pending: '실행 대기',
-    waiting: '재시도 대기',
-    failed: '사람 확인 필요',
-    repairing: '자동 수정 중',
-    checking: '수정 후 CI 재검사 중',
-    stopped: '사람 확인 필요',
-    preview: '프리뷰 확인 필요',
-  }[badge.kind];
   return [
     title,
-    name,
+    recoveryLabel(badge),
     badge.attempt && badge.limit
       ? `${badge.attempt}/${badge.limit}회`
       : undefined,
@@ -118,6 +125,27 @@ function recoveryTooltip(title: string, badge?: RecoveryBadge) {
     .join(' · ');
 }
 
+const recoveryIcons = {
+  pause: Pause,
+  preview: Search,
+  intervention: CircleHelp,
+  unverified: CircleDashed,
+};
+
+const recoveryGlyphs: Record<
+  RecoveryBadge['kind'],
+  keyof typeof recoveryIcons | null
+> = {
+  pending: 'pause',
+  waiting: 'pause',
+  failed: 'intervention',
+  stopped: 'intervention',
+  preview: 'preview',
+  unverified: 'unverified',
+  repairing: null,
+  checking: null,
+};
+
 function RecoveryGlyph({
   badge,
   className,
@@ -125,20 +153,14 @@ function RecoveryGlyph({
   badge: RecoveryBadge;
   className: string;
 }) {
-  const Icon = {
-    pending: Pause,
-    waiting: Pause,
-    failed: CircleHelp,
-    stopped: CircleHelp,
-    preview: Search,
-    repairing: null,
-    checking: null,
-  }[badge.kind];
+  const glyphKind = recoveryGlyphs[badge.kind];
+  const Icon = glyphKind && recoveryIcons[glyphKind];
   return (
     Icon && (
       <Icon
         className={className}
         data-status={badge.kind === 'failed' ? 'stopped' : badge.kind}
+        data-glyph={glyphKind}
         size={14}
         aria-hidden="true"
       />
@@ -146,10 +168,27 @@ function RecoveryGlyph({
   );
 }
 
-function markerBadge(recovery?: RecoveryBadge, ciQueued = false) {
+function markerBadge(
+  recovery?: RecoveryBadge,
+  ciQueued = false,
+): RecoveryBadge | undefined {
   if (ciQueued && (!recovery || recovery.kind === 'checking'))
-    return { kind: recovery ? 'waiting' : 'pending' } as const;
+    return {
+      kind: recovery ? 'waiting' : 'pending',
+      stageLabel: recovery?.stageLabel,
+    };
   return recovery;
+}
+
+export function issueMarkerBadge(quest: Quest) {
+  if (quest.state === 'closed') return;
+  const badge = quest.issueRecoveryBadge;
+  return markerBadge(
+    quest.issueCIStatus === 'running' && badge?.kind === 'failed'
+      ? undefined
+      : badge,
+    quest.issueCIStatus === 'waiting',
+  );
 }
 
 function RunningGlyph({ animated }: { animated: boolean }) {
@@ -192,14 +231,7 @@ export function MonsterMarker({
   const resting = monsterRest(quest);
   const runningCI = quest.issueCIStatus === 'running' && !defeated;
   const stage = runningCI && quest.stage === 'failed' ? 'ci' : quest.stage;
-  const badge = !defeated
-    ? markerBadge(
-        runningCI && quest.issueRecoveryBadge?.kind === 'failed'
-          ? undefined
-          : quest.issueRecoveryBadge,
-        quest.issueCIStatus === 'waiting',
-      )
-    : undefined;
+  const badge = issueMarkerBadge(quest);
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="monster-recovery" />
   );
