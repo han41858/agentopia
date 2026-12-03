@@ -947,7 +947,7 @@ async function main() {
     }
     if (state.modelRetryRequired && !manualResume) {
       console.log(
-        '모델 호출을 재개하려면 AI development의 Run workflow에서 dev와 이슈 번호를 선택해 새 실행을 시작하세요.',
+        '모델 호출을 재개하려면 AI 자동 개발의 Run workflow에서 dev와 이슈 번호를 선택해 새 실행을 시작하세요.',
       );
       return;
     }
@@ -1400,7 +1400,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
         ) {
           await save(
             'waiting_ci',
-            `리뷰 전 검사 ${ci.conclusion ?? '10분 대기 종료'} · 검사 결과 확인 후 AI development에서 재개하세요. ${ciLink}`,
+            `리뷰 전 검사 ${ci.conclusion ?? '10분 대기 종료'} · 검사 결과 확인 후 AI 자동 개발에서 재개하세요. ${ciLink}`,
           );
           return;
         }

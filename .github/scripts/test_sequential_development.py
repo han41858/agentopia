@@ -194,6 +194,10 @@ class EvidenceTest(unittest.TestCase):
 
         with patch.object(sequence, "checkpoint", return_value=(None, state)), patch.object(sequence, "repo", side_effect=repo):
             self.assertTrue(sequence.verified_completion(child))
+            with patch.dict(jobs[0], {"name": "테스트 및 빌드"}), patch.dict(
+                jobs[1], {"name": "UI 테스트"}
+            ):
+                self.assertTrue(sequence.verified_completion(child))
             for field, wrong in (
                 ("head_branch", "another-branch"),
                 ("head_repository", {"full_name": "other/fork"}),

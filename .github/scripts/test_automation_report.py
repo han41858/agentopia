@@ -1,6 +1,6 @@
 import unittest
 
-from automation_report import report_snapshot
+from automation_report import gate_skipped, report_snapshot
 
 
 def run(identifier, issue, conclusion="success"):
@@ -9,6 +9,19 @@ def run(identifier, issue, conclusion="success"):
 
 
 class AutomationReportTest(unittest.TestCase):
+    def test_localized_development_titles_and_sequence_gate(self):
+        current = dict(run(10, 1), display_title="AI 자동 개발 · 이슈 #1")
+        jobs = [{"steps": [
+            {"name": "순차 개발 예약 확인", "conclusion": "success"},
+            {"name": "AI 실행 환경의 브랜치 정책 확인", "conclusion": "skipped"},
+            {"name": "초안 PR 개발 및 리뷰", "conclusion": "skipped"},
+        ]}]
+        self.assertTrue(gate_skipped(jobs))
+        report = report_snapshot([current, run(11, 1)], lambda _: {"state": "open"},
+                                 lambda _: (None, None), lambda _: jobs)
+        self.assertEqual(report["runs"]["sequence_skipped"], 2)
+        self.assertEqual(report["issues"]["current_outcomes"], {"sequence_waiting": 1})
+
     def test_deduplicates_issue_completion_and_distinguishes_success_from_sequence_wait(self):
         runs = [run(10, 1), run(11, 1), run(11, 1), run(12, 2), run(13, 3),
                 run(14, 4, "failure"), run(15, 5)]
