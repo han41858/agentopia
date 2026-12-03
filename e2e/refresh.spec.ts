@@ -461,7 +461,7 @@ for (const [developer, reviewer] of [
     await settled(page);
     const marker = page.getByRole('button', { name: /PR #11/ });
     pull.automationParticipated = true;
-    for (const reviewing of [true, false, true]) {
+    for (const reviewing of [false, true, false, true]) {
       const avatar = marker.locator(`.${reviewer} .adventurer-avatar`);
       pull.stage = reviewing ? 'reviewing' : 'idle';
       pull.adventurers = [
@@ -480,6 +480,10 @@ for (const [developer, reviewer] of [
       );
       await expect(party.nth(1).locator(`.${developer}`)).toHaveCount(1);
       await expect(party.nth(2).locator(`.${reviewer}`)).toHaveCount(1);
+      await expect(party.nth(1).locator('.adventurer-avatar')).toHaveCSS(
+        'animation-name',
+        'none',
+      );
       await expect(avatar).toHaveCSS(
         'animation-name',
         reviewing ? 'review-nod' : 'none',

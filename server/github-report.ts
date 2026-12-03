@@ -1,4 +1,5 @@
 import { indexPulls } from './pull-index.ts';
+import { commitCoauthors } from './commit-coauthors.ts';
 import { preferredPalaceBranches } from './branch-roads.ts';
 import type { BranchInventory } from './branch-roads.ts';
 import { observeGitHub } from './github-query.ts';
@@ -46,7 +47,7 @@ export async function publicCommitSample(
   get: ReturnType<typeof client>,
 ) {
   let complete = false;
-  const commits = await get<{ sha: string }[]>(
+  const commits = await get<{ sha: string; commit?: { message?: string } }[]>(
     `/pulls/${pull.number}/commits?per_page=35`,
     (next) => {
       complete = !next;
@@ -56,6 +57,9 @@ export async function publicCommitSample(
   return {
     shas: commits.map(({ sha }) => sha),
     commits: complete ? commits.length : undefined,
+    commitCoauthors: commitCoauthors(
+      commits.map(({ commit }) => commit?.message),
+    ),
   };
 }
 
@@ -151,14 +155,24 @@ export async function getReport(
     pulls.push(...open.filter(({ number }) => !seen.has(number)));
     pulls.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
-  const { links: pullLinks, reopened } =
-    token && pulls.some(({ state, merged_at }) => state === 'open' || merged_at)
-      ? await optional(
-          'PR 이슈 연결 및 리뷰',
-          nativePullLinks(region, token, pulls),
-          { links: new Map<number, PullLinks>(), reopened: new Set<number>() },
-        )
-      : { links: new Map<number, PullLinks>(), reopened: new Set<number>() };
+  const emptyPullLinks = () => ({
+    links: new Map<number, PullLinks>(),
+    reopened: new Set<number>(),
+    partial: false,
+  });
+  const {
+    links: pullLinks,
+    reopened,
+    partial,
+  } = token &&
+  pulls.some(({ state, merged_at }) => state === 'open' || merged_at)
+    ? await optional(
+        'PR 이슈 연결 및 리뷰',
+        nativePullLinks(region, token, pulls),
+        emptyPullLinks(),
+      )
+    : emptyPullLinks();
+  if (partial) warnings.add('PR 이슈 연결 및 리뷰');
   if (!token) {
     const commentsByPull = new Map(
       issuePage
@@ -176,10 +190,12 @@ export async function getReport(
           undefined,
         );
         if (!sample) return;
+        const { commitCoauthors, ...activity } = sample;
         pullLinks.set(pull.number, {
           issues: [],
+          commitCoauthors,
           activity: {
-            ...sample,
+            ...activity,
             comments: commentsByPull.get(pull.number),
             people: [],
             complete: false,

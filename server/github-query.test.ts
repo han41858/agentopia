@@ -1,13 +1,177 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withCachedHistory } from '../src/snapshot.ts';
-import type { Report } from './model.ts';
-import { getReport } from './github-report.ts';
+import { makeForges } from './model.ts';
+import type { Pull, Report } from './model.ts';
+import { getReport, publicCommitSample } from './github-report.ts';
+import { client } from './github-client.ts';
+import { nativePullLinks } from './github-pull-links.ts';
 import { githubGet } from './github-query.ts';
 import { githubResponse } from './github.ts';
 import { summarizeActivity } from './activity.ts';
 import type { PullActivity } from './activity.ts';
 import { nextRefreshInterval, refreshDue } from '../src/refresh.ts';
+
+const partyPull = (number: number): Pull => ({
+  number,
+  title: `PR ${number}`,
+  html_url: `https://github.com/example/party/pull/${number}`,
+  state: 'open',
+  body: 'Co-authored-by: Codex <noreply@openai.com>',
+  draft: false,
+  head: { ref: `party-${number}`, sha: `head-${number}` },
+  updated_at: '2026-11-22T00:00:00Z',
+});
+
+const claudeTrailer = 'Co-authored-by: Claude <noreply@anthropic.com>';
+const codexTrailer = 'Co-authored-by: Codex <noreply@openai.com>';
+
+test('public PR commit sampling only uses matching identities in final trailer blocks', async (context) => {
+  const region = { slug: 'example/party-public', name: 'party-public' };
+  const messages = [
+    `Work\r\n\r\n${claudeTrailer}\r\n${claudeTrailer}\r\nSigned-off-by: Human <human@example.test>`,
+    `Work\n\n${codexTrailer}\nThis line is ordinary prose.`,
+    `Work\n\nAn example:\n${codexTrailer}`,
+    `Work\n\n\`\`\`\n${codexTrailer}\n\`\`\``,
+    'Work\n\nCo-authored-by: Codex <person@example.test>',
+    'Work\n\nCo-authored-by: Someone <noreply@openai.com>',
+    codexTrailer,
+  ];
+  const fetch = context.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string) => {
+      assert.equal(
+        new URL(input).pathname,
+        '/repos/example/party-public/pulls/1/commits',
+      );
+      assert.equal(new URL(input).search, '?per_page=35');
+      return Response.json(
+        messages.map((message, index) => ({
+          sha: `sha-${index}`,
+          author: { login: 'Codex' },
+          commit: { message },
+        })),
+        { headers: { link: '<https://unused.test>; rel="next"' } },
+      );
+    },
+  );
+  const sample = await publicCommitSample(
+    partyPull(1),
+    client(region, undefined, false),
+  );
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(sample.commits, undefined);
+  assert.equal(sample.shas.length, messages.length);
+  assert.deepEqual(sample.commitCoauthors, ['claude']);
+});
+
+test('authenticated PR samples retain independent roles after partial errors without approving a new HEAD', async (context) => {
+  const region = { slug: 'example/party', name: 'party' };
+  const pulls = [1, 2, 3, 4].map(partyPull);
+  const codex = { login: 'chatgpt-codex-connector[bot]', __typename: 'Bot' };
+  const claude = { login: 'claude[bot]', __typename: 'Bot' };
+  const commit = (trailer: string) => ({
+    commit: { oid: 'sample', message: `Work\n\n${trailer}` },
+  });
+  const submitted = '2026-11-21T00:00:00Z';
+  const fetch = context.mock.method(
+    globalThis,
+    'fetch',
+    async (_input: string, options: RequestInit) => {
+      const { query } = JSON.parse(String(options.body));
+      assert.match(query, /commits\(first: 35\).*oid message/);
+      assert.match(
+        query,
+        /reviews\(last: 25, states: \[APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED\]\)/,
+      );
+      return Response.json({
+        errors: [{ message: 'Some connections were unavailable' }],
+        data: {
+          repository: {
+            pullRequests: {
+              nodes: [
+                {
+                  number: 1,
+                  closingIssuesReferences: null,
+                  latestReviews: {
+                    nodes: [
+                      null,
+                      {
+                        author: codex,
+                        state: 'APPROVED',
+                        submittedAt: submitted,
+                        commit: { oid: 'previous-head' },
+                      },
+                      {
+                        author: claude,
+                        state: 'PENDING',
+                        submittedAt: null,
+                        commit: { oid: 'head-1' },
+                      },
+                    ],
+                  },
+                },
+                null,
+                { number: 4, latestReviews: null },
+              ],
+            },
+            issues: { nodes: [null, { number: 19, timelineItems: null }] },
+            sample1: {
+              commits: { nodes: [null, commit(claudeTrailer)] },
+              reviews: null,
+            },
+            sample2: {
+              commits: { nodes: [commit(codexTrailer)] },
+              reviews: { nodes: [{ author: claude }] },
+            },
+            sample3: {
+              commits: null,
+              reviews: { nodes: [null, { author: codex }] },
+            },
+            sample4: {
+              commits: {
+                nodes: [commit(claudeTrailer), commit(claudeTrailer)],
+              },
+              reviews: {
+                nodes: [
+                  { author: claude },
+                  { author: { login: 'Codex', __typename: 'User' } },
+                ],
+              },
+              comments: { nodes: [{ author: codex, body: codexTrailer }] },
+            },
+          },
+        },
+      });
+    },
+  );
+  const { links, partial } = await nativePullLinks(
+    region,
+    'Bearer party-test',
+    pulls,
+  );
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(partial, true);
+  assert.deepEqual(links.get(1)?.reviewParticipants, ['codex']);
+  assert.equal(links.get(1)?.reviewer, undefined);
+  assert.equal(links.get(1)?.review, undefined);
+  assert.deepEqual(
+    makeForges(region, pulls, [], links).map(({ adventurers }) => adventurers),
+    [
+      [
+        { agent: 'claude', roles: ['develop'] },
+        { agent: 'codex', roles: ['review'] },
+      ],
+      [
+        { agent: 'codex', roles: ['develop'] },
+        { agent: 'claude', roles: ['review'] },
+      ],
+      [{ agent: 'codex', roles: ['review'] }],
+      [{ agent: 'claude', roles: ['develop', 'review'] }],
+    ],
+  );
+});
 
 test('public lookups merge concurrent callers, honor TTL, and reuse data and pagination on 304', async (context) => {
   let now = 1_800_000_000_000;
