@@ -10,10 +10,11 @@ permissions: {}
 jobs:
   target:
     if: >-
-      github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/dev' &&
-      ((github.event_name == 'issues' &&
+      github.repository == 'han41858/agentopia' &&
+      ((github.event_name == 'issues' && github.ref == 'refs/heads/dev' &&
         (github.event.action != 'edited' || github.event.issue.state_reason == 'not_planned')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+         github.event.pull_request.base.ref == 'dev' &&
          github.event.pull_request.base.repo.full_name == github.repository &&
          github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
