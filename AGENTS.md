@@ -34,6 +34,7 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 
 ## AI 개발 자동화
 
+- 자동화를 도입·수정·검토할 때는 [ai-native의 자동화 지침](https://github.com/han41858/ai-native/blob/main/docs/ai-automation.md)과 [체크리스트](https://github.com/han41858/ai-native/blob/main/docs/ai-automation-checklist.md)를 읽습니다. Agentopia의 운영 문서와 구현에 대조해 필요한 미충족 항목을 적용하고, 기존 승인·권한·브랜치 보호 정책을 유지합니다.
 - 기능 개발은 기존 관련 이슈와 PR을 먼저 확인하고, 별도 요청이 없으면 개발 승인 라벨이 붙은 이슈로 진행합니다. 자동화 자체와 보호된 파일의 수정은 기존 별도 검토 경로를 사용합니다.
 - Playwright의 브라우저 평가 콜백에서는 `Element.style`을 사용하기 전에 실제 DOM 타입을 좁히고, `Node`의 제거에는 부모의 `removeChild` 또는 적절한 요소 타입을 사용합니다. 좁은 화면에서는 상단 도구가 접힐 수 있으므로 현재 표시 모드 확인에는 `data-display-mode`를 사용하고, 전환 조작 검증에서는 도구를 먼저 펼칩니다.
 - AI 개발 자동화의 운영 기준은 [Agentopia 개발 문서](docs/development.md)에서 관리합니다. 자동화 정책을 변경할 때는 같은 PR에서 해당 문서와 관련 검사를 함께 갱신합니다.
