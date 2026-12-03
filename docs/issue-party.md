@@ -6,6 +6,8 @@
 
 파티는 GitHub, 개발자, 리뷰어 순으로 표시합니다. 개발에서 리뷰로 넘어가면 개발 AI는 대기하고 리뷰 AI만 활성화됩니다. 리뷰를 재시도해도 같은 작업 PR에 연결된 이전 봇 실행 기록에서 개발 참여가 확인되면 개발 AI는 이슈와 PR에 대기 상태로 남습니다. CI 대기와 실행 종료 시 개발·리뷰 AI는 참여 이력으로만 남습니다. 연결된 PR의 현재 HEAD에서 CI가 실행 중이면 GitHub 캐릭터가 움직이고 ‘CI 실행 중’으로 표시합니다. 실제 작업 중인 열린 이슈에서는 자동 개발 실행이 `in_progress`이고 활성 Codex·Claude가 확인되지 않아도 GitHub 캐릭터가 움직이며, 이슈 마커의 접근성 이름과 상세에 ‘자동화 실행 중’을 표시합니다. 담당 AI가 확인되면 해당 AI가 움직이고, 동시에 실행되는 CI 표시는 유지됩니다. 모션 줄이기를 켜면 움직임 대신 ▶로 실행을 표시합니다. 이 자동 개발 표시는 이슈에만 적용하며, 대기·종료·건너뛴 실행이나 사람 확인 상태를 활성화하지 않습니다. 실행 중인 작업을 표시할 조건이 없으면 참여 기록이 있는 GitHub 캐릭터는 대기 상태로 남습니다. 이전 HEAD의 CI는 참여 이력으로만 표시합니다. 열린 이슈가 CI를 통과해 병합을 기다리면 ‘CI 성공’으로 표시합니다.
 
+두 모드의 [상태 배지](world-map.md#작업과-모험가)는 일시정지(대기), 돋보기(프리뷰 승인 대기), 물음표(사람 조치 필요), 점선 원(확인 중)으로 구분합니다. ‘확인 중’은 조회 실패나 데이터 부족을 위한 종류로, 아직 실제 표시에 사용하지 않습니다. 배지는 항상 정적이며 툴팁·마커 접근성 이름·상세 팝업에는 단계 문구를 사용합니다.
+
 ## 이슈 팝업의 서브 이슈
 
 월드 모드와 간단 모드의 이슈 팝업은 지도에서 사라진 닫힌 자식도 포함해 GitHub에서 직접 연결한 서브 이슈의 상태와 링크를 보여 줍니다. 전체 목록을 확인했을 때만 완료 집계를 표시하며, 종료 사유가 `completed`인 항목만 완료로 셉니다. 목록이 비어 있다고 확인되면 섹션을 생략합니다. 기존 조회 결과를 우선 사용하며, 목록이 불완전하면 팝업을 열 때 나머지를 조회합니다. 조회가 일부만 성공해도 이미 확인한 링크는 남습니다. 초기 목록에 추가 페이지를 합칠 때 같은 URL은 최신 조회 내용으로 갱신합니다. 목록은 상태와 관계없이 이슈 번호의 숫자 오름차순으로 표시하며, 번호가 같으면 URL 문자열순으로 표시합니다.
@@ -17,6 +19,8 @@ World and Simple modes use the same rules. An open issue or pull request shows t
 Structured GitHub Actions assignments take precedence. If an assignment is missing, the map uses the last explicit entry for the current phase only if the checkpoint matches the issue, run, and attempt and the comment was created at or after the attempt started. A marker without an attempt only matches the first attempt. Progress from a reused comment or a comment with no known creation time is used only as participation history.
 
 The party is displayed in GitHub, developer, reviewer order. During review, only the reviewer is active and the developer remains visible at rest. During a review retry, confirmed development from an earlier bot run tied to the same work PR keeps the developer visible at rest on both the issue and the PR. While waiting for CI or after the run ends, developers and reviewers are shown only as participants. The GitHub character moves and shows the CI status while CI is running on the linked pull request’s current HEAD. On an open issue with active development work, the GitHub character also moves when the development run is `in_progress` but neither Codex nor Claude is confirmed active. The issue marker’s accessible name and the issue dialog show that automation is running. Once an AI is confirmed active, that character moves instead, without suppressing concurrent CI. Reduced motion uses ▶ instead of animation. The automation fallback is issue-only and does not activate queued, finished, skipped, or human-attention runs. Otherwise, the GitHub character stays at rest when participation was recorded. CI for an older HEAD counts only as history. An open issue that has passed CI and is ready to merge shows CI success.
+
+Both modes use the same [status badges](world-map.md#작업과-모험가): pause for waiting, a magnifying glass for preview approval, a question mark for human action, and a dashed circle for an unverified status. The unverified badge is reserved for failed lookups or insufficient data and is not yet shown in live reports. Badges never animate. Tooltips, marker accessible names, and detail dialogs use the phase label.
 
 ### Sub-issues in the issue dialog
 

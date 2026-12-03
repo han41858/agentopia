@@ -2136,6 +2136,7 @@ test('프리뷰 승인 대기는 이슈와 PR에 돋보기와 프리뷰 링크�
     const badge = button.locator('svg[data-status="preview"]');
     await expect(badge).toBeVisible();
     await expect(badge).toHaveClass(/lucide-search/);
+    await expect(badge).toHaveAttribute('data-glyph', 'preview');
     await expect(button).toHaveAttribute('title', new RegExp(label));
     await expect(button).toHaveAccessibleName(new RegExp(label));
     await button.click();

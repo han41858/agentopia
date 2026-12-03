@@ -882,6 +882,8 @@ for (const viewport of ['desktop', 'mobile']) {
     if (viewport === 'mobile') {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
+    } else {
+      await page.setViewportSize({ width: 1280, height: 720 });
     }
     await openWorld(page);
     const kingdom = page.getByRole('region', { name: 'alpha' });
@@ -939,7 +941,10 @@ for (const viewport of ['desktop', 'mobile']) {
                         },
                       ]
                     : adventurers,
-                issueRecoveryBadge: recovery,
+                issueRecoveryBadge:
+                  kind === 'waiting'
+                    ? { ...recovery, stageLabel: '리뷰 대기' }
+                    : recovery,
               };
             if (quest.number === 4)
               return {
@@ -991,7 +996,14 @@ for (const viewport of ['desktop', 'mobile']) {
                 ...pull,
                 stage: 'attention',
                 adventurers,
-                recoveryBadge: stopped,
+                recoveryBadge: { ...stopped, stageLabel: '충돌 해결 필요' },
+              };
+            if (pull.number === 13)
+              return {
+                ...pull,
+                stage: 'failed',
+                adventurers,
+                recoveryBadge: { kind: 'failed' },
               };
             return pull;
           }),
@@ -1010,23 +1022,59 @@ for (const viewport of ['desktop', 'mobile']) {
         'data-display-mode',
         mode,
       );
-      for (const [name, kind, status, description, icon] of [
-        ['이슈 #1', 'monster', 'waiting', /재시도 대기 · 1\/1회/, /pause/],
-        ['이슈 #2', 'monster', 'unverified', /확인 중/, /circle-dashed/],
+      const badgeBackgrounds = {
+        pause: 'rgb(70, 55, 30)',
+        intervention: 'rgb(85, 53, 99)',
+        unverified: 'rgb(61, 70, 86)',
+      };
+      for (const [name, kind, status, description, icon, glyph] of [
+        [
+          '이슈 #1',
+          'monster',
+          'waiting',
+          /리뷰 대기 · 1\/1회/,
+          /pause/,
+          'pause',
+        ],
+        [
+          '이슈 #2',
+          'monster',
+          'unverified',
+          /확인 중/,
+          /circle-dashed/,
+          'unverified',
+        ],
         [
           '이슈 #4',
           'monster',
           'stopped',
           /사람 확인 필요 · 편집 충돌 확인/,
           /circle-(help|question-mark)/,
+          'intervention',
         ],
-        ['PR #11', 'facility', 'waiting', /재시도 대기 · 1\/1회/, /pause/],
+        [
+          'PR #11',
+          'facility',
+          'waiting',
+          /재시도 대기 · 1\/1회/,
+          /pause/,
+          'pause',
+        ],
         [
           'PR #12',
           'facility',
           'stopped',
-          /사람 확인 필요 · 편집 충돌 확인/,
+          /충돌 해결 필요 · 편집 충돌 확인/,
           /circle-(help|question-mark)/,
+          'intervention',
+        ],
+        [
+          'PR #13',
+          'facility',
+          'failed',
+          /사람 확인 필요/,
+          /circle-(help|question-mark)/,
+          'intervention',
         ],
       ] as const) {
         const marker = page.getByRole('button', {
@@ -1048,7 +1096,15 @@ for (const viewport of ['desktop', 'mobile']) {
               kind === 'monster' ? '.monster-glyph' : '.facility-sprite',
             );
         await expect(badge).toHaveClass(icon);
-        await expect(badge).toHaveAttribute('data-status', status);
+        await expect(badge).toHaveAttribute(
+          'data-status',
+          status === 'failed' ? 'stopped' : status,
+        );
+        await expect(badge).toHaveAttribute('data-glyph', glyph);
+        await expect(badge).toHaveCSS(
+          'background-color',
+          badgeBackgrounds[glyph],
+        );
         await expect(badge).toHaveCSS('animation-name', 'none');
         const artBox = (await anchor.boundingBox())!;
         const glyphBox = (await badge.boundingBox())!;
@@ -1059,9 +1115,18 @@ for (const viewport of ['desktop', 'mobile']) {
           artBox.x + artBox.width / 2,
         );
       }
+      await kingdom.getByRole('button', { name: /^이슈 #1 · / }).click();
+      const issueDetail = page.getByRole('dialog', { name: '이슈 #1' });
+      await expect(
+        issueDetail.getByText('리뷰 대기', { exact: true }),
+      ).toBeVisible();
+      await issueDetail.getByRole('button', { name: '닫기' }).click();
+
       await kingdom.locator('[data-road-pr="12"] .facility-marker').click();
       const detail = page.getByRole('dialog', { name: 'PR #12' });
-      await expect(detail.getByText('사람 확인 필요')).toBeVisible();
+      await expect(
+        detail.getByText('충돌 해결 필요', { exact: true }),
+      ).toBeVisible();
       await expect(detail.getByText('편집 충돌 확인')).toBeVisible();
       await detail.getByRole('button', { name: '닫기' }).click();
 

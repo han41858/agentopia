@@ -160,6 +160,7 @@ function RecoveryGlyph({
       <Icon
         className={className}
         data-status={badge.kind === 'failed' ? 'stopped' : badge.kind}
+        data-glyph={glyphKind}
         size={14}
         aria-hidden="true"
       />
