@@ -3043,7 +3043,39 @@ test('preview approval requires the current head, successful check and trusted r
       .recoveryBadge,
     { kind: 'preview', previewUrl },
   );
+  const followUp = run(2, {
+    id: 200,
+    name: 'AI development CI follow-up',
+    display_title: 'AI development CI follow-up',
+    path: '.github/workflows/ai-development-ci-followup.yml',
+    event: 'workflow_run',
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const followUpCheckpoint = comment(2, 'awaiting_preview', {
+    pull: pull.number,
+    runId: followUp.id,
+  });
+  const resumed = quest([followUpCheckpoint, notice], [completed, followUp]);
+  assert.deepEqual(resumed.issueRecoveryBadge, { kind: 'preview', previewUrl });
+  assert.deepEqual(
+    makeForges(commitTrail, [pull], [completed, followUp], links, [resumed])[0]
+      .recoveryBadge,
+    { kind: 'preview', previewUrl },
+  );
   for (const ignored of [
+    quest(
+      [followUpCheckpoint, notice],
+      [completed, { ...followUp, path: '.github/workflows/other.yml' }],
+    ),
+    quest(
+      [followUpCheckpoint, notice],
+      [
+        completed,
+        followUp,
+        { ...followUp, run_attempt: 2, status: 'queued', conclusion: null },
+      ],
+    ),
     quest([checkpoint]),
     quest([checkpoint, { ...notice, user: { login: 'contributor' } }]),
     quest([
