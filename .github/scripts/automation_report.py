@@ -69,7 +69,10 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
             unreadable_runs += len(observed)
             continue
         body = comment["body"] if comment else ""
-        journal_events.update(event_counts(body))
+        events = event_counts(body)
+        if untyped := events.pop("other", 0):
+            events["untyped_legacy"] += untyped
+        journal_events.update(events)
         recorded_runs = {
             int(value) for value in re.findall(
                 r"^### \d+차 실행[^\n]*?/actions/runs/(\d+)(?:/attempts/\d+)?\)",
@@ -95,7 +98,12 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
 
         if issue.get("state") == "closed" and issue.get("state_reason") == "completed":
             outcome = ((state or {}).get("outcome") or {}).get("result")
-            issue_results[outcome if outcome in OUTCOMES else "unclassified"] += 1
+            if outcome in OUTCOMES:
+                issue_results[outcome] += 1
+            elif state and state.get("status") in {"needs_human", "failed"}:
+                issue_results["completed_after_recorded_stop"] += 1
+            else:
+                issue_results["unclassified"] += 1
         elif issue.get("state") == "closed":
             issue_results["closed_other"] += 1
         elif state and state.get("status") in {"needs_human", "failed"}:

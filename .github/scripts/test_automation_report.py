@@ -46,6 +46,19 @@ class AutomationReportTest(unittest.TestCase):
         self.assertEqual(report["current_blockers"][0]["reason_code"], "read_budget")
         self.assertEqual(report["lifetime_journal_events_for_cohort"], {"manual_resume": 2})
 
+    def test_reports_completion_after_a_stop_without_claiming_a_verified_manual_merge(self):
+        report = report_snapshot(
+            [run(10, 1)],
+            lambda _: {"state": "closed", "state_reason": "completed"},
+            lambda _: ({"body": "<!-- event:123456789012345678901234 -->"},
+                       {"runId": 10, "status": "needs_human"}),
+            lambda _: self.fail("recorded runs need no jobs lookup"),
+        )
+        self.assertEqual(report["issues"]["current_outcomes"],
+                         {"completed_after_recorded_stop": 1})
+        self.assertEqual(report["lifetime_journal_events_for_cohort"],
+                         {"untyped_legacy": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
