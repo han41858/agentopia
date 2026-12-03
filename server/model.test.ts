@@ -1778,6 +1778,132 @@ test('a separate successful run does not clear a failed checkpoint before recove
   assert.equal(resumed.reason, undefined);
 });
 
+test('Money Flow #228 shows the running attempt and keeps the competing failure only in Actions history', () => {
+  const region = repositoryRegion('han41858/money-flow');
+  const issueUrl = `https://github.com/${region.slug}/issues/228`;
+  const actions = `https://github.com/${region.slug}/actions/runs`;
+  const failed = run(228, {
+    id: 47023950678,
+    status: 'completed',
+    conclusion: 'failure',
+    html_url: `${actions}/47023950678`,
+    run_started_at: '2026-11-19T11:58:00+09:00',
+  });
+  const active = run(228, {
+    id: 47022564502,
+    html_url: `${actions}/47022564502`,
+    run_started_at: '2026-11-19T12:04:00+09:00',
+  });
+  const failure = comment(
+    228,
+    'failed',
+    { runId: failed.id, reason: 'Earlier development failure' },
+    'money-flow',
+  );
+  const checkpoint = (attempt: number) =>
+    comment(228, 'developing', { runId: active.id, attempt }, 'money-flow');
+  const observe = (runs: Run[], comments: Comment[] = [], stopped = false) =>
+    makeQuests(
+      region,
+      [
+        {
+          ...issue(228),
+          html_url: issueUrl,
+          labels: stopped ? [{ name: 'ai:stop' }] : [],
+        },
+      ],
+      [],
+      runs,
+      comments,
+      new Map(),
+      [],
+    )[0];
+
+  for (const quest of [
+    observe([failed, active]),
+    observe([active, failed], [failure, checkpoint(2)]),
+  ]) {
+    assert.equal(quest.stage, 'developing');
+    assert.equal(quest.workActive, true);
+    assert.equal(quest.evidence?.url, active.html_url);
+    assert.equal(quest.evidence?.status, 'in_progress');
+    assert.equal(quest.reason, undefined);
+    assert.equal(quest.detail, undefined);
+    assert.equal(quest.issueRecoveryBadge, undefined);
+    assert.equal(quest.automationStatus, undefined);
+    assert.deepEqual(quest.adventurers, []);
+    assert.deepEqual(
+      quest.runs.map(({ status, url }) => [status, url]),
+      [
+        ['in_progress', active.html_url],
+        ['failure', failed.html_url],
+      ],
+    );
+  }
+
+  const assigned = observe([failed, active], [failure, checkpoint(1)]);
+  assert.deepEqual(assigned.adventurers, [
+    { agent: 'claude', roles: ['develop'], active: 'develop' },
+  ]);
+  const reason = '현재 실행에 사람 확인이 필요합니다.';
+  const needsHuman = comment(
+    228,
+    'needs_human',
+    { runId: active.id, reason },
+    'money-flow',
+  );
+  const intervention = observe([failed, active], [failure, needsHuman]);
+  assert.equal(intervention.stage, 'attention');
+  assert.deepEqual(intervention.issueRecoveryBadge, {
+    kind: 'stopped',
+    reason,
+  });
+
+  const stopped = observe([failed, active], [], true);
+  assert.equal(stopped.stage, 'attention');
+  assert.equal(stopped.evidence?.status, 'ai:stop');
+  assert.equal(stopped.issueRecoveryBadge?.kind, 'stopped');
+  assert.equal(observe([failed], [failure]).issueRecoveryBadge?.kind, 'failed');
+});
+
+test('active issue runs use actual start time and a stable ID tie-break after filtering attempts', () => {
+  const earlier = run(95, {
+    id: 202,
+    html_url: 'https://github.com/han41858/commit-trail/actions/runs/202',
+    run_started_at: '2026-11-19T10:00:00Z',
+  });
+  const later = run(95, {
+    id: 201,
+    html_url: 'https://github.com/han41858/commit-trail/actions/runs/201',
+    run_started_at: '2026-11-19T10:06:00Z',
+  });
+  const selectedUrl = (runs: Run[]) =>
+    makeQuests(commitTrail, [issue(95)], [], runs, [], new Map(), [])[0]
+      .evidence?.url;
+
+  assert.equal(selectedUrl([earlier, later]), later.html_url);
+  assert.equal(
+    selectedUrl([later, { ...earlier, run_started_at: null }]),
+    later.html_url,
+  );
+  for (const start of [later.run_started_at, null]) {
+    const tied = [earlier, later].map((run) => ({
+      ...run,
+      run_started_at: start,
+    }));
+    assert.equal(selectedUrl(tied), earlier.html_url);
+    assert.equal(selectedUrl(tied.reverse()), earlier.html_url);
+  }
+
+  const queuedRetry: Run = {
+    ...later,
+    run_attempt: 2,
+    status: 'queued',
+    run_started_at: null,
+  };
+  assert.equal(selectedUrl([later, earlier, queuedRetry]), earlier.html_url);
+});
+
 test('a pending parallel trigger does not hide the current checkpoint or its Markdown role', () => {
   const started = run(95, { id: 45580857762, run_started_at: stamp });
   const pending = run(95, {
@@ -1828,7 +1954,7 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
   assert.equal(explicitRole.stage, 'developing');
   assert.deepEqual(explicitRole.pulls, []);
   assert.deepEqual(explicitRole.adventurers, [activeCodex]);
-  assert.equal(observe(siblings).stage, 'queued');
+  assert.equal(observe(siblings).stage, 'developing');
 
   // Keep earlier participants idle in both progress formats, even when the
   // pending run has its own checkpoint.
@@ -1849,7 +1975,8 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
     run_attempt: 2,
     run_started_at: '2026-11-19T10:03:00Z',
   };
-  assert.equal(observe([pending, retry], markdown).stage, 'queued');
+  assert.equal(observe([pending, retry], markdown).stage, 'developing');
+  assert.deepEqual(observe([pending, retry], markdown).adventurers, []);
   assert.deepEqual(observe([retry], markdown).adventurers, []);
   for (const unverified of [
     { ...markdown, user: { login: 'guest' } },
