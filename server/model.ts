@@ -116,6 +116,7 @@ export type Quest = {
   victory?: boolean;
   adventurers?: Adventurer[];
   issueLeader?: 'active' | 'resting';
+  issueAutomationRun?: Source & { label: string };
   workActive?: boolean;
   automationPulls?: number[];
   issueCIStatus?: 'waiting' | 'running' | 'passed' | 'finished';
@@ -1302,12 +1303,6 @@ export function makeQuests(
             : ci.conclusion === 'success'
               ? 'passed'
               : 'finished';
-    const issueLeader =
-      issue.state !== 'open' || !actionsParticipated
-        ? undefined
-        : pull?.state === 'open' && ci?.status === 'in_progress'
-          ? 'active'
-          : 'resting';
     const addAdventurer = (
       agent: Agent,
       role: AdventurerRole,
@@ -1425,6 +1420,36 @@ export function makeQuests(
       reviews: activity.reviews,
     };
 
+    const workActive =
+      (automationRunning &&
+        ['developing', 'reviewing', 'revising', 'merging'].includes(stage)) ||
+      undefined;
+    const visibleAdventurers =
+      automationRunning &&
+      (!record ||
+        ((stage === 'developing' || stage === 'revising') &&
+          !assignedDeveloper) ||
+        (stage === 'reviewing' && !assignedReviewer))
+        ? [...adventurers.values()].filter(({ agent }) =>
+            earlierDevelopers.includes(agent),
+          )
+        : [...adventurers.values()];
+    const issueAutomationRun =
+      workActive &&
+      run &&
+      !issueStop &&
+      issueCIStatus !== 'running' &&
+      !visibleAdventurers.some(({ active, fallen }) => active && !fallen)
+        ? { ...runSource(run), label: '자동화 실행 중' }
+        : undefined;
+    const issueLeader =
+      issue.state !== 'open' || !actionsParticipated
+        ? undefined
+        : (pull?.state === 'open' && issueCIStatus === 'running') ||
+            issueAutomationRun
+          ? 'active'
+          : 'resting';
+
     const quest: Quest = {
       number: issue.number,
       title: issue.title,
@@ -1452,23 +1477,12 @@ export function makeQuests(
       issueRecoveryBadge: issueStop
         ? { ...issueStop, reason: issueStop.reason || reason }
         : (recoveryBadge ?? queuedBadge),
-      workActive:
-        (automationRunning &&
-          ['developing', 'reviewing', 'revising', 'merging'].includes(stage)) ||
-        undefined,
+      workActive,
       issueLeader,
+      issueAutomationRun,
       automationPulls: automationPulls.length ? automationPulls : undefined,
       issueCIStatus,
-      adventurers:
-        automationRunning &&
-        (!record ||
-          ((stage === 'developing' || stage === 'revising') &&
-            !assignedDeveloper) ||
-          (stage === 'reviewing' && !assignedReviewer))
-          ? [...adventurers.values()].filter(({ agent }) =>
-              earlierDevelopers.includes(agent),
-            )
-          : [...adventurers.values()],
+      adventurers: visibleAdventurers,
       activities,
       activity,
       issueComments: issue.comments,

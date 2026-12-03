@@ -293,11 +293,76 @@ test.describe('왕국 기본 표시', () => {
       await expect(leader).toBeVisible();
       await expect(party.locator('.adventurer-glyph')).toHaveCount(0);
 
-      quest = {
+      const runUrl = `https://github.com/${alpha}/actions/runs/104`;
+      const unassigned: Quest = {
         ...quest,
+        workActive: true,
+        issueLeader: 'active',
+        issueAutomationRun: {
+          title: 'AI development',
+          url: runUrl,
+          status: 'in_progress',
+          label: '자동화 실행 중',
+        },
+        automationStatus: undefined,
+      };
+      const assigned: Quest = {
+        ...unassigned,
+        issueLeader: 'resting',
+        issueAutomationRun: undefined,
         adventurers: [{ ...developers, active: 'develop' }],
       };
-      await page.reload();
+      const initialViewport = page.viewportSize();
+      const runningGlyph = marker.locator('.marker-running');
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        quest = unassigned;
+        await page.reload();
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        await expect(marker).toHaveAccessibleName(/GitHub · 자동화 실행 중/);
+        await expect(marker).not.toHaveAccessibleName(/CI 실행 중/);
+        await expect(activeLeader).toBeVisible();
+        await expect(moving).toHaveCount(0);
+
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await expect(runningGlyph).toBeHidden();
+        await expect
+          .poll(() =>
+            activeLeader.evaluate((leader) =>
+              [leader, ...leader.querySelectorAll('*')].some(
+                (element) => getComputedStyle(element).animationName !== 'none',
+              ),
+            ),
+          )
+          .toBe(true);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect(runningGlyph).toBeVisible();
+
+        await marker.click();
+        const dialog = page.getByRole('dialog', {
+          name: '이슈 #4',
+          exact: true,
+        });
+        const statusLink = dialog.getByRole('link', { name: /자동화 실행 중/ });
+        await expect(statusLink).toHaveText('자동화 실행 중');
+        await expect(statusLink).toHaveAttribute('href', runUrl);
+        await dialog.getByRole('button', { name: '닫기' }).click();
+
+        quest = assigned;
+        await page.reload();
+        await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
+        await expect(marker).not.toHaveAccessibleName(/자동화 실행 중/);
+        await expect(activeLeader).toHaveCount(0);
+        await expect(leader).toBeVisible();
+        await expect(runningGlyph).toBeVisible();
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await expect(runningGlyph).toBeHidden();
+      }
+      if (initialViewport) await page.setViewportSize(initialViewport);
+      quest = { ...assigned, workActive: undefined };
       await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
       await expect(moving).toHaveCount(1);
       await expect(moving).toHaveClass(/codex active develop/);
