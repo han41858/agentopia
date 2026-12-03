@@ -827,3 +827,9 @@
     animation: forge-test 1.6s ease-in-out infinite !important;
   }
 }
+
+@media (max-width: 340px) {
+  .header-tools {
+    --header-tool-gap: 0.5px;
+  }
+}

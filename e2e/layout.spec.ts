@@ -3135,7 +3135,10 @@ for (const width of [1280, 390, 320]) {
             Math.round(centerY),
           );
           await expect(controls).toBeVisible();
-          await page.touchscreen.tap(1, Math.round(centerY));
+          await page.touchscreen.tap(
+            1,
+            Math.round(row[0].y + row[0].height + 8),
+          );
           await expect(controls).toBeHidden();
           await expect(usageValue).toBeHidden();
           expect(await boxes(open)).toEqual([collapsedHit]);

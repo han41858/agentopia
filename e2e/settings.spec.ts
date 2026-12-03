@@ -416,6 +416,7 @@ test('왕국 순서는 드래그로 미리 보고 적용한 뒤에만 저장한�
   await page.getByRole('button', { name: '상단 도구 열기' }).click();
   await trigger.click();
   await expect(apply).toBeDisabled();
+  await expect(cards.first().locator('svg')).toHaveCount(1);
   const first = (await cards.nth(0).boundingBox())!;
   const second = (await cards.nth(1).boundingBox())!;
   await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
@@ -441,6 +442,16 @@ test('왕국 순서는 드래그로 미리 보고 적용한 뒤에만 저장한�
   await expect(dialog).toBeHidden();
   await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
   expect(github.calls).toHaveLength(initialCalls);
+  const kingdoms = page.locator('.kingdom-region');
+  await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+
+  await page.getByRole('button', { name: '상단 도구 열기' }).click();
+  await page.getByRole('button', { name: '간단 모드' }).click();
+  await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+  await trigger.click();
+  await expect(cards.first().locator('img')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 
   await page.reload();
   await settled(page);

@@ -177,6 +177,7 @@ svg {
 }
 .add-repository-button,
 .ticket-button,
+.kingdom-order-button,
 .refresh-button,
 .header-bookmark {
   width: var(--header-button-size);
@@ -184,7 +185,8 @@ svg {
   padding: 0;
 }
 .add-repository-button,
-.ticket-button {
+.ticket-button,
+.kingdom-order-button {
   justify-content: center;
 }
 .ticket-button[data-tone='checking'] {
