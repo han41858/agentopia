@@ -15,7 +15,6 @@ export type Path = {
   merged?: boolean;
   guide?: boolean;
   d: string;
-  detour?: string;
 };
 export type Layout = {
   width: number;
@@ -55,163 +54,6 @@ function curvePath([start, first, second, end]: Curve) {
 
 function roadPath(start: Point, destination: Point) {
   return curvePath(roadCurve(start, destination));
-}
-
-const interpolate = (a: Position, b: Position, t: number): Position => ({
-  x: a.x + (b.x - a.x) * t,
-  y: a.y + (b.y - a.y) * t,
-});
-
-const distance = (a: Position, b: Position) => Math.hypot(a.x - b.x, a.y - b.y);
-
-const padded = ({ x, y, width, height }: Rect, padding: number): Rect => ({
-  x: x - padding,
-  y: y - padding,
-  width: width + 2 * padding,
-  height: height + 2 * padding,
-});
-
-// Subdivide only where the cubic's control bounds overlap the marker.
-function curveHits(curve: Curve, rect: Rect, depth = 0): boolean {
-  const xs = curve.map(({ x }) => x);
-  const ys = curve.map(({ y }) => y);
-  const left = Math.min(...xs);
-  const right = Math.max(...xs);
-  const top = Math.min(...ys);
-  const bottom = Math.max(...ys);
-  if (
-    right < rect.x ||
-    left > rect.x + rect.width ||
-    bottom < rect.y ||
-    top > rect.y + rect.height
-  )
-    return false;
-  if (depth === 12 || Math.max(right - left, bottom - top) < 0.5) return true;
-  const [a, b, c, d] = curve;
-  const ab = interpolate(a, b, 0.5);
-  const bc = interpolate(b, c, 0.5);
-  const cd = interpolate(c, d, 0.5);
-  const leftHandle = interpolate(ab, bc, 0.5);
-  const rightHandle = interpolate(bc, cd, 0.5);
-  const middle = interpolate(leftHandle, rightHandle, 0.5);
-  return (
-    curveHits([a, ab, leftHandle, middle], rect, depth + 1) ||
-    curveHits([middle, rightHandle, cd, d], rect, depth + 1)
-  );
-}
-
-// A segment may follow a padded edge, but must not enter its interior.
-function segmentHits(a: Position, b: Position, rect: Rect) {
-  let enter = 0;
-  let leave = 1;
-  for (const axis of ['x', 'y'] as const) {
-    const low = rect[axis];
-    const high = low + (axis === 'x' ? rect.width : rect.height);
-    const delta = b[axis] - a[axis];
-    if (delta === 0) {
-      if (a[axis] <= low || a[axis] >= high) return false;
-    } else {
-      const first = (low - a[axis]) / delta;
-      const last = (high - a[axis]) / delta;
-      enter = Math.max(enter, Math.min(first, last));
-      leave = Math.min(leave, Math.max(first, last));
-      if (enter >= leave) return false;
-    }
-  }
-  return true;
-}
-
-function routeAround(
-  start: Position,
-  end: Position,
-  obstacles: Rect[],
-  bounds: Pick<Rect, 'width' | 'height'>,
-  radius: number,
-) {
-  const corners = obstacles.flatMap(({ x, y, width, height }) => [
-    { x, y },
-    { x: x + width, y },
-    { x, y: y + height },
-    { x: x + width, y: y + height },
-  ]);
-  const points = [
-    start,
-    end,
-    ...corners.filter(
-      ({ x, y }) =>
-        x >= 2 && y >= 2 && x <= bounds.width - 2 && y <= bounds.height - 2,
-    ),
-  ];
-  // Find the shortest visible route through the padded corners.
-  const costs = points.map(() => Infinity);
-  const previous = points.map(() => -1);
-  const settled = new Set<number>();
-  costs[0] = 0;
-  while (true) {
-    let current = -1;
-    let best = Infinity;
-    for (const [index, cost] of costs.entries()) {
-      if (cost < best && !settled.has(index)) {
-        current = index;
-        best = cost;
-      }
-    }
-    if (current < 0) return;
-    if (current === 1) break;
-    settled.add(current);
-    const a = points[current];
-    for (const [index, b] of points.entries()) {
-      if (settled.has(index)) continue;
-      const cost = best + distance(a, b);
-      if (cost >= costs[index] || obstacles.some((r) => segmentHits(a, b, r)))
-        continue;
-      costs[index] = cost;
-      previous[index] = current;
-    }
-  }
-
-  const route: Position[] = [];
-  for (let index = 1; index >= 0; index = previous[index])
-    route.push(points[index]);
-  route.reverse();
-  let d = `M${coordinates(start)}`;
-  for (let index = 1; index < route.length - 1; index++) {
-    const corner = route[index];
-    const before = route[index - 1];
-    const after = route[index + 1];
-    const incoming = distance(corner, before);
-    const outgoing = distance(corner, after);
-    if (!incoming || !outgoing) continue;
-    const trim = Math.min(radius, incoming / 2, outgoing / 2);
-    const entry = interpolate(corner, before, trim / incoming);
-    const exit = interpolate(corner, after, trim / outgoing);
-    d += ` L${coordinates(entry)} Q${coordinates(corner)} ${coordinates(exit)}`;
-  }
-  return `${d} L${coordinates(end)}`;
-}
-
-function issueDetour(
-  curve: Curve,
-  markers: Rect[],
-  bounds: Pick<Rect, 'width' | 'height'>,
-) {
-  // The mask extends 1px past the marker and the active stroke adds 1.75px.
-  const clearance = 3;
-  const blockers = markers.map((marker) => padded(marker, clearance));
-  if (!blockers.some((marker) => curveHits(curve, marker))) return;
-  for (const radius of [5, 1]) {
-    const route = routeAround(
-      curve[0],
-      curve[3],
-      blockers.map((marker) => padded(marker, radius)),
-      bounds,
-      radius,
-    );
-    if (route) return route;
-  }
-  // Extra room for rounding can close a narrow gap or cover an anchor.
-  // Search without it; trimming by at most 0.125px leaves the stroke clear.
-  return routeAround(curve[0], curve[3], blockers, bounds, 0.125);
 }
 
 // Reads marker positions inside one kingdom and returns the road geometry.
@@ -313,21 +155,18 @@ export function measureRoadLayout(
         });
     }
   }
-  const issueMarkers = [
-    ...area.querySelectorAll<HTMLElement>('[data-road-issue]'),
-  ].map((node) => ({
-    issue: Number(node.dataset.roadIssue),
-    rect: box(node),
-  }));
   const issues = new Map(
-    issueMarkers.map(({ issue, rect }) => [
-      issue,
-      {
-        x: rect.x + rect.width / 2,
-        top: rect.y,
-        bottom: rect.y + rect.height,
-      },
-    ]),
+    [...area.querySelectorAll<HTMLElement>('[data-road-issue]')].map((node) => {
+      const rect = box(node);
+      return [
+        Number(node.dataset.roadIssue),
+        {
+          x: rect.x + rect.width / 2,
+          top: rect.y,
+          bottom: rect.y + rect.height,
+        },
+      ];
+    }),
   );
   const pullBranches = new Map(
     roads.flatMap((road) =>
@@ -351,19 +190,13 @@ export function measureRoadLayout(
       const index = issueRanks.get(issue)!;
       const secondary = index < lastIndex;
       if (!secondary) lastIndex = index;
-      const curve = roadCurve(start, issues.get(issue)!);
-      const markers = issueMarkers
-        .filter((marker) => marker.issue !== issue)
-        .map(({ rect }) => rect)
-        .filter(({ width, height }) => width > 0 && height > 0);
       paths.push({
         key: `pr-${pull}-issue-${issue}`,
         from: pullBranches.get(pull) ?? '',
         pull,
         issue,
         secondary,
-        d: curvePath(curve),
-        detour: issueDetour(curve, markers, bounds),
+        d: roadPath(start, issues.get(issue)!),
       });
     }
   }
