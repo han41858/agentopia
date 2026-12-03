@@ -1,5 +1,5 @@
-name: AI development
-run-name: 'AI development for Issue #${{ github.event.issue.number || inputs.issue }}'
+name: AI 자동 개발
+run-name: 'AI 자동 개발 · 이슈 #${{ github.event.issue.number || inputs.issue }}'
 
 on:
   issues:
@@ -49,7 +49,7 @@ permissions: {}
 
 jobs:
   develop:
-    name: 개발 및 리뷰
+    name: 개발·리뷰
     if: >-
       github.repository == 'han41858/agentopia' &&
       github.ref == 'refs/heads/dev' &&
@@ -75,14 +75,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check sequential development reservation
+      - name: 순차 개발 예약 확인
         id: sequence
         run: python3 .github/scripts/sequential_development.py --gate
         env:
           GH_TOKEN: ${{ github.token }}
           AI_ISSUE: ${{ github.event.issue.number || inputs.issue }}
       - if: steps.sequence.outputs.allowed == 'true'
-        name: Verify the AI environment branch policy
+        name: AI 실행 환경의 브랜치 정책 확인
         run: bash .github/scripts/check-ai-environment.sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,7 +93,7 @@ jobs:
       - if: steps.sequence.outputs.allowed == 'true'
         run: npm ci --ignore-scripts
       - if: steps.sequence.outputs.allowed == 'true'
-        name: Develop and review a draft PR
+        name: 초안 PR 개발 및 리뷰
         id: review
         run: node .github/scripts/ai-development/run.mjs
         env:
@@ -105,7 +105,7 @@ jobs:
           AI_SEQUENTIAL_PARENT: ${{ steps.sequence.outputs.parent }}
           AI_CODEX_MODEL: ${{ vars.AI_CODEX_MODEL }}
           AI_CLAUDE_MODEL: ${{ vars.AI_CLAUDE_MODEL }}
-      - name: Sync PR progress from the latest issue journal
+      - name: 최신 이슈 진행 기록을 PR에 동기화
         if: ${{ !cancelled() && steps.review.outcome != 'skipped' }}
         continue-on-error: true
         run: python3 .github/scripts/progress-sync.py
@@ -132,6 +132,7 @@ jobs:
       review_run: ${{ format('{0}', github.run_id) }}
 
   report-completion-failure:
+    name: 완료 단계 실패 기록
     needs: complete
     if: failure() && needs.complete.result == 'failure'
     runs-on: ubuntu-latest
@@ -161,6 +162,7 @@ jobs:
           AI_ISSUE: ${{ github.event.issue.number || inputs.issue }}
 
   notify-sequence:
+    name: 순차 개발 상위 이슈 재평가
     needs: [develop, complete]
     if: >-
       !cancelled() && needs.develop.outputs.sequence_parent != '' &&

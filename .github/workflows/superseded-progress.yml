@@ -1,4 +1,5 @@
-name: 이슈 종료·재오픈 기록
+name: 이슈 상태 동기화
+run-name: ${{ github.event.pull_request.number && format('이슈 상태 동기화 · PR #{0}', github.event.pull_request.number) || format('이슈 상태 동기화 · 이슈 #{0}', github.event.issue.number) }}
 on:
   issues:
     types: [closed, reopened, edited]
@@ -9,6 +10,7 @@ on:
 permissions: {}
 jobs:
   target:
+    name: 동기화 대상 이슈 확인
     if: >-
       github.repository == 'han41858/agentopia' &&
       ((github.event_name == 'issues' && github.ref == 'refs/heads/dev' &&
@@ -42,6 +44,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AI_PULL: ${{ github.event.pull_request.number }}
   journal:
+    name: 이슈·PR 진행 기록 동기화
     needs: target
     if: needs.target.outputs.issue != ''
     concurrency:
@@ -66,7 +69,7 @@ jobs:
           AI_PULL: ${{ github.event.pull_request.number }}
           AI_CLOSURE: '1'
       - if: github.event_name == 'pull_request'
-        name: Reconcile sequential parent after merge
+        name: PR 머지 후 순차 상위 이슈 재평가
         run: python3 .github/scripts/sequential_development.py --notify-parent
         env:
           GH_TOKEN: ${{ github.token }}

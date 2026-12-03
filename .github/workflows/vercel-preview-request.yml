@@ -1,4 +1,5 @@
-name: Vercel preview request
+name: Vercel 프리뷰 요청
+run-name: 'Vercel 프리뷰 요청 · PR #${{ github.event.pull_request.number }}'
 
 on:
   pull_request:
@@ -8,6 +9,7 @@ permissions: {}
 
 jobs:
   request:
+    name: 프리뷰 요청 조건 확인
     if: >-
       (github.event.action != 'labeled' || github.event.label.name == 'preview') &&
       github.event.pull_request.head.repo.full_name == github.repository &&

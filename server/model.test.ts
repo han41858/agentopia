@@ -1043,6 +1043,21 @@ test('a failed completion job preserves approval only for the same attempt and P
   assert.equal(stage('in_progress', null, sha, 2), 'failed');
 });
 
+test('localized Agentopia runs and historical English titles preserve issue association', () => {
+  for (const display_title of [
+    'AI 자동 개발 · 이슈 #2',
+    'AI development for Issue #2',
+    'AI development · refresh · Issue #2',
+  ]) {
+    const development = run(2, { display_title });
+    assert.equal(runIssue(development), 2);
+    assert.equal(
+      runIssue({ ...development, path: '.github/workflows/other.yml' }),
+      undefined,
+    );
+  }
+});
+
 test('completion runs and transition badges follow the current work PR', () => {
   const links = new Map();
   const ready = comment(2, 'ready', { pullNumber: pull.number });
@@ -1078,6 +1093,16 @@ test('completion runs and transition badges follow the current work PR', () => {
     active.facility.adventurers?.some(({ active }) => active),
     false,
   );
+  const localized = observe([
+    development,
+    {
+      ...completion,
+      name: 'AI 개발 머지 및 종료',
+      display_title: 'AI 개발 머지 및 종료 · 이슈 #2',
+    },
+  ]);
+  assert.equal(localized.quest.issueAutomationRun?.label, '완료 단계 실행 중');
+  assert.equal(localized.facility.automationActive, true);
   const failed = { ...completion, status: 'completed', conclusion: 'failure' };
   const stopped = observe([development, failed]);
   assert.equal(stopped.quest.issueRecoveryBadge?.stageLabel, '완료 단계 실패');

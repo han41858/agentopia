@@ -1,8 +1,9 @@
-name: Labeled Vercel preview
+name: Vercel 프리뷰 배포
+run-name: Vercel 프리뷰 배포
 
 on:
   workflow_run:
-    workflows: [Vercel preview request]
+    workflows: [Vercel 프리뷰 요청, Vercel preview request]
     types: [completed]
   issues:
     types: [labeled]
@@ -15,6 +16,7 @@ permissions:
 
 jobs:
   preview:
+    name: 대상 PR 프리뷰 배포 요청
     if: >-
       (github.event_name == 'issues' && github.event.label.name == 'preview') ||
       (github.event_name == 'workflow_run' &&
@@ -32,7 +34,7 @@ jobs:
         with:
           ref: refs/heads/${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Request previews for eligible PR heads
+      - name: 대상 PR 커밋의 프리뷰 요청
         env:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
