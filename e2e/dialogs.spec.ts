@@ -2097,3 +2097,44 @@ test.describe('상세 창', () => {
     );
   });
 });
+
+test('프리뷰 승인 대기는 이슈와 PR에 돋보기와 프리뷰 링크를 표시한다', async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await seedSettings(page, [alpha]);
+  const report = structuredClone(alphaReport);
+  const issue = report.quests.find(({ number }) => number === 1)!;
+  const pull = (report.forges ?? report.pullQuests)!.find(
+    ({ number }) => number === 11,
+  )!;
+  const previewUrl = 'https://alpha-preview.vercel.app';
+  issue.stage = 'idle';
+  issue.issueRecoveryBadge = { kind: 'preview', previewUrl };
+  pull.stage = 'idle';
+  pull.recoveryBadge = { kind: 'preview', previewUrl };
+
+  await page.route('**/api/github?**', async (route) => {
+    if (new URL(route.request().url()).searchParams.has('branches')) {
+      await route.fulfill({ json: report });
+    } else {
+      await route.fallback();
+    }
+  });
+  await page.goto('/');
+  await settled(page);
+
+  for (const marker of [/^이슈 #1 /, /PR #11/]) {
+    const button = page.getByRole('button', { name: marker }).first();
+    await expect(button.locator('svg[data-status="preview"]')).toBeVisible();
+    await button.click();
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByText('프리뷰 확인 필요', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole('link', { name: '프리뷰 열기' }),
+    ).toHaveAttribute('href', previewUrl);
+    await page.keyboard.press('Escape');
+  }
+});

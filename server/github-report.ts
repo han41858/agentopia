@@ -6,6 +6,7 @@ import { observeGitHub } from './github-query.ts';
 import {
   makeForges,
   makeQuests,
+  previewApprovalUrl,
   readState,
   runIssue,
   selectIssueAutomation,
@@ -308,6 +309,63 @@ export async function getReport(
         return state && state.issue === number && stateMatchesRun(state, run);
       });
     }),
+  );
+  // Only verify checks for a current manual approval notice. The REST lookup
+  // also works for public maps without a connected GitHub token.
+  const awaitingPreviews = new Map(
+    [...automation.values()].flatMap(({ record, run }) =>
+      record?.state.status === 'awaiting_preview' &&
+      record.state.pullNumber &&
+      run?.status === 'completed' &&
+      run.conclusion === 'success' &&
+      stateMatchesRun(record.state, run)
+        ? [[record.state.pullNumber, record.state.head] as const]
+        : [],
+    ),
+  );
+  await Promise.all(
+    pulls
+      .filter(
+        (pull) =>
+          pull.state === 'open' &&
+          pull.draft &&
+          /^[a-f0-9]{40}$/.test(pull.head.sha) &&
+          awaitingPreviews.get(pull.number) === pull.head.sha &&
+          comments.some((comment) => previewApprovalUrl(comment, pull, region)),
+      )
+      .slice(0, 4)
+      .map(async (pull) => {
+        const result = await optional(
+          'Vercel 프리뷰 검사',
+          get<{
+            check_runs: {
+              head_sha: string;
+              conclusion: string | null;
+              app?: { slug: string };
+            }[];
+          }>(
+            `/commits/${pull.head.sha}/check-runs?check_name=Vercel%20Preview&filter=latest&per_page=30`,
+            undefined,
+            45_000,
+          ),
+          undefined,
+        );
+        const checks = result?.check_runs.filter(
+          (check) =>
+            check.head_sha === pull.head.sha &&
+            check.app?.slug === 'github-actions',
+        );
+        if (
+          checks?.length &&
+          checks.every(({ conclusion }) => conclusion === 'success')
+        ) {
+          const prior = pullLinks.get(pull.number) ?? { issues: [] };
+          pullLinks.set(pull.number, {
+            ...prior,
+            previewReadyHead: pull.head.sha,
+          });
+        }
+      }),
   );
   // Current-work lookups do not need publication history until attribution.
   const [releasePage, tagResult] = await Promise.all([history, tagsTask]);

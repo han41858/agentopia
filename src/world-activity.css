@@ -833,3 +833,8 @@
     --header-tool-gap: 0.5px;
   }
 }
+
+:is(.monster-recovery, .facility-recovery)[data-status='preview'] {
+  color: #c9f4fa;
+  background: #254957;
+}
