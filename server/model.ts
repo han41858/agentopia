@@ -590,6 +590,26 @@ export function selectIssueAutomation(
         (b.state.attempt ?? 1) - (a.state.attempt ?? 1) ||
         Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at),
     );
+    // Run IDs reflect trigger order, not when work actually started.
+    const active = candidates
+      .filter(
+        (run) => run.status === 'in_progress' && run.conclusion !== 'skipped',
+      )
+      .map((run) => {
+        const start = Date.parse(run.run_started_at ?? '');
+        return { run, start: Number.isNaN(start) ? -Infinity : start };
+      })
+      .sort((a, b) =>
+        a.start === b.start ? b.run.id - a.run.id : b.start - a.start,
+      )[0]?.run;
+    if (active) {
+      entry.run = active;
+      entry.record = entry.records.find(({ state }) =>
+        stateMatchesRun(state, active),
+      );
+      continue;
+    }
+
     const records = entry.records.filter(({ state }) => {
       const run = latestAttempts.get(state.runId);
       if (!run) return true;
@@ -600,16 +620,7 @@ export function selectIssueAutomation(
       );
     });
 
-    // A queued trigger hasn't taken over work from a checkpointed active run.
-    const activeRecord = records.find(({ state }) => {
-      const run = latestAttempts.get(state.runId);
-      return run?.status === 'in_progress' && stateMatchesRun(state, run);
-    });
-    const record = records.find(({ state }) => {
-      if (!activeRecord || state.runId <= activeRecord.state.runId) return true;
-      const run = latestAttempts.get(state.runId);
-      return !run || !stateMatchesRun(state, run) || runStage(run) !== 'queued';
-    });
+    const record = records[0];
 
     // A parallel trigger can exit without writing a checkpoint. A newer
     // success alone does not clear a recorded failure or request for help.
@@ -623,10 +634,9 @@ export function selectIssueAutomation(
         !(
           record &&
           candidate.id > record.state.runId &&
-          ((record === activeRecord && runStage(candidate) === 'queued') ||
-            ((record.state.status === 'failed' ||
-              record.state.status === 'needs_human') &&
-              candidate.conclusion === 'success'))
+          (record.state.status === 'failed' ||
+            record.state.status === 'needs_human') &&
+          candidate.conclusion === 'success'
         ),
     );
     if (
