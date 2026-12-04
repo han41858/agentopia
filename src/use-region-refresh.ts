@@ -23,6 +23,7 @@ export type RefreshJobs = {
       interval: number;
       report?: Report;
       ticket?: string;
+      restricted?: boolean;
       branchCheckedAt?: number;
       historyCheckedAt?: number;
     }
@@ -199,6 +200,7 @@ export function useRegionRefresh({
           last: Date.now(),
           report,
           ticket: refreshTicket,
+          restricted: fetched.branchInventory?.private ?? previous?.restricted,
           interval,
           branchCheckedAt,
           historyCheckedAt,
@@ -219,6 +221,7 @@ export function useRegionRefresh({
           interval: refreshInterval,
           report: denied ? undefined : previous?.report,
           ticket: denied ? undefined : previous?.ticket,
+          restricted: previous?.restricted,
           branchCheckedAt,
         });
         setSnapshots((current) => ({

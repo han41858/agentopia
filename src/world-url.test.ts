@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  hasWorldConfiguration,
+  readWorldConfiguration,
+  worldUrl,
+} from './world-url.ts';
+
+test('월드 URL은 첫 저장소 순서를 유지하고 중복과 잘못된 값을 제외한다', () => {
+  const params = new URLSearchParams(
+    'repo=Org%2FB&repo=bad&repo=org%2Fb&repo=org%2Fa&mode=simple',
+  );
+  assert.equal(hasWorldConfiguration(params), true);
+  assert.deepEqual(readWorldConfiguration(params), {
+    slugs: ['org/b', 'org/a'],
+    mode: 'simple',
+  });
+});
+
+test('명시적 빈 구성은 기본 주소 및 잘못된 구성과 다르다', () => {
+  const defaults = { slugs: ['han41858/agentopia'], mode: 'world' };
+  assert.equal(hasWorldConfiguration(new URLSearchParams('other=1')), false);
+  assert.equal(hasWorldConfiguration(new URLSearchParams('mode=simple')), true);
+  assert.deepEqual(readWorldConfiguration(new URLSearchParams()), defaults);
+  assert.deepEqual(
+    readWorldConfiguration(new URLSearchParams('repo=bad&mode=bad')),
+    defaults,
+  );
+  assert.deepEqual(readWorldConfiguration(new URLSearchParams('repo=')), {
+    slugs: [],
+    mode: 'world',
+  });
+});
+
+test('월드 URL은 기존 경로·해시·다른 매개변수를 유지한다', () => {
+  const url = new URL('https://example.test/map?other=a+b&repo=old%2Frepo#map');
+  const next = worldUrl(url, { slugs: ['org/b', 'org/a'], mode: 'simple' });
+  assert.equal(
+    next.href,
+    'https://example.test/map?other=a+b&repo=org%2Fb&repo=org%2Fa&mode=simple#map',
+  );
+  assert.equal(url.searchParams.get('repo'), 'old/repo');
+  assert.deepEqual(
+    worldUrl(next, { slugs: [], mode: 'world' }).searchParams.getAll('repo'),
+    [''],
+  );
+});

@@ -1,17 +1,17 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useState,
   type ReactNode,
 } from 'react';
 import { Map as MapIcon, Workflow } from 'lucide-react';
-
-type Mode = 'world' | 'simple';
-const storageKey = 'agentopia.display-mode';
+import { currentWorld, replaceWorld } from './world-url.ts';
+import type { DisplayMode } from './world-url.ts';
 const ModeContext = createContext<{
-  mode: Mode;
-  select: (value: Mode) => void;
+  mode: DisplayMode;
+  select: (value: DisplayMode) => void;
 }>({
   mode: 'world',
   select: () => {},
@@ -26,21 +26,19 @@ export function useDisplayMode() {
 }
 
 export function DisplayModeProvider({ children }: { children: ReactNode }) {
-  const [mode, setMode] = useState<Mode>(() => {
-    try {
-      return localStorage.getItem(storageKey) === 'simple' ? 'simple' : 'world';
-    } catch {
-      return 'world';
-    }
-  });
+  const [mode, setMode] = useState(() => currentWorld().mode);
 
-  function select(value: Mode) {
-    setMode(value);
-    try {
-      localStorage.setItem(storageKey, value);
-    } catch {
-      // Keep the selection for this visit when storage is unavailable.
+  useEffect(() => {
+    function restoreMode() {
+      setMode(currentWorld().mode);
     }
+    window.addEventListener('popstate', restoreMode);
+    return () => window.removeEventListener('popstate', restoreMode);
+  }, []);
+
+  function select(value: DisplayMode) {
+    replaceWorld({ ...currentWorld(), mode: value });
+    setMode(value);
   }
 
   return (

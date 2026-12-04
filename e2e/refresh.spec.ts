@@ -555,6 +555,8 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
   await page.getByRole('button', { name: '새로 고침' }).click();
   await expect(page.locator('.monster-marker')).toHaveCount(0);
   await expect(page.locator('.facility-marker')).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([alpha]);
+  expect(page.url()).not.toContain('github_pat_ui_test');
   expect(requests).toEqual([
     ['GET', null],
     ['POST', 'signed-fixture'],
