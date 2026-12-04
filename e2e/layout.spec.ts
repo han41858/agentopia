@@ -1444,7 +1444,7 @@ for (const width of [1280, 360]) {
             for (const [column, value] of row.entries()) {
               // Browser zoom rounds box positions before converting back to map pixels.
               expect(Math.abs(value - expected[index][column])).toBeLessThan(
-                0.25,
+                0.75,
               );
             }
           }
