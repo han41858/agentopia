@@ -70,7 +70,10 @@ function count(headers: Headers, key: string) {
 }
 
 export function recordCoreUsage(scope: string, headers: Headers) {
-  if (!githubDebugEnabled() || headers.get('x-ratelimit-resource') !== 'core')
+  if (
+    !githubDebugEnabled() ||
+    (headers.get('x-ratelimit-resource') ?? 'core') !== 'core'
+  )
     return;
   const core: CoreUsage = {
     limit: count(headers, 'limit'),
@@ -80,6 +83,14 @@ export function recordCoreUsage(scope: string, headers: Headers) {
   };
   if (Object.values(core).every((value) => value === undefined)) return;
   const previous = scopes.get(scope);
+  if (
+    core.remaining === 0 &&
+    (core.reset === undefined || core.reset === previous?.reset)
+  ) {
+    core.limit ??= previous?.limit;
+    core.used ??= core.limit;
+    core.reset ??= previous?.reset;
+  }
   if (previous?.reset !== undefined) {
     if (core.reset === undefined && previous.reset * 1000 > Date.now()) return;
     if (core.reset !== undefined && core.reset < previous.reset) return;
@@ -87,7 +98,8 @@ export function recordCoreUsage(scope: string, headers: Headers) {
       core.reset === previous.reset &&
       core.used !== undefined &&
       previous.used !== undefined &&
-      core.used < previous.used
+      core.used < previous.used &&
+      core.remaining !== 0
     )
       return;
   }

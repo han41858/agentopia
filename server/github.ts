@@ -1,5 +1,5 @@
 import { repositoryOwner, repositoryRegion, repositorySlug } from './model.ts';
-import { GitHubError } from './github-client.ts';
+import { GitHubError, rateLimitRequest } from './github-client.ts';
 import { listRepositories, repositoryInfo } from './github-repositories.ts';
 import { regionReport, readBranches } from './github-report.ts';
 import {
@@ -14,6 +14,33 @@ import { readSubIssues } from './github-sub-issues.ts';
 import { withRefreshCache } from './refresh-cache.ts';
 
 export async function githubResponse(
+  url: URL,
+  method: string | undefined,
+  authorization?: string,
+  ticket?: string,
+) {
+  // Heritage combines independent metrics and keeps successful partial results.
+  if (url.searchParams.get('heritage') === '1')
+    return loadGitHubResponse(url, method, authorization, ticket);
+  const scope: { error?: GitHubError } = {};
+  const result = await rateLimitRequest.run(scope, () =>
+    loadGitHubResponse(url, method, authorization, ticket),
+  );
+  return scope.error ? limitedResponse(scope.error) : result;
+}
+
+function limitedResponse(error: GitHubError) {
+  return {
+    status: error.status === 200 ? 429 : error.status,
+    body: JSON.stringify({
+      error: 'GitHub API 사용 한도에 도달했습니다.',
+      rateLimited: true,
+      retryAt: error.retryAt,
+    }),
+  };
+}
+
+async function loadGitHubResponse(
   url: URL,
   method: string | undefined,
   authorization?: string,
@@ -142,11 +169,7 @@ export async function githubResponse(
     return reply(200, { ...result, branchInventory, refreshTicket });
   } catch (error) {
     if (error instanceof GitHubError) {
-      if (error.rateLimited)
-        return reply(error.status, {
-          error: 'GitHub API 사용 한도에 도달했습니다.',
-          rateLimited: true,
-        });
+      if (error.rateLimited) return limitedResponse(error);
       const message =
         {
           401: 'GitHub 인증에 실패했습니다. 읽기 전용 토큰을 확인해 주세요.',

@@ -49,7 +49,9 @@ export function GitHubUsage({
           old?.reset !== undefined &&
           (core?.reset === undefined ||
             core.reset < old.reset ||
-            (core.reset === old.reset && (core.used ?? -1) < (old.used ?? -1)));
+            (core.reset === old.reset &&
+              core.remaining !== 0 &&
+              (core.used ?? -1) < (old.used ?? -1)));
         return { token, core: older ? old : (core ?? old) };
       });
     };
