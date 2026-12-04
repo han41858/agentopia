@@ -4,7 +4,14 @@ import {
   useDisplayMode,
 } from './display-mode.tsx';
 import { WorldArt } from './world-art.tsx';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowLeftRight,
@@ -42,6 +49,7 @@ import { useRegionRefresh } from './use-region-refresh.ts';
 import type { RefreshJobs, RefreshUsage } from './use-region-refresh.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
+import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import './styles.css';
 
@@ -61,6 +69,10 @@ function App() {
     [repositories],
   );
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  const world = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (world.current) return observeLegendClearance(world.current);
+  }, [isSimple, snapshots, worldRegions]);
   const [selected, setSelected] = useState<Region>();
   const [selectedQuest, setSelectedQuest] = useState<MapEntry>();
   const [refreshUsage, setRefreshUsage] = useState<RefreshUsage>();
@@ -333,7 +345,7 @@ function App() {
 
   return (
     <>
-      <main className="world" aria-labelledby="world-title">
+      <main ref={world} className="world" aria-labelledby="world-title">
         <header className="world-header">
           <div className="world-heading">
             <span className="crest" aria-hidden="true">
