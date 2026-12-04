@@ -1,4 +1,8 @@
-name: 이슈 종료·재오픈 기록
+name: 이슈 상태 동기화
+run-name: >-
+  ${{ (inputs.pull || github.event.pull_request.number) &&
+      format('이슈 상태 동기화 · PR #{0}', inputs.pull || github.event.pull_request.number) ||
+      format('이슈 상태 동기화 · 이슈 #{0}', github.event.issue.number) }}
 on:
   issues:
     types: [closed, reopened, edited]
@@ -6,9 +10,16 @@ on:
   pull_request:
     types: [closed]
     branches: [dev]
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: '진행 기록을 다시 동기화할 dev 머지 PR 번호'
+        required: true
+        type: number
 permissions: {}
 jobs:
   target:
+    name: 동기화 대상 이슈 확인
     if: >-
       github.repository == 'han41858/agentopia' &&
       ((github.event_name == 'issues' && github.ref == 'refs/heads/dev' &&
@@ -16,7 +27,8 @@ jobs:
         (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
          github.event.pull_request.base.ref == 'dev' &&
          github.event.pull_request.base.repo.full_name == github.repository &&
-         github.event.pull_request.head.repo.full_name == github.repository))
+         github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -24,24 +36,26 @@ jobs:
       pull-requests: read
     outputs:
       issue: ${{ steps.issue.outputs.issue || steps.pull.outputs.issue }}
+      pull: ${{ steps.pull.outputs.pull }}
     steps:
       - if: github.event_name == 'issues'
         id: issue
         run: printf 'issue=%s\n' "$AI_ISSUE" >> "$GITHUB_OUTPUT"
         env:
           AI_ISSUE: ${{ github.event.issue.number }}
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'issues'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: refs/heads/dev
           persist-credentials: false
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'issues'
         id: pull
         run: python3 .github/scripts/progress-sync.py --resolve-merge-issue
         env:
           GH_TOKEN: ${{ github.token }}
-          AI_PULL: ${{ github.event.pull_request.number }}
+          AI_PULL: ${{ inputs.pull || github.event.pull_request.number }}
   journal:
+    name: 이슈·PR 진행 기록 동기화
     needs: target
     if: needs.target.outputs.issue != ''
     concurrency:
@@ -63,10 +77,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AI_ISSUE: ${{ needs.target.outputs.issue }}
-          AI_PULL: ${{ github.event.pull_request.number }}
+          AI_PULL: ${{ needs.target.outputs.pull }}
           AI_CLOSURE: '1'
-      - if: github.event_name == 'pull_request'
-        name: Reconcile sequential parent after merge
+      - if: needs.target.outputs.pull != ''
+        name: PR 머지 후 순차 상위 이슈 재평가
         run: python3 .github/scripts/sequential_development.py --notify-parent
         env:
           GH_TOKEN: ${{ github.token }}

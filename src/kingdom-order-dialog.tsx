@@ -260,16 +260,13 @@ export function KingdomOrderDialog({
         {announcement}
       </span>
       <div className="kingdom-order-actions">
-        <button className="text-button" type="button" onClick={close}>
-          취소
-        </button>
         <button
           className="primary"
           type="button"
           disabled={!changed || Boolean(dragging)}
           onClick={() => apply(draft.map(({ slug }) => slug))}
         >
-          적용
+          저장
         </button>
       </div>
     </Dialog>

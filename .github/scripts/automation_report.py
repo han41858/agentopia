@@ -11,7 +11,7 @@ from issue_journal import GitHubError, OUTCOMES, REPO, checkpoint, event_counts,
 
 
 RUN_TITLE = re.compile(
-    r"AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue) #([1-9]\d*)"
+    r"(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #([1-9]\d*)"
 )
 
 
@@ -26,13 +26,14 @@ def period_runs(start, end):
 
 
 def gate_skipped(jobs):
+    expected = (
+        (("순차 개발 예약 확인", "Check sequential development reservation"), "success"),
+        (("AI 실행 환경의 브랜치 정책 확인", "Verify the AI environment branch policy"), "skipped"),
+        (("초안 PR 개발 및 리뷰", "Develop and review a draft PR"), "skipped"),
+    )
     for job in jobs:
         steps = {step["name"]: step.get("conclusion") for step in job.get("steps", [])}
-        if (
-            steps.get("Check sequential development reservation") == "success"
-            and steps.get("Verify the AI environment branch policy") == "skipped"
-            and steps.get("Develop and review a draft PR") == "skipped"
-        ):
+        if all(any(steps.get(name) == conclusion for name in names) for names, conclusion in expected):
             return True
     return False
 

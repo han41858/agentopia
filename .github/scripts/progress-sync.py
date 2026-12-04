@@ -31,8 +31,9 @@ def pr_body(body, number, issue):
     return header.replace(link, f"[이슈 #{issue}]({ROOT}/issues/{issue})") + divider + "\n".join(lines) + "\n\n" + marker
 
 
-def resolve_merge_issue(number):
-    pull = repo(f"pulls/{number}")
+def resolve_merge_issue(number, *, pull=None):
+    if pull is None:
+        pull = repo(f"pulls/{number}")
     markers = set(re.findall(r"(?m)^<!-- agentopia-ai-issue:([1-9][0-9]*) -->$", pull.get("body") or ""))
     if not markers:
         comments = repo(f"issues/{number}/comments?per_page=100", pages=True)
@@ -42,6 +43,28 @@ def resolve_merge_issue(number):
                 if match:
                     markers.add(match[1])
     return int(markers.pop()) if len(markers) == 1 else None
+
+
+def merged_progress_target(number):
+    if type(number) is not int or number <= 0:
+        return None
+    pull = repo(f"pulls/{number}")
+    base = pull.get("base") or {}
+    head = pull.get("head") or {}
+    if (
+        not pull.get("merged_at")
+        or base.get("ref") != "dev"
+        or (base.get("repo") or {}).get("full_name") != journal.REPO
+        or (head.get("repo") or {}).get("full_name") != journal.REPO
+    ):
+        return None
+    issue = resolve_merge_issue(number, pull=pull)
+    if issue is None:
+        return None
+    _, state = journal.checkpoint(issue)
+    if not state or state.get("pullNumber") != number:
+        return None
+    return issue
 
 
 def record_unplanned(issue, state, source):
@@ -128,9 +151,9 @@ def sync(issue, *, lifecycle=False, merged_pull=None):
 if __name__ == "__main__":
     pull = int(os.environ["AI_PULL"]) if os.environ.get("AI_PULL") else None
     if sys.argv[1:] == ["--resolve-merge-issue"]:
-        issue = resolve_merge_issue(pull)
+        issue = merged_progress_target(pull)
         if issue:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf8") as output:
-                print(f"issue={issue}", file=output)
+                print(f"issue={issue}\npull={pull}", file=output)
     else:
         sync(int(os.environ["AI_ISSUE"]), lifecycle=os.environ.get("AI_CLOSURE") == "1", merged_pull=pull)

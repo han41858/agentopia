@@ -182,11 +182,12 @@ def verified_completion(child):
     if not latest or (latest.get("status"), latest.get("conclusion")) != ("completed", "success"):
         return False
     jobs = read_repo(f"actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100")["jobs"]
-    ci_passed = {"Test and build", "UI test"} <= {
+    successful = {
         job["name"] for job in jobs if job.get("conclusion") == "success"
     }
 
-    if not ci_passed:
+    if not (successful & {"테스트 및 빌드", "Test and build"}
+            and successful & {"UI 테스트", "UI test"}):
         return False
     automatic_review = any(
         review.get("head") == head and (review.get("result") or {}).get("status") == "pass"

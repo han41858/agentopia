@@ -1,5 +1,5 @@
-name: AI completion
-run-name: 'AI completion for Issue #${{ inputs.issue }}'
+name: AI 개발 머지 및 종료
+run-name: 'AI 개발 머지 및 종료 · 이슈 #${{ inputs.issue }}'
 
 on:
   workflow_call:
@@ -28,6 +28,7 @@ permissions: {}
 
 jobs:
   complete:
+    name: PR 머지 및 이슈 종료
     if: >-
       github.repository == 'han41858/agentopia' &&
       github.ref == 'refs/heads/dev'
@@ -49,7 +50,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Check sequential development reservation
+      - name: 순차 개발 예약 확인
         id: sequence
         run: python3 .github/scripts/sequential_development.py --gate
         env:
@@ -57,7 +58,7 @@ jobs:
           AI_ISSUE: ${{ inputs.issue }}
           AI_COMPLETION: '1'
       - if: steps.sequence.outputs.allowed == 'true'
-        name: Verify the AI environment branch policy
+        name: AI 실행 환경의 브랜치 정책 확인
         run: bash .github/scripts/check-ai-environment.sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,14 +77,14 @@ jobs:
           AI_SEQUENTIAL_PARENT: ${{ steps.sequence.outputs.parent }}
           AI_REVIEW_RUN: ${{ inputs.review_run }}
           AI_ISSUE: ${{ inputs.issue }}
-      - name: Sync PR progress from the latest issue journal
+      - name: 최신 이슈 진행 기록을 PR에 동기화
         if: ${{ !cancelled() && steps.completion.outcome != 'skipped' }}
         continue-on-error: true
         run: python3 .github/scripts/progress-sync.py
         env:
           GH_TOKEN: ${{ github.token }}
           AI_ISSUE: ${{ inputs.issue }}
-      - name: Reconcile parent after confirmed child closure
+      - name: 하위 이슈 종료 후 상위 이슈 재평가
         if: steps.completion.outputs.child_closed == 'true'
         run: gh workflow run parent-completion.yml --ref dev -f mode=child -f issue="$AI_ISSUE"
         env:

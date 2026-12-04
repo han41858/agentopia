@@ -43,7 +43,7 @@ def first_error(test):
 
 
 def summary(errors, flaky, failed, passed):
-    lines = ["## UI test"]
+    lines = ["## UI 테스트"]
     # 웹 서버 시작 오류처럼 테스트 밖에서 난 오류나 실행된 테스트가 없는 보고서는
     # 통과로 표시하지 않습니다.
     if errors:

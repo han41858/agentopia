@@ -221,6 +221,30 @@ class ProgressSyncTest(unittest.TestCase):
                 self.assertFalse(progress.reconcile_lifecycle(7, ready, 9))
             write.assert_not_called()
 
+    def test_merge_replay_requires_local_dev_merge_and_matching_checkpoint(self):
+        target_repo = {"full_name": progress.journal.REPO}
+        pull = {"merged_at": "2026-12-03T14:00:00Z",
+                "base": {"ref": "dev", "repo": target_repo},
+                "head": {"repo": target_repo},
+                "body": "<!-- agentopia-ai-issue:7 -->"}
+        with patch.object(progress, "repo", return_value=pull) as lookup, patch.object(
+            progress.journal, "checkpoint", return_value=(None, {"pullNumber": 9})
+        ) as checkpoint:
+            self.assertEqual(progress.merged_progress_target(9), 7)
+            lookup.assert_called_once_with("pulls/9")
+            checkpoint.assert_called_once_with(7)
+            checkpoint.return_value = (None, {"pullNumber": 8})
+            self.assertIsNone(progress.merged_progress_target(9))
+            checkpoint.reset_mock()
+            for changes in [
+                {"merged_at": None},
+                {"base": {"ref": "main", "repo": target_repo}},
+                {"head": {"repo": {"full_name": "another/fork"}}},
+            ]:
+                with self.subTest(changes=changes), patch.dict(pull, changes):
+                    self.assertIsNone(progress.merged_progress_target(9))
+            checkpoint.assert_not_called()
+
     def test_resolves_pr_issue_from_marker_or_trusted_comment(self):
         for body, comments, expected in [
             ("<!-- agentopia-ai-issue:7 -->", [], 7),

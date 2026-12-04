@@ -4,7 +4,14 @@ import {
   useDisplayMode,
 } from './display-mode.tsx';
 import { WorldArt } from './world-art.tsx';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowLeftRight,
@@ -15,7 +22,7 @@ import {
   Ticket,
 } from 'lucide-react';
 import { repositoryRegion } from '../server/model.ts';
-import type { PullQuest, Region, Report } from '../server/model.ts';
+import type { PullQuest, Region, Report, Repository } from '../server/model.ts';
 import { AdventurerGlyph, PartyLeaderGlyph } from './characters.tsx';
 import type { Heritage } from '../server/heritage.ts';
 import { GitHubUsage } from './github-usage.tsx';
@@ -23,7 +30,9 @@ import { placeBranchRoads } from './branch-road-map.tsx';
 import type { RoadPlacement } from './branch-road-map.tsx';
 import { reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
-import { getTokenStatus, readSettings } from './settings.ts';
+import { getTokenStatus, storeToken } from './settings.ts';
+import type { GitHubSettings } from './settings.ts';
+import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
 import { OutLink, Dialog } from './dialog.tsx';
 import {
@@ -42,12 +51,16 @@ import { useRegionRefresh } from './use-region-refresh.ts';
 import type { RefreshJobs, RefreshUsage } from './use-region-refresh.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
+import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import './styles.css';
 
+const initialSettings = initializeWorld();
+
 function App() {
-  const isSimple = useDisplayMode() === 'simple';
-  const [settings, setSettings] = useState(readSettings);
+  const mode = useDisplayMode();
+  const isSimple = mode === 'simple';
+  const [settings, setSettings] = useState(initialSettings);
   const { token, repositories } = settings;
   const repositoryMembership = JSON.stringify(
     repositories.map(({ slug }) => slug).sort(),
@@ -61,6 +74,10 @@ function App() {
     [repositories],
   );
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  const world = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (world.current) return observeLegendClearance(world.current);
+  }, [isSimple, snapshots, worldRegions]);
   const [selected, setSelected] = useState<Region>();
   const [selectedQuest, setSelectedQuest] = useState<MapEntry>();
   const [refreshUsage, setRefreshUsage] = useState<RefreshUsage>();
@@ -137,35 +154,69 @@ function App() {
   }
 
   const restoreSettings = useCallback(
-    (next: ReturnType<typeof readSettings>) => {
-      const currentRepositories = new Map(
-        repositories.map(({ slug, private: restricted }) => [slug, restricted]),
-      );
-      const sameRepositories =
-        next.repositories.length === repositories.length &&
-        next.repositories.every(
-          ({ slug, private: restricted }) =>
-            currentRepositories.has(slug) &&
-            currentRepositories.get(slug) === restricted,
-        );
+    (next: GitHubSettings) => {
+      const tokenChanged = next.token !== token;
+      const retained = new Set(next.repositories.map(({ slug }) => slug));
+      const sameMembership =
+        retained.size === repositories.length &&
+        repositories.every(({ slug }) => retained.has(slug));
       setShowOrder(false);
-      if (next.token === token && sameRepositories) {
-        setSettings(next);
-        return;
-      }
-      refreshJobs.current.jobs.clear();
-      setSelectedHeritage(undefined);
-      setSelectedRoad(undefined);
       setSettings(next);
-      setSnapshots({});
+      if (!tokenChanged && sameMembership) return;
+
+      setShowAdd(false);
       setSelected(undefined);
       setSelectedQuest(undefined);
-      setLoading(true);
-      if (next.token !== token) setShowAdd(false);
+      setSelectedHeritage(undefined);
+      setSelectedRoad(undefined);
+      setInspections([]);
+      if (tokenChanged) {
+        refreshJobs.current.jobs.clear();
+        setSnapshots({});
+        setLoading(true);
+      } else {
+        setSnapshots((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(([slug]) => retained.has(slug)),
+          ),
+        );
+      }
     },
     [repositories, token],
   );
-  useSettingsStorage(settings, restoreSettings);
+  useSettingsStorage(
+    useCallback(
+      (value: string) => {
+        if (value !== token) restoreSettings({ token: value, repositories });
+      },
+      [repositories, restoreSettings, token],
+    ),
+  );
+
+  useEffect(() => {
+    function restoreWorld() {
+      const { slugs } = currentWorld();
+      if (
+        slugs.length === repositories.length &&
+        slugs.every((slug, index) => slug === repositories[index].slug)
+      )
+        return;
+      const bySlug = new Map(repositories.map((repo) => [repo.slug, repo]));
+      restoreSettings({
+        token,
+        repositories: slugs.map(
+          (slug) => bySlug.get(slug) ?? { slug, private: false },
+        ),
+      });
+    }
+    window.addEventListener('popstate', restoreWorld);
+    return () => window.removeEventListener('popstate', restoreWorld);
+  }, [repositories, restoreSettings, token]);
+
+  function saveRepositories(next: Repository[]) {
+    replaceWorld({ slugs: next.map(({ slug }) => slug), mode });
+    setSettings({ token, repositories: next });
+  }
 
   useRegionRefresh({
     token,
@@ -199,16 +250,20 @@ function App() {
 
   function setToken(value: string) {
     if (value === token) return;
-    setSettings((current) => ({
-      token: value,
-      repositories: current.repositories.filter((repo) => !repo.private),
-    }));
-    setSelected(undefined);
-    setSnapshots({});
-    setSelectedQuest(undefined);
-    setSelectedHeritage(undefined);
-    setSelectedRoad(undefined);
-    setLoading(true);
+    let next = repositories.filter(
+      ({ slug, private: restricted }) =>
+        !(refreshJobs.current.jobs.get(slug)?.restricted ?? restricted),
+    );
+    if (next.length !== repositories.length) {
+      try {
+        replaceWorld({ slugs: next.map(({ slug }) => slug), mode });
+      } catch {
+        // Clear the old authentication even if the address cannot be changed.
+        next = repositories;
+      }
+    }
+    storeToken(value);
+    restoreSettings({ token: value, repositories: next });
   }
 
   const select = useCallback((region: Region) => {
@@ -217,12 +272,7 @@ function App() {
   }, []);
 
   function removeRegion(region: Region) {
-    setSettings((current) => ({
-      ...current,
-      repositories: current.repositories.filter(
-        ({ slug }) => slug !== region.slug,
-      ),
-    }));
+    saveRepositories(repositories.filter(({ slug }) => slug !== region.slug));
     setSnapshots((current) => {
       const remaining = { ...current };
       delete remaining[region.slug];
@@ -333,7 +383,7 @@ function App() {
 
   return (
     <>
-      <main className="world" aria-labelledby="world-title">
+      <main ref={world} className="world" aria-labelledby="world-title">
         <header className="world-header">
           <div className="world-heading">
             <span className="crest" aria-hidden="true">
@@ -475,20 +525,15 @@ function App() {
           regions={worldRegions}
           close={() => setShowOrder(false)}
           apply={(slugs) => {
-            setSettings((current) => {
-              const bySlug = new Map(
-                current.repositories.map((repo) => [repo.slug, repo]),
-              );
-              if (
-                bySlug.size !== slugs.length ||
-                slugs.some((slug) => !bySlug.has(slug))
-              )
-                return current;
-              return {
-                ...current,
-                repositories: slugs.map((slug) => bySlug.get(slug)!),
-              };
-            });
+            const bySlug = new Map(
+              repositories.map((repo) => [repo.slug, repo]),
+            );
+            if (
+              bySlug.size === slugs.length &&
+              slugs.every((slug) => bySlug.has(slug))
+            ) {
+              saveRepositories(slugs.map((slug) => bySlug.get(slug)!));
+            }
             setShowOrder(false);
           }}
         />
@@ -497,12 +542,7 @@ function App() {
         <RepositoryDialog
           token={token}
           regions={worldRegions}
-          added={(repos) =>
-            setSettings((current) => ({
-              ...current,
-              repositories: [...current.repositories, ...repos],
-            }))
-          }
+          added={(repos) => saveRepositories([...repositories, ...repos])}
           select={select}
           close={() => setShowAdd(false)}
         />

@@ -201,7 +201,7 @@ export type Report = {
   quests: Quest[];
   pullQuests?: PullQuest[];
   forges?: PullQuest[];
-  branchInventory?: BranchInventory;
+  branchInventory?: BranchInventory & { private?: boolean };
   branchPulls?: BranchPull[];
   tags?: { name: string; committedAt?: string }[];
   tagsPartial?: boolean;
@@ -314,7 +314,10 @@ function completionWorkflow(run: Run) {
 }
 
 function completionIssue(run: Run) {
-  const match = /^AI completion for Issue #([1-9]\d*)$/.exec(run.display_title);
+  const match =
+    /^(?:AI completion for Issue|AI 개발 머지 및 종료 · 이슈) #([1-9]\d*)$/.exec(
+      run.display_title,
+    );
   return match ? Number(match[1]) : undefined;
 }
 
@@ -322,7 +325,7 @@ export function runIssue(run: Run) {
   if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
   // Completion and sync runs do not assign a developer or reviewer.
   const match =
-    /^AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue) #(\d+)$/.exec(
+    /^(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #(\d+)$/.exec(
       run.display_title,
     );
   return match ? Number(match[1]) : undefined;
@@ -1471,7 +1474,7 @@ export function makeQuests(
               ? {
                   kind: 'stopped' as const,
                   stageLabel: '완료 단계 실패',
-                  reason: 'AI completion 실행이 실패했습니다.',
+                  reason: 'AI 개발 머지 및 종료 실행이 실패했습니다.',
                 }
               : currentCIReplacesStop
                 ? undefined
