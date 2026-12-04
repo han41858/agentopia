@@ -591,7 +591,7 @@ async function main() {
       }
       if (!matches)
         throw new ManualChange(
-          '최신 dev와 기존 검토 커밋을 병합한 내용과 일치하지 않습니다. 수동 변경을 확인하세요.',
+          '최신 main과 기존 검토 커밋을 병합한 내용과 일치하지 않습니다. 수동 변경을 확인하세요.',
         );
       recovery.head = state.head = head;
       state.base = target;
@@ -947,7 +947,7 @@ async function main() {
     }
     if (state.modelRetryRequired && !manualResume) {
       console.log(
-        '모델 호출을 재개하려면 AI 자동 개발의 Run workflow에서 dev와 이슈 번호를 선택해 새 실행을 시작하세요.',
+        '모델 호출을 재개하려면 AI 자동 개발의 Run workflow에서 main과 이슈 번호를 선택해 새 실행을 시작하세요.',
       );
       return;
     }
