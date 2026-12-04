@@ -250,7 +250,10 @@ function App() {
 
   function setToken(value: string) {
     if (value === token) return;
-    let next = repositories.filter((repo) => !repo.private);
+    let next = repositories.filter(
+      ({ slug, private: restricted }) =>
+        !(refreshJobs.current.jobs.get(slug)?.restricted ?? restricted),
+    );
     if (next.length !== repositories.length) {
       try {
         replaceWorld({ slugs: next.map(({ slug }) => slug), mode });

@@ -571,12 +571,16 @@ export async function readBranches(
   region: Region,
   token?: string,
   force = false,
-): Promise<BranchInventory> {
+): Promise<BranchInventory & { private?: boolean }> {
   const get = client(region, token, force);
   let partial = false;
   const branchTtl = 120_000;
   const [repository, branches] = await Promise.all([
-    get<{ default_branch?: string }>('', undefined, 10 * 60_000),
+    get<{ default_branch?: string; private?: boolean }>(
+      '',
+      undefined,
+      10 * 60_000,
+    ),
     get<{ name: string }[]>(
       '/branches?per_page=100',
       (next) => {
@@ -604,5 +608,12 @@ export async function readBranches(
       }
     }
   }
-  return { defaultBranch, names, partial };
+  return {
+    defaultBranch,
+    names,
+    partial,
+    ...(typeof repository.private === 'boolean'
+      ? { private: repository.private }
+      : {}),
+  };
 }

@@ -1,5 +1,13 @@
 import type { Locator, Page } from '@playwright/test';
-import { added, alpha, denied, empty, noPlaza, owner } from './fixtures.ts';
+import {
+  added,
+  alpha,
+  denied,
+  empty,
+  emptyReport,
+  noPlaza,
+  owner,
+} from './fixtures.ts';
 import { mockGitHub, openWorld, settled } from './github.ts';
 import { expect, test } from './test.ts';
 
@@ -200,6 +208,68 @@ test.describe('GitHub 토큰', () => {
     expect(page.url()).not.toContain(token);
     expect(savedRepositories(page)).toEqual([alpha]);
   });
+
+  for (const reload of [false, true]) {
+    test(`토큰 해제 시 확인된 비공개 왕국을 제거한다 (새로고침: ${reload})`, async ({
+      page,
+    }) => {
+      await openWorld(page);
+      await page.route('**/api/github?**', async (route) => {
+        const req = route.request();
+        const params = new URL(req.url()).searchParams;
+        if (params.get('repo') !== added) return route.fallback();
+        if (req.headers().authorization !== `Bearer ${token}`) {
+          return route.fulfill({
+            status: 404,
+            json: { error: '저장소에 접근할 수 없습니다.' },
+          });
+        }
+        if (params.has('repository')) {
+          return route.fulfill({ json: { slug: added, private: true } });
+        }
+        return route.fulfill({
+          json: {
+            ...emptyReport,
+            branchInventory: {
+              defaultBranch: 'main',
+              names: ['main'],
+              partial: false,
+              private: true,
+            },
+          },
+        });
+      });
+
+      await page.getByRole('button', { name: 'GitHub 연결' }).click();
+      const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
+      await connect.getByLabel('GitHub 토큰').fill(token);
+      await connect.getByRole('button', { name: '토큰 연결' }).click();
+      const add = page.getByRole('dialog', { name: '저장소 추가' });
+      await add.getByLabel('GitHub 계정 또는 저장소').fill(added);
+      await add.getByRole('button', { name: '추가', exact: true }).click();
+      await expect(add).toBeHidden();
+      const privateKingdom = page.getByRole('region', { name: 'added' });
+      const palace = privateKingdom.getByTitle('왕궁 · main');
+      await expect(palace).toBeVisible();
+      expect(savedRepositories(page)).toEqual([alpha, added]);
+      expect(page.url()).not.toContain(token);
+
+      if (reload) {
+        await page.reload();
+        await expect(palace).toBeVisible();
+        expect(savedRepositories(page)).toEqual([alpha, added]);
+      }
+
+      await page.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+      await connect
+        .getByRole('button', { name: '현재 토큰 연결 해제' })
+        .click();
+      await expect(privateKingdom).toHaveCount(0);
+      await expect(page.getByRole('region', { name: 'alpha' })).toBeVisible();
+      expect(savedRepositories(page)).toEqual([alpha]);
+      expect(page.url()).not.toContain(token);
+    });
+  }
 });
 
 type VisibleArea = { height: number; offsetTop: number };
@@ -588,7 +658,7 @@ test.describe('터치 왕국 순서 조정', () => {
   });
 });
 
-test('다른 탭에서 순서를 저장하면 열려 있던 초안을 폐기한다', async ({
+test('다른 탭의 순서 저장·모드 변경은 현재 탭의 구성과 초안에 영향을 주지 않는다', async ({
   page,
   context,
 }) => {
