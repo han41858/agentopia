@@ -715,22 +715,23 @@ test('공유 주소를 우선하고 기본 주소에서만 레거시 구성을 �
 }) => {
   await mockGitHub(page);
   await page.addInitScript(
-    ({ first, second, pat }) => {
+    ({ first, second, restricted, pat }) => {
       if (localStorage.getItem('agentopia.github-settings')) return;
       localStorage.setItem(
         'agentopia.github-settings',
         JSON.stringify({
           token: pat,
           version: 2,
-          repositories: [first, second].map((slug) => ({
-            slug,
-            private: false,
-          })),
+          repositories: [
+            { slug: first, private: false },
+            { slug: restricted, private: true },
+            { slug: second, private: false },
+          ],
         }),
       );
       localStorage.setItem('agentopia.display-mode', 'simple');
     },
-    { first: noPlaza, second: alpha, pat: token },
+    { first: noPlaza, second: alpha, restricted: added, pat: token },
   );
   const params = new URLSearchParams([
     ['repo', alpha.toUpperCase()],
@@ -745,18 +746,47 @@ test('공유 주소를 우선하고 기본 주소에서만 레거시 구성을 �
   expect(
     await page.evaluate(() => localStorage.getItem('agentopia.display-mode')),
   ).toBe('simple');
+  expect(
+    await page.evaluate(() => ({
+      repositories: JSON.parse(
+        localStorage.getItem('agentopia.github-settings')!,
+      ).repositories,
+    })),
+  ).toEqual({
+    repositories: [
+      { slug: noPlaza, private: false },
+      { slug: added, private: true },
+      { slug: alpha, private: false },
+    ],
+  });
+
+  const tools = page.getByRole('button', { name: '상단 도구 열기' });
+  if (await tools.isVisible()) await tools.click();
+  const sharedUrl = page.url();
+  const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
+  await page.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+  await connect.getByRole('button', { name: '현재 토큰 연결 해제' }).click();
+
+  if (await tools.isVisible()) await tools.click();
+  const replacement = 'github_pat_ui_replacement';
+  await page.getByRole('button', { name: 'GitHub 연결', exact: true }).click();
+  await connect.getByLabel('GitHub 토큰').fill(replacement);
+  await connect.getByRole('button', { name: '토큰 연결' }).click();
+  await expect(page.getByRole('dialog', { name: '저장소 추가' })).toBeVisible();
+  expect(page.url()).toBe(sharedUrl);
 
   await page.goto('/');
   await settled(page);
   expect(savedRepositories(page)).toEqual([noPlaza, alpha]);
   await expect(page.locator('[data-display-mode="simple"]')).toBeVisible();
   expect(page.url()).not.toContain(token);
+  expect(page.url()).not.toContain(replacement);
   expect(
     await page.evaluate(() => ({
       mode: localStorage.getItem('agentopia.display-mode'),
       settings: JSON.parse(localStorage.getItem('agentopia.github-settings')!),
     })),
-  ).toEqual({ mode: null, settings: { token, version: 2 } });
+  ).toEqual({ mode: null, settings: { token: replacement, version: 2 } });
 
   await page.goto('/');
   await expect(page.locator('.kingdom-region')).toHaveAccessibleName(

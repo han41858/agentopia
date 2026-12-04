@@ -75,11 +75,20 @@ export function readToken() {
 
 export function storeToken(token: string) {
   try {
-    // Leave pending legacy configuration intact on an explicit shared URL.
-    localStorage.setItem(
-      settingsKey,
-      JSON.stringify({ ...storedSettings(), token }),
-    );
+    const settings = storedSettings();
+    // Keep the pending configuration, but not private entries tied to old auth.
+    if (settings.token !== token && Array.isArray(settings.repositories)) {
+      settings.repositories = (settings.repositories as unknown[]).filter(
+        (repo) =>
+          !(
+            typeof repo === 'object' &&
+            repo !== null &&
+            'private' in repo &&
+            repo.private === true
+          ),
+      );
+    }
+    localStorage.setItem(settingsKey, JSON.stringify({ ...settings, token }));
   } catch {
     // Authentication can still change in the current tab.
   }
