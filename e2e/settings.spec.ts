@@ -427,81 +427,114 @@ test.describe('표시 모드', () => {
   });
 });
 
-test('왕국 순서는 드래그로 미리 보고 적용한 뒤에만 저장한다', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 411, height: 850 });
-  const github = await openWorld(page, [alpha, noPlaza]);
-  const trigger = page.getByRole('button', { name: '왕국 순서 조정' });
-  const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
-  const cards = dialog
-    .getByRole('group', { name: '왕국 목록' })
-    .getByRole('button');
-  const apply = dialog.getByRole('button', { name: '적용', exact: true });
-  const initialCalls = github.calls.length;
+for (const width of [411, 1280]) {
+  test(`왕국 순서 초안은 저장할 때만 반영된다 (${width}px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const github = await openWorld(page, [alpha, noPlaza]);
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    const trigger = page.getByRole('button', { name: '왕국 순서 조정' });
+    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    const actions = dialog.locator('.kingdom-order-actions');
+    const save = actions.getByRole('button', { name: '저장', exact: true });
+    const cards = dialog
+      .getByRole('group', { name: '왕국 목록' })
+      .getByRole('button');
+    const kingdoms = page.locator('.kingdom-region');
+    const initialCalls = github.calls.length;
 
-  await page.getByRole('button', { name: '상단 도구 열기' }).click();
-  await trigger.click();
-  await expect(apply).toBeDisabled();
-  await expect(cards.first().locator('svg')).toHaveCount(1);
-  const first = (await cards.nth(0).boundingBox())!;
-  const second = (await cards.nth(1).boundingBox())!;
-  const startX = first.x + first.width / 2;
-  const startY = first.y + first.height / 2;
-  const endX = second.x + second.width * 0.8;
-  const endY = startY + 18;
-  await page.mouse.move(startX, startY);
-  await page.mouse.down();
-  await page.mouse.move(endX, endY, { steps: 12 });
-  await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
-  const slot = cards.nth(1);
-  await expect(slot).toHaveAttribute('data-dragging', 'true');
-  await expect(slot).toHaveCSS('outline-style', 'dashed');
-  await expect(slot.locator('svg')).toBeHidden();
-  const overlay = dialog.locator('.kingdom-order-drag-card');
-  await expect(overlay).toBeVisible();
-  await expect
-    .poll(async () => {
-      const box = await overlay.boundingBox();
-      return box && [Math.round(box.x - first.x), Math.round(box.y - first.y)];
-    })
-    .toEqual([Math.round(endX - startX), Math.round(endY - startY)]);
-  await page.mouse.up();
-  await expect(overlay).toHaveCount(0);
-  await expect(apply).toBeEnabled();
-  expect(await savedRepositories(page)).toEqual([alpha, noPlaza]);
-  await dialog.getByRole('button', { name: '취소' }).click();
+    async function openTools() {
+      if (await tools.isVisible()) await tools.click();
+    }
 
-  await page.getByRole('button', { name: '상단 도구 열기' }).click();
-  await trigger.click();
-  await expect(apply).toBeDisabled();
-  await cards.first().press('ArrowRight');
-  await apply.click();
-  await expect(dialog).toBeHidden();
-  await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
-  expect(github.calls).toHaveLength(initialCalls);
-  const kingdoms = page.locator('.kingdom-region');
-  await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+    async function openOrder() {
+      await openTools();
+      await trigger.click();
+      await expect(actions.getByRole('button')).toHaveCount(1);
+      await expect(save).toBeDisabled();
+    }
 
-  await page.getByRole('button', { name: '상단 도구 열기' }).click();
-  await page.getByRole('button', { name: '간단 모드' }).click();
-  await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
-  await trigger.click();
-  await expect(cards.first().locator('img')).toHaveCount(1);
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+    await openOrder();
+    await expect(cards.first().locator('svg')).toHaveCount(1);
+    const first = (await cards.nth(0).boundingBox())!;
+    const second = (await cards.nth(1).boundingBox())!;
+    const startX = first.x + first.width / 2;
+    const startY = first.y + first.height / 2;
+    const endX = second.x + second.width * 0.8;
+    const endY = startY + 18;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(endX, endY, { steps: 12 });
+    await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
+    await expect(save).toBeDisabled();
+    const slot = cards.nth(1);
+    await expect(slot).toHaveAttribute('data-dragging', 'true');
+    await expect(slot).toHaveCSS('outline-style', 'dashed');
+    await expect(slot.locator('svg')).toBeHidden();
+    const overlay = dialog.locator('.kingdom-order-drag-card');
+    await expect(overlay).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await overlay.boundingBox();
+        return (
+          box && [Math.round(box.x - first.x), Math.round(box.y - first.y)]
+        );
+      })
+      .toEqual([Math.round(endX - startX), Math.round(endY - startY)]);
+    await page.mouse.up();
+    await expect(overlay).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await expect(kingdoms.first()).toHaveAccessibleName('alpha');
+    expect(await savedRepositories(page)).toEqual([alpha, noPlaza]);
+    await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+    await expect(dialog).toBeHidden();
 
-  await page.reload();
-  await settled(page);
-  await page.getByRole('button', { name: '상단 도구 열기' }).click();
-  await trigger.click();
-  await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/);
-  const callsAfterReload = github.calls.length;
-  await cards.first().press('ArrowRight');
-  await apply.click();
-  await expect.poll(() => savedRepositories(page)).toEqual([alpha, noPlaza]);
-  expect(github.calls).toHaveLength(callsAfterReload);
-});
+    await openOrder();
+    await expect(cards.first()).toHaveAccessibleName('alpha, 1/2');
+    await cards.first().press('ArrowRight');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
+    expect(github.calls).toHaveLength(initialCalls);
+    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+
+    await openTools();
+    await page.getByRole('button', { name: '간단 모드' }).click();
+    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+    await openOrder();
+    await expect(cards.first().locator('img')).toHaveCount(1);
+    await cards.first().press('ArrowRight');
+    await expect(cards.first()).toHaveAccessibleName('alpha, 1/2');
+    await expect(save).toBeEnabled();
+    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+    expect(await savedRepositories(page)).toEqual([noPlaza, alpha]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    await openOrder();
+    await expect(cards.first()).toHaveAccessibleName('noplaza, 1/2');
+    await page.reload();
+    await settled(page);
+    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
+    await openOrder();
+    await expect(cards.first()).toHaveAccessibleName('noplaza, 1/2');
+    await expect(cards.first().locator('img')).toHaveCount(1);
+    const callsAfterReload = github.calls.length;
+    await cards.first().press('ArrowRight');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(kingdoms.first()).toHaveAccessibleName('alpha');
+    await expect.poll(() => savedRepositories(page)).toEqual([alpha, noPlaza]);
+    expect(github.calls).toHaveLength(callsAfterReload);
+
+    await page.reload();
+    await settled(page);
+    await expect(kingdoms.first()).toHaveAccessibleName('alpha');
+    await openOrder();
+    await expect(cards.first()).toHaveAccessibleName('alpha, 1/2');
+  });
+}
 
 test.describe('터치 왕국 순서 조정', () => {
   test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
@@ -554,7 +587,7 @@ test.describe('터치 왕국 순서 조정', () => {
     });
     await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
     await expect(
-      page.getByRole('button', { name: '적용', exact: true }),
+      page.getByRole('button', { name: '저장', exact: true }),
     ).toBeDisabled();
   });
 });
@@ -579,7 +612,7 @@ test('다른 탭에서 순서를 저장하면 열려 있던 초안을 폐기한�
   await otherDialog
     .getByRole('button', { name: /empty, 3/ })
     .press('ArrowLeft');
-  await otherDialog.getByRole('button', { name: '적용', exact: true }).click();
+  await otherDialog.getByRole('button', { name: '저장', exact: true }).click();
 
   await expect(dialog).toBeHidden();
   await expect(page.locator('.kingdom-region').nth(1)).toHaveAccessibleName(
@@ -589,7 +622,7 @@ test('다른 탭에서 순서를 저장하면 열려 있던 초안을 폐기한�
   await page.getByRole('button', { name: order }).click();
   await expect(dialog.getByRole('button', { name: /alpha, 1/ })).toBeVisible();
   await expect(
-    dialog.getByRole('button', { name: '적용', exact: true }),
+    dialog.getByRole('button', { name: '저장', exact: true }),
   ).toBeDisabled();
 });
 
@@ -600,7 +633,7 @@ test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에�
   await page.getByRole('button', { name: '왕국 순서 조정' }).click();
   const order = page.getByRole('dialog', { name: '왕국 순서 조정' });
   await order.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
-  await order.getByRole('button', { name: '적용', exact: true }).click();
+  await order.getByRole('button', { name: '저장', exact: true }).click();
 
   await page.getByRole('button', { name: '저장소 추가' }).click();
   const add = page.getByRole('dialog', { name: '저장소 추가' });
