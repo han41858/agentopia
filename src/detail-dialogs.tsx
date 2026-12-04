@@ -35,6 +35,12 @@ import type { IssueActivityKind } from './activity-browser.tsx';
 import { SubIssueSection } from './sub-issues.tsx';
 import './workflow-runs.css';
 
+const workflowRunTime = new Intl.DateTimeFormat('ko-KR', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  hour12: false,
+});
+
 function WorkflowRuns({
   runs,
   evidenceUrl,
@@ -56,7 +62,7 @@ function WorkflowRuns({
           <li key={url} className="workflow-run-row">
             {startedAt && Number.isFinite(Date.parse(startedAt)) ? (
               <time dateTime={startedAt}>
-                {releaseTime.format(new Date(startedAt))} KST
+                {workflowRunTime.format(new Date(startedAt))}
               </time>
             ) : (
               <span>—</span>

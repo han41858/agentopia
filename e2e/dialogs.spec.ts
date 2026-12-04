@@ -5,6 +5,18 @@ import { alpha, alphaHeritage, alphaReport } from './fixtures.ts';
 import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import { expect, test } from './test.ts';
 
+async function expectWorkflowRunTime(time: Locator, startedAt: string) {
+  await expect(time).toHaveAttribute('datetime', startedAt);
+  const localTime = await time.evaluate((_, value) => {
+    return new Date(value).toLocaleString('ko-KR', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      hour12: false,
+    });
+  }, startedAt);
+  await expect(time).toHaveText(localTime);
+}
+
 async function expectWorkflowRunRows(rows: Locator) {
   for (const [index, row] of (await rows.all()).entries()) {
     await expect(row).toHaveCSS('border-top-width', '0px');
@@ -538,7 +550,7 @@ test.describe('상세 창', () => {
     const runs = dialog.getByRole('list', { name: 'GitHub Actions 실행 목록' });
     const latest = runs.getByRole('listitem').first();
     await expect(latest.getByRole('link', { name: 'CI' })).toBeVisible();
-    await expect(latest.locator('time')).toHaveText(/2026.*1.*15.*10:00 KST/);
+    await expectWorkflowRunTime(latest.locator('time'), '2026-01-15T01:00:00Z');
     const failure = latest.locator('.workflow-run-status');
     await expect(failure).toBeVisible();
     await expect(failure).toHaveText('failure');
@@ -611,92 +623,112 @@ test.describe('상세 창', () => {
     expect(github.count('activity')).toBe(0);
   });
 
-  test('이슈와 PR 팝업에서 최신 Actions 실행을 먼저 표시한다', async ({
-    page,
-  }) => {
-    const report = structuredClone(alphaReport);
-    const runs = [
-      {
-        title: 'CI',
-        status: 'success',
-        startedAt: '2026-01-14T16:30:00Z',
-      },
-      {
-        title: 'CI',
-        status: 'in_progress',
-        startedAt: '2026-01-14T16:23:45Z',
-      },
-      {
-        title: 'CI',
-        status: 'failure',
-        startedAt: '2026-01-14T16:23:05Z',
-      },
-      {
-        title: 'AI development',
-        status: 'cancelled',
-        startedAt: '2026-01-14T16:01:00Z',
-      },
-      { title: 'AI development', status: 'queued' },
-    ].map((run, index) => ({
-      ...run,
-      url: `https://github.com/${alpha}/actions/runs/${400 + index}`,
-    }));
-    const issue = report.quests.find(({ number }) => number === 1)!;
-    issue.runs = runs;
-    issue.evidence = runs[3]!;
-    report.forges!.find(({ number }) => number === 12)!.runs = runs;
-    await seedSettings(page, [alpha]);
-    await mockGitHub(page);
-    await page.route('**/api/github?**', (route) =>
-      new URL(route.request().url()).searchParams.has('branches')
-        ? route.fulfill({ json: report })
-        : route.fallback(),
-    );
-    await page.goto('/');
+  for (const { timezoneId, date, times } of [
+    {
+      timezoneId: 'Asia/Seoul',
+      date: '2026. 1. 15.',
+      times: ['01:30', '01:23', '01:23', '01:01'],
+    },
+    {
+      timezoneId: 'America/Los_Angeles',
+      date: '2026. 1. 14.',
+      times: ['08:30', '08:23', '08:23', '08:01'],
+    },
+  ]) {
+    test.describe(`브라우저 시간대: ${timezoneId}`, () => {
+      test.use({ timezoneId });
 
-    for (const [button, name] of [
-      [/^이슈 #1 /, '이슈 #1'],
-      [/PR #12/, 'PR #12'],
-    ] as const) {
-      await page.getByRole('button', { name: button }).click();
-      const dialog = page.getByRole('dialog', { name });
-      const list = dialog.getByRole('list', {
-        name: 'GitHub Actions 실행 목록',
-      });
-      const rows = list.getByRole('listitem');
-      await expect(rows).toHaveCount(runs.length);
-      await expect(list.locator('time')).toHaveText([
-        /01:30 KST/,
-        /01:23 KST/,
-        /01:23 KST/,
-        /01:01 KST/,
-      ]);
-      await expect(list.locator('.workflow-run-status')).toHaveText(
-        runs.map(({ status }) => status),
-      );
-      if (name === '이슈 #1') {
-        await expect(
-          rows.nth(3).getByText('근거', { exact: true }),
-        ).toBeVisible();
-      }
-      for (const [index, run] of runs.entries()) {
-        const row = rows.nth(index);
-        await expect(
-          row.getByRole('link', { name: run.title }),
-        ).toHaveAttribute('href', run.url);
-        if (run.startedAt) {
-          await expect(row.locator('time')).toHaveAttribute(
-            'datetime',
-            run.startedAt,
+      test('이슈와 PR 팝업에서 최신 Actions 실행을 현지 시각으로 표시한다', async ({
+        page,
+      }) => {
+        const report = structuredClone(alphaReport);
+        const runs = [
+          {
+            title: 'CI',
+            status: 'success',
+            startedAt: '2026-01-14T16:30:00Z',
+          },
+          {
+            title: 'CI',
+            status: 'in_progress',
+            startedAt: '2026-01-14T16:23:45Z',
+          },
+          {
+            title: 'CI',
+            status: 'failure',
+            startedAt: '2026-01-14T16:23:05Z',
+          },
+          {
+            title: 'AI development',
+            status: 'cancelled',
+            startedAt: '2026-01-14T16:01:00Z',
+          },
+          { title: 'AI development', status: 'queued' },
+          {
+            title: 'AI development',
+            status: 'skipped',
+            startedAt: 'invalid',
+          },
+        ].map((run, index) => ({
+          ...run,
+          url: `https://github.com/${alpha}/actions/runs/${400 + index}`,
+        }));
+        const issue = report.quests.find(({ number }) => number === 1)!;
+        issue.runs = runs;
+        issue.evidence = runs[3]!;
+        report.forges!.find(({ number }) => number === 12)!.runs = runs;
+        await seedSettings(page, [alpha]);
+        await mockGitHub(page);
+        await page.route('**/api/github?**', (route) =>
+          new URL(route.request().url()).searchParams.has('branches')
+            ? route.fulfill({ json: report })
+            : route.fallback(),
+        );
+        await page.goto('/');
+
+        for (const [button, name] of [
+          [/^이슈 #1 /, '이슈 #1'],
+          [/PR #12/, 'PR #12'],
+        ] as const) {
+          await page.getByRole('button', { name: button }).click();
+          const dialog = page.getByRole('dialog', { name });
+          const list = dialog.getByRole('list', {
+            name: 'GitHub Actions 실행 목록',
+          });
+          const rows = list.getByRole('listitem');
+          await expect(rows).toHaveCount(runs.length);
+          await expect(list.locator('time')).toHaveText(
+            times.map((time) => `${date} ${time}`),
           );
-        } else {
-          await expect(row.getByText('—', { exact: true })).toBeVisible();
+          await expect(list.locator('.workflow-run-status')).toHaveText(
+            runs.map(({ status }) => status),
+          );
+          if (name === '이슈 #1') {
+            await expect(
+              rows.nth(3).getByText('근거', { exact: true }),
+            ).toBeVisible();
+          }
+          for (const [index, run] of runs.entries()) {
+            const row = rows.nth(index);
+            await expect(
+              row.getByRole('link', { name: run.title }),
+            ).toHaveAttribute('href', run.url);
+            if (index < times.length) {
+              await expect(row.locator('time')).toHaveAttribute(
+                'datetime',
+                run.startedAt!,
+              );
+            } else {
+              await expect(row.locator('time')).toHaveCount(0);
+              await expect(row.getByText('—', { exact: true })).toBeVisible();
+            }
+          }
+          await page.keyboard.press('Escape');
+          await expect(dialog).toBeHidden();
         }
-      }
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden();
-    }
-  });
+      });
+    });
+  }
 
   test('좁은 PR 팝업은 CI 상태와 실행 목록을 캐릭터 없이 표시한다', async ({
     page,
@@ -1437,8 +1469,7 @@ test.describe('상세 창', () => {
     await expect(previousLink).toHaveAttribute('href', previousRun.url);
     await expect(rows.nth(1).getByText('—', { exact: true })).toBeVisible();
     const startedAt = failedRow.locator('time');
-    await expect(startedAt).toHaveAttribute('datetime', failedRun.startedAt);
-    await expect(startedAt).toHaveText(/2026.*1.*15.*10:00 KST/);
+    await expectWorkflowRunTime(startedAt, failedRun.startedAt);
     const badges = list.locator('.workflow-run-status');
     await expect(badges).toHaveText([
       'failure',
