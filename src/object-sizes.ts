@@ -3,6 +3,7 @@ export const objectSizes = {
   palace: 96,
   plaza: 80,
   moatBridge: 192,
+  compactMoatBridge: 168,
   facility: 48,
   adventurer: 28,
   officer: 32,

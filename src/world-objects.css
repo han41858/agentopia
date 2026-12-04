@@ -45,7 +45,7 @@
     --heritage-courtyard-padding-inline: 16px;
   }
 }
-.kingdom-area:has(> .branch-roads .branch-bridge) {
+.kingdom-area:has(> .branch-roads :is(.branch-bridge, .branch-bridge-space)) {
   /* Move only the wall; the bridge and facility rows keep their available width. */
   --kingdom-wall-inset: 3px;
 }
@@ -449,16 +449,6 @@
 }
 .text-button:hover {
   color: #fff1ca;
-}
-.work-list-button {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  width: max-content;
-  margin: 0 auto 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--mortar);
 }
 .quest-tree,
 .quest-tree ul {
