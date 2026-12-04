@@ -4,7 +4,7 @@ import { withCachedHistory } from '../src/snapshot.ts';
 import { makeForges } from './model.ts';
 import type { Pull, Report } from './model.ts';
 import { getReport, publicCommitSample } from './github-report.ts';
-import { client } from './github-client.ts';
+import { client, githubGraphql, rateLimitRequest } from './github-client.ts';
 import { nativePullLinks } from './github-pull-links.ts';
 import { githubGet, credentialScope } from './github-query.ts';
 import { githubDebugSnapshot } from './github-debug.ts';
@@ -1036,3 +1036,45 @@ for (const mode of ['public', 'authenticated'] as const) {
     );
   });
 }
+
+test('REST 429 and GraphQL rate errors stop follow-up requests in the same report', async (context) => {
+  const token = 'Bearer secondary_limit';
+  const fetch = context.mock.method(globalThis, 'fetch', async (url: string) =>
+    new URL(url).pathname === '/graphql'
+      ? Response.json({ errors: [{ type: 'RATE_LIMITED' }] })
+      : Response.json(
+          {},
+          {
+            status: 429,
+            headers: {
+              'retry-after': '45',
+              'x-ratelimit-resource': 'core',
+              'x-ratelimit-remaining': '23',
+            },
+          },
+        ),
+  );
+  const get = client(undefined, token);
+  await rateLimitRequest.run({}, async () => {
+    const before = Date.now();
+    await assert.rejects(
+      get('/user'),
+      (error: Error & { rateLimited?: boolean; retryAt?: number }) =>
+        error.rateLimited === true && (error.retryAt ?? 0) >= before + 45_000,
+    );
+    await assert.rejects(get('/user/repos'));
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(
+      githubDebugSnapshot(credentialScope(token)).core?.remaining,
+      23,
+    );
+  });
+  await rateLimitRequest.run({}, async () => {
+    await assert.rejects(
+      githubGraphql('query { viewer { login } }', {}, token),
+      { rateLimited: true },
+    );
+    await assert.rejects(get('/user/repos'));
+    assert.equal(fetch.mock.callCount(), 2);
+  });
+});

@@ -19,6 +19,9 @@ export async function githubResponse(
   authorization?: string,
   ticket?: string,
 ) {
+  // Heritage combines independent metrics and keeps successful partial results.
+  if (url.searchParams.get('heritage') === '1')
+    return loadGitHubResponse(url, method, authorization, ticket);
   const scope: { error?: GitHubError } = {};
   const result = await rateLimitRequest.run(scope, () =>
     loadGitHubResponse(url, method, authorization, ticket),

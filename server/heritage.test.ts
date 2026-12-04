@@ -123,6 +123,31 @@ test('authenticated heritage uses repository counts and never publishes truncate
     mergedPulls: { count: 25_000, source: 'github' },
   });
   assert.equal(fetch.mock.callCount(), 4);
+
+  fetch.mock.mockImplementation(async (input: string) => {
+    const path = new URL(input).pathname;
+    if (path === '/search/issues')
+      return Response.json(
+        {},
+        { status: 429, headers: { 'retry-after': '60' } },
+      );
+    if (path === '/graphql')
+      return Response.json({
+        data: { repository: { mergedPulls: { totalCount: 25_000 } } },
+      });
+    return Response.json([]);
+  });
+  const partial = await githubResponse(
+    url,
+    'GET',
+    'Bearer limited_search_token',
+  );
+  assert.equal(partial.status, 200);
+  assert.equal(JSON.parse(partial.body).resolvedIssues, undefined);
+  assert.deepEqual(JSON.parse(partial.body).mergedPulls, {
+    count: 25_000,
+    source: 'github',
+  });
 });
 
 test('counts submitted reviews when all PRs fit and rejects a non-completed issue result', async (context) => {

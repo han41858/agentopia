@@ -45,12 +45,10 @@ function responseError(response: Response, rateLimited: boolean) {
       ? Number(response.headers.get('x-ratelimit-reset')) * 1000
       : 0;
   const until = Math.max(retryAt || 0, reset || 0);
-  return rememberRateLimit(
-    new GitHubError(
-      response.status,
-      rateLimited,
-      rateLimited && Number.isFinite(until) && until > now ? until : undefined,
-    ),
+  return new GitHubError(
+    response.status,
+    rateLimited,
+    rateLimited && Number.isFinite(until) && until > now ? until : undefined,
   );
 }
 
@@ -80,7 +78,8 @@ export function client(
     ttl = 0,
     mode?: 'branch-probe',
   ): Promise<T> {
-    checkRateLimit();
+    const search = path.startsWith('/search/');
+    if (!search) checkRateLimit();
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
@@ -106,12 +105,11 @@ export function client(
             /rate limit/i.test(payload?.message ?? '');
         }
         const error = responseError(response, rateLimited);
-        if (
-          !token &&
-          rateLimited &&
-          !path.startsWith('/search/') &&
-          (response.headers.get('x-ratelimit-resource') ?? 'core') === 'core'
-        ) {
+        const core =
+          !search &&
+          (response.headers.get('x-ratelimit-resource') ?? 'core') === 'core';
+        if (core) rememberRateLimit(error);
+        if (!token && rateLimited && core) {
           const until = error.retryAt ?? Date.now() + publicReportTtl;
           if (until > (publicRateLimit.current?.until ?? 0))
             publicRateLimit.current = { until, error };
@@ -215,7 +213,8 @@ async function fetchGraphqlResult<T>(
       (response.headers.get('x-ratelimit-remaining') === '0' ||
         response.headers.has('retry-after') ||
         /rate limit/i.test(body?.message ?? '')));
-  if (!response.ok || limited) throw responseError(response, Boolean(limited));
+  if (!response.ok || limited)
+    throw rememberRateLimit(responseError(response, Boolean(limited)));
   if (!body) throw new GitHubError(502);
   return body;
 }
