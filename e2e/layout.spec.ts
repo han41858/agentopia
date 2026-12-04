@@ -2150,7 +2150,14 @@ for (const width of [1280, 411, 390, 320]) {
           );
           return {
             above: (label.top - palaceArt.bottom) / mapScale,
-            below: ((bridgeArt ?? plazaArt).top - label.bottom) / mapScale,
+            below:
+              ((bridgeArt?.top ??
+                node
+                  .querySelector('.branch-bridge-space')
+                  ?.getBoundingClientRect().top ??
+                plazaArt.top) -
+                label.bottom) /
+              mapScale,
             plazaGap: bridgeArt ? plazaArt.top - bridgeArt.bottom : undefined,
             lines: name.getClientRects().length,
             sizes: [palaceArt.size, bridgeArt?.size, [hit.width, hit.height]],
@@ -2169,7 +2176,7 @@ for (const width of [1280, 411, 390, 320]) {
           content: `
             .kingdom-area:has(.heritage-slot) { padding-top: 52px; }
             .kingdom-label { inset-block-start: -4px; }
-            .branch-roads:has(.branch-bridge) { margin-block-start: -6px; }
+            .branch-roads:has(.branch-bridge, .branch-bridge-space) { margin-block-start: -6px; }
           `,
         });
         const previousHeritage = await heritageArtGaps(area);
@@ -2190,10 +2197,7 @@ for (const width of [1280, 411, 390, 320]) {
         expect(current.above).toBeGreaterThan(0);
         expect(current.below).toBeGreaterThan(0);
         expect(previous.above - current.above).toBeCloseTo(4, 1);
-        expect(previous.below - current.below).toBeCloseTo(
-          mode === 'world' ? 2 : -4,
-          1,
-        );
+        expect(previous.below - current.below).toBeCloseTo(2, 1);
         if (current.plazaGap !== undefined)
           expect(current.plazaGap).toBeCloseTo(previous.plazaGap!, 1);
         expect(current.sizes).toEqual(previous.sizes);
@@ -2244,7 +2248,7 @@ for (const width of [1280, 411, 390, 320]) {
               .kingdom-label { inset-block-start: -4px; }
               .branch-roads { row-gap: 6px; margin-block-end: 14px; }
               .branch-roads:empty { margin: 0; }
-              .branch-roads:has(.branch-bridge) { margin-block: -6px 11px; }
+              .branch-roads:has(.branch-bridge, .branch-bridge-space) { margin-block: -6px 11px; }
             `,
           });
           const before = await measure();
@@ -2350,7 +2354,7 @@ for (const width of [1280, 411, 390, 320]) {
         const previousSpacing = await page.addStyleTag({
           content: `
             .branch-roads { row-gap: 9px; }
-            .branch-roads:has(.branch-bridge) { margin-block-end: 14px; }
+            .branch-roads:has(.branch-bridge, .branch-bridge-space) { margin-block-end: 14px; }
             .branch-road-tiers { row-gap: 8px; }
           `,
         });

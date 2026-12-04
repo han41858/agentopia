@@ -399,7 +399,7 @@
 .branch-roads:empty {
   margin: 0;
 }
-.branch-roads:has(.branch-bridge) {
+.branch-roads:has(.branch-bridge, .branch-bridge-space) {
   /* Use the transparent space above the bridge; keep it joined to the plaza. */
   margin-block: -12px var(--branch-facility-gap, 11px);
 }
@@ -441,7 +441,7 @@
   display: block;
   height: auto;
 }
-.branch-bridge + .branch-road-node {
+:is(.branch-bridge, .branch-bridge-space) + .branch-road-node {
   /* Bring the painted edges together across both SVGs' transparent margins. */
   margin-block-start: -14px;
 }
@@ -450,7 +450,8 @@
   width: 100%;
   justify-items: center;
 }
-.branch-bridge {
+.branch-bridge,
+.branch-bridge-space {
   max-width: 100%;
 }
 .branch-road-node[data-road-role='plaza'] {
@@ -799,7 +800,7 @@
   }
 }
 
-.branch-plaza .branch-bridge {
+.branch-plaza :is(.branch-bridge, .branch-bridge-space) {
   aspect-ratio: 96 / 28;
 }
 .branch-road-node[data-road-role='plaza'] img {

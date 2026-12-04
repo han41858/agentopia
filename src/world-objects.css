@@ -45,7 +45,7 @@
     --heritage-courtyard-padding-inline: 16px;
   }
 }
-.kingdom-area:has(> .branch-roads .branch-bridge) {
+.kingdom-area:has(> .branch-roads :is(.branch-bridge, .branch-bridge-space)) {
   /* Move only the wall; the bridge and facility rows keep their available width. */
   --kingdom-wall-inset: 3px;
 }

@@ -148,6 +148,9 @@ export function BranchRoadMap({
   const row = useRef<HTMLDivElement>(null);
   const mask = useId();
   const mode = useDisplayMode();
+  const moatSize = plazaRoad
+    ? objectSizes.moatBridge
+    : objectSizes.compactMoatBridge;
   const [region, setRegion] = useState<HTMLElement | null>(null);
   const [layout, setLayout] = useState<Layout>();
   // Serialized copy of `layout`, kept so each measurement is compared once.
@@ -404,13 +407,17 @@ export function BranchRoadMap({
           region,
         )}
       <div className="branch-plaza">
-        {mode === 'world' && (
+        {mode === 'world' ? (
           <WorldArt
             sprite="moatBridge"
             className="branch-bridge"
-            size={
-              plazaRoad ? objectSizes.moatBridge : objectSizes.compactMoatBridge
-            }
+            size={moatSize}
+          />
+        ) : (
+          <span
+            className="branch-bridge-space"
+            style={{ width: moatSize }}
+            aria-hidden="true"
           />
         )}
         {plazaRoad ? (
