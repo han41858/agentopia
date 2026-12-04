@@ -142,7 +142,7 @@ function registerRecoveryCase(group, testCase) {
         },
       }).trim();
     mkdirSync(remote);
-    git(remote, 'init', '-b', 'dev');
+    git(remote, 'init', '-b', 'main');
     writeFileSync(join(remote, 'README.md'), '# Test\n');
     writeFileSync(join(remote, 'AGENTS.md'), '# Instructions\n');
     git(remote, 'add', '.');
@@ -151,7 +151,7 @@ function registerRecoveryCase(group, testCase) {
     let advances = 0;
     let staleRead = false;
     function advance() {
-      git(remote, 'switch', 'dev');
+      git(remote, 'switch', 'main');
       advances++;
       writeFileSync(
         join(
@@ -189,7 +189,7 @@ function registerRecoveryCase(group, testCase) {
       GITHUB_STEP_SUMMARY: stepSummary,
       GITHUB_EVENT_PATH: event,
       GITHUB_REPOSITORY: repository,
-      GITHUB_REF: 'refs/heads/dev',
+      GITHUB_REF: 'refs/heads/main',
       GITHUB_EVENT_NAME: 'workflow_dispatch',
       GITHUB_RUN_ID: '1',
       GITHUB_RUN_ATTEMPT: '1',
@@ -564,7 +564,7 @@ function registerRecoveryCase(group, testCase) {
         );
         head = git(remote, 'rev-parse', 'HEAD');
         commits++;
-        git(remote, 'switch', 'dev');
+        git(remote, 'switch', 'main');
         if (['after', 'merge-conflict', 'adjacent-line'].includes(scenario))
           advance();
         if (scenario === 'interrupted-commit') throw Error('lost response');
@@ -597,7 +597,7 @@ function registerRecoveryCase(group, testCase) {
             ...(blocked ? [{ name: 'ai:stop' }] : []),
           ],
         });
-      if (path === '/git/ref/heads/dev') {
+      if (path === '/git/ref/heads/main') {
         if (
           scenario === 'publisher-auth' &&
           options.headers.authorization === 'Bearer mock-publisher'
@@ -723,7 +723,7 @@ function registerRecoveryCase(group, testCase) {
             '🎨 이슈 팝업: 제목 옆에 활동량 표시하고 파티 목록 정리',
           );
         assert.equal(body.draft, true);
-        assert.equal(body.base, 'dev');
+        assert.equal(body.base, 'main');
         assert.equal(body.head, branch);
         assert.equal(pr, undefined);
         if (scenario === 'interrupted-before-pr' && !resumed)
@@ -738,7 +738,7 @@ function registerRecoveryCase(group, testCase) {
           draft: true,
           body: body.body,
           head: { ref: branch, sha: head, repo: { full_name: repository } },
-          base: { ref: 'dev', repo: { full_name: repository } },
+          base: { ref: 'main', repo: { full_name: repository } },
         };
         if (scenario === 'interrupted-created-pr' && !resumed)
           throw Error('lost response');
@@ -986,7 +986,7 @@ function registerRecoveryCase(group, testCase) {
       if (scenario === 'manual-ci-manual-head') {
         git(remote, 'switch', branch);
         git(remote, 'commit', '--allow-empty', '-m', 'human change');
-        git(remote, 'switch', 'dev');
+        git(remote, 'switch', 'main');
       }
       const dispatch = (inputs) =>
         writeFileSync(
@@ -1455,13 +1455,13 @@ function registerRecoveryCase(group, testCase) {
       const reviewed = saved().head;
       advance();
       git(remote, 'switch', branch);
-      git(remote, 'merge', '--no-edit', 'dev');
+      git(remote, 'merge', '--no-edit', 'main');
       if (scenario === 'upstream-extra') {
         writeFileSync(join(remote, 'extra'), 'manual');
         git(remote, 'add', 'extra');
         git(remote, 'commit', '-m', 'manual addition');
       }
-      git(remote, 'switch', 'dev');
+      git(remote, 'switch', 'main');
       await import(runner + '?changed');
       assert.equal(saved().status, 'needs_human');
       process.env.GITHUB_RUN_ID = '2';
@@ -1481,7 +1481,7 @@ function registerRecoveryCase(group, testCase) {
     if (scenario === 'manual-head') {
       git(remote, 'switch', branch);
       git(remote, 'commit', '--allow-empty', '-m', 'human change');
-      git(remote, 'switch', 'dev');
+      git(remote, 'switch', 'main');
     }
     if (scenario === 'edited-issue') issueBody = 'New requirements';
     if (scenario === 'edited-pr') pr.title = 'Changed manually';

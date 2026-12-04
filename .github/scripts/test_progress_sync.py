@@ -221,7 +221,7 @@ class ProgressSyncTest(unittest.TestCase):
                 self.assertFalse(progress.reconcile_lifecycle(7, ready, 9))
             write.assert_not_called()
 
-    def test_merge_replay_requires_local_dev_merge_and_matching_checkpoint(self):
+    def test_merge_replay_requires_local_integration_merge_and_matching_checkpoint(self):
         target_repo = {"full_name": progress.journal.REPO}
         pull = {"merged_at": "2026-12-03T14:00:00Z",
                 "base": {"ref": "dev", "repo": target_repo},
@@ -238,7 +238,7 @@ class ProgressSyncTest(unittest.TestCase):
             checkpoint.reset_mock()
             for changes in [
                 {"merged_at": None},
-                {"base": {"ref": "main", "repo": target_repo}},
+                {"base": {"ref": "feature", "repo": target_repo}},
                 {"head": {"repo": {"full_name": "another/fork"}}},
             ]:
                 with self.subTest(changes=changes), patch.dict(pull, changes):

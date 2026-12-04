@@ -52,7 +52,7 @@ jobs:
     name: 개발·리뷰
     if: >-
       github.repository == 'han41858/agentopia' &&
-      github.ref == 'refs/heads/dev' &&
+      github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event.label.name == 'ai:develop' || github.event.label.name == 'ai:develop:claude')
     concurrency:
       group: ai-development-issue-${{ github.event.issue.number || inputs.issue }}
@@ -171,7 +171,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      - run: gh workflow run parent-completion.yml --repo "$GITHUB_REPOSITORY" --ref dev -f mode=parent -f issue="$AI_PARENT"
+      - run: gh workflow run parent-completion.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=parent -f issue="$AI_PARENT"
         env:
           GH_TOKEN: ${{ github.token }}
           AI_PARENT: ${{ needs.develop.outputs.sequence_parent }}

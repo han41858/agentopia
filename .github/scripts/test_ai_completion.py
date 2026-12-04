@@ -25,7 +25,7 @@ class CompletionTest(unittest.TestCase):
         state = {"head": head, "base": "base", "runId": 7}
         pull = {"number": 2, "state": "closed" if merged else "open", "merged_at": merged,
                 "head": {"sha": head, "repo": {"full_name": completion.REPO}},
-                "base": {"ref": "dev", "sha": "updated" if changed else "base"},
+                "base": {"ref": "main", "sha": "updated" if changed else "base"},
                 "draft": True, "title": "Fix", "body": "<!-- agentopia-ai-issue:1 -->", "node_id": "id"}
 
         issue_state = {"state": "open"}
@@ -42,7 +42,7 @@ class CompletionTest(unittest.TestCase):
                 pull.update(merged_at=True, merge_commit_sha="c" * 40, state="closed")
             if merged:
                 pull["merge_commit_sha"] = "c" * 40
-            if path == "git/ref/heads/dev":
+            if path == "git/ref/heads/main":
                 return {"object": {"sha": "updated" if changed else "base"}}
             if path == "pulls/2/merge" and merge_error:
                 raise RuntimeError("HTTP 502")
@@ -400,10 +400,10 @@ class CompletionTest(unittest.TestCase):
             "issue": completion.fingerprint("task", ""), "pull": completion.fingerprint(2, "Fix", "<!-- agentopia-ai-issue:1 -->")}}
         pull = {"number": 2, "title": "Fix", "body": "<!-- agentopia-ai-issue:1 -->", "draft": True,
                 "state": "open", "merged_at": None, "head": {"sha": "reviewed", "repo": {"full_name": completion.REPO}},
-                "base": {"sha": "old", "ref": "dev"}}
+                "base": {"sha": "old", "ref": "main"}}
         def repo(path, **kwargs):
             self.assertFalse(kwargs)
-            if path == "git/ref/heads/dev":
+            if path == "git/ref/heads/main":
                 return {"object": {"sha": "new"}}
             if path.startswith("pulls?"):
                 return [pull]
@@ -444,8 +444,8 @@ def merge_commit(name, email, message):
         "committer": {"name": name, "email": email}, "verification": {"verified": False}}}
 
 
-BOT_MERGE = merge_commit(*issue_journal.ACTIONS_GIT, "dev 기준 갱신\n\n<!-- agentopia-ai-issue:1 -->")
-CHAT_DEV_MERGE = merge_commit("Owner", "owner@example.com", "Merge branch 'dev' into ai/issue-1-codex")
+BOT_MERGE = merge_commit(*issue_journal.ACTIONS_GIT, "main 기준 갱신\n\n<!-- agentopia-ai-issue:1 -->")
+CHAT_DEV_MERGE = merge_commit("Owner", "owner@example.com", "Merge branch 'main' into ai/issue-1-codex")
 CHAT_COMMIT = {"sha": "4" * 40, "parents": [{"sha": "0" * 40}], "commit": {
     "message": "🐛 수정\n\nCo-authored-by: Codex <noreply@openai.com>",
     "author": {"name": "Codex", "email": "noreply@openai.com"},
@@ -471,7 +471,7 @@ class CompletionOutcomeTest(unittest.TestCase):
             ("no intervention", [api_commit(), BOT_MERGE], "", True, "autonomous"),
             ("manual resume only", [api_commit()], resumed, True, "resumed"),
             ("resume with chat-session commit", [api_commit(), CHAT_COMMIT], resumed, True, "manual"),
-            ("chat-session dev merge only", [api_commit(), CHAT_DEV_MERGE], "", True, "manual"),
+            ("chat-session main merge only", [api_commit(), CHAT_DEV_MERGE], "", True, "manual"),
             ("manual merge only", [api_commit()], "", False, "manual"),
             ("manual merge event", [api_commit()], event("manual_merge"), True, "manual"),
             ("web edit without marker", [api_commit(marker=False)], "", True, "manual"),

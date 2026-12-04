@@ -8,16 +8,16 @@ from pathlib import Path
 
 class EnvironmentTest(unittest.TestCase):
     def test_only_dev_branch_is_accepted(self):
-        dev = {"name": "dev", "type": "branch"}
+        main = {"name": "main", "type": "branch"}
         script = Path(__file__).with_name("check-ai-environment.sh")
         with tempfile.TemporaryDirectory() as directory:
             gh = Path(directory) / "gh"
             gh.write_text('#!/bin/sh\ncase "$2" in *branch-policies*) echo "$POLICIES";; *) echo "$ENVIRONMENT";; esac\n')
             gh.chmod(0o755)
             for custom, policies, expected in (
-                (True, [dev], True), (False, [dev], False), (True, [], False),
-                (True, [{"name": "dev", "type": "tag"}], False),
-                (True, [dev, {"name": "*", "type": "branch"}], False),
+                (True, [main], True), (False, [main], False), (True, [], False),
+                (True, [{"name": "main", "type": "tag"}], False),
+                (True, [main, {"name": "*", "type": "branch"}], False),
             ):
                 with self.subTest(custom=custom, policies=policies):
                     env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],

@@ -90,9 +90,9 @@ def automation_commit(commit, issue):
     if (committer == ("GitHub", "noreply@github.com") and parents == 1
             and (data.get("verification") or {}).get("verified")):
         return True
-    # run.mjs merges the latest dev locally with the Actions bot identity.
+    # run.mjs merges the latest integration branch locally with the Actions bot identity.
     return (author == committer == ACTIONS_GIT and parents == 2
-            and data["message"].startswith("dev 기준 갱신\n"))
+            and data["message"].startswith(("main 기준 갱신\n", "dev 기준 갱신\n")))
 
 
 def completion_outcome(issue, number, pull, body, *, automatic_merge):

@@ -31,7 +31,7 @@ jobs:
     name: PR 머지 및 이슈 종료
     if: >-
       github.repository == 'han41858/agentopia' &&
-      github.ref == 'refs/heads/dev'
+      github.ref == 'refs/heads/main'
     concurrency:
       group: >-
         ai-development-issue-${{ inputs.issue }}
@@ -86,7 +86,7 @@ jobs:
           AI_ISSUE: ${{ inputs.issue }}
       - name: 하위 이슈 종료 후 상위 이슈 재평가
         if: steps.completion.outputs.child_closed == 'true'
-        run: gh workflow run parent-completion.yml --ref dev -f mode=child -f issue="$AI_ISSUE"
+        run: gh workflow run parent-completion.yml --ref main -f mode=child -f issue="$AI_ISSUE"
         env:
           GH_TOKEN: ${{ github.token }}
           AI_ISSUE: ${{ inputs.issue }}
