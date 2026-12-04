@@ -54,6 +54,30 @@ function boxes(locator: Locator) {
   );
 }
 
+function readScreenshotPixels(
+  page: Page,
+  png: string,
+  points: [number, number][],
+) {
+  return page.evaluate(
+    async ({ png, points }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('스크린샷을 읽을 수 없습니다.');
+      context.drawImage(image, 0, 0);
+      return points.map(([x, y]) =>
+        Array.from(context.getImageData(x, y, 1, 1).data),
+      );
+    },
+    { png, points },
+  );
+}
+
 async function expectUsageBelowRefresh(page: Page) {
   const [refresh] = await boxes(page.locator('.refresh-button'));
   const [usage] = await boxes(page.locator('.refresh-usage'));
@@ -3104,7 +3128,7 @@ for (const width of [1280, 390, 320]) {
 
       test('두 모드에서 제목과 지도를 고정하고 같은 줄에 도구를 펼친다', async ({
         page,
-      }) => {
+      }, testInfo) => {
         const title = page.getByRole('heading', { name: 'Agentopia' });
         const open = page.getByRole('button', { name: '상단 도구 열기' });
         const close = page.getByRole('button', { name: '상단 도구 접기' });
@@ -3155,6 +3179,14 @@ for (const width of [1280, 390, 320]) {
             1,
           );
 
+          const clip = {
+            x: 0,
+            y: Math.floor(collapsedHit.y),
+            width,
+            height: Math.ceil(collapsedHit.height) + 1,
+          };
+          const collapsedPaint = await page.screenshot({ clip, scale: 'css' });
+
           // 표시 영역 왼쪽의 투명한 부분을 눌러 도구를 엽니다.
           await page.touchscreen.tap(
             Math.round((collapsedHit.x + collapsedFace.x) / 2),
@@ -3198,6 +3230,73 @@ for (const width of [1280, 390, 320]) {
             expect(button.x + button.width).toBeLessThanOrEqual(width);
           }
 
+          await controls.evaluate(async (node) => {
+            await Promise.all(
+              node.getAnimations().map((animation) => animation.finished),
+            );
+          });
+          const expandedPaint = await page.screenshot({ clip, scale: 'css' });
+          for (const [state, body] of [
+            ['collapsed', collapsedPaint],
+            ['expanded', expandedPaint],
+          ] as const) {
+            await testInfo.attach(`${width}px-${mode}-${state}-toolbar`, {
+              body,
+              contentType: 'image/png',
+            });
+          }
+
+          const pixelY = Math.floor(centerY) - clip.y;
+          const leftPoints: [number, number][] = [
+            [Math.ceil(refresh.x), Math.ceil(refresh.y) - clip.y],
+          ];
+          if (refresh.x >= 1) {
+            leftPoints.push([Math.max(0, Math.floor(refresh.x) - 2), pixelY]);
+          }
+
+          // 부분 픽셀과 버튼 테두리를 제외하고 책갈피 면까지의 연결부를 검사합니다.
+          const order = row[row.length - 1];
+          const firstConnectorX = Math.ceil(order.x + order.width);
+          const connectorPoints: [number, number][] = [];
+          for (let x = firstConnectorX; x < Math.floor(expandedFace.x); x++) {
+            connectorPoints.push([x, pixelY]);
+          }
+          expect(connectorPoints.length).toBeGreaterThan(0);
+
+          const points = [...leftPoints, ...connectorPoints];
+          const backdrop = [21, 33, 47, 255];
+          const collapsedPixels = await readScreenshotPixels(
+            page,
+            collapsedPaint.toString('base64'),
+            points,
+          );
+          for (const pixel of collapsedPixels.slice(leftPoints.length)) {
+            expect(pixel).not.toEqual(backdrop);
+          }
+          expect(
+            await readScreenshotPixels(
+              page,
+              expandedPaint.toString('base64'),
+              points,
+            ),
+          ).toEqual([
+            ...collapsedPixels.slice(0, leftPoints.length),
+            ...connectorPoints.map(() => backdrop),
+          ]);
+
+          // 책갈피의 터치 영역에 닿지 않는 실제 도구 간격만 대상으로 합니다.
+          if (firstConnectorX < Math.floor(row[0].x)) {
+            expect(
+              await page.evaluate(
+                ({ x, y }) =>
+                  Boolean(
+                    document.elementFromPoint(x, y)?.closest('.header-tools'),
+                  ),
+                { x: firstConnectorX + 0.5, y: centerY },
+              ),
+            ).toBe(false);
+          }
+
           const singles = page.locator(
             '.header-bookmark, .world-controls > button:not(.mode-switch)',
           );
@@ -3238,7 +3337,7 @@ for (const width of [1280, 390, 320]) {
             ),
           ).toBe(0);
 
-          // 펼친 상태에서도 표시 영역 왼쪽의 투명한 부분을 눌러 닫습니다.
+          // 펼친 상태에서도 책갈피의 표시 영역 왼쪽을 눌러 닫습니다.
           await page.touchscreen.tap(
             Math.round((row[0].x + expandedFace.x) / 2),
             Math.round(centerY),

@@ -719,14 +719,20 @@
     gap: var(--header-tool-gap);
   }
   .world-controls {
-    --tools-reveal-edge: 100%;
+    --tools-backdrop-overhang: calc(
+      var(--header-tool-gap) + var(--header-button-size)
+    );
+    --tools-reveal-right: calc(100% + var(--tools-backdrop-overhang));
+    --tools-reveal-edge: var(--tools-reveal-right);
     grid-template-areas: 'refresh mode add token order';
     isolation: isolate;
     visibility: hidden;
-    /* Reveal the button row behind the bookmark without clipping usage below it. */
+    /* Extend the reveal behind the bookmark without clipping usage below. */
     clip-path: polygon(
       var(--tools-reveal-edge) 0,
-      100% 0,
+      var(--tools-reveal-right) 0,
+      var(--tools-reveal-right) 100%,
+      100% 100%,
       100% calc(100% + 100vh),
       -100vw calc(100% + 100vh),
       -100vw 100%,
@@ -737,7 +743,9 @@
     content: '';
     position: absolute;
     z-index: -1;
-    inset: 0 0 0 calc(-1 * var(--header-tool-gap));
+    /* Start at refresh and continue across the gap behind the bookmark face. */
+    inset: 0 calc(-1 * var(--tools-backdrop-overhang)) 0 0;
+    border-radius: 7px;
     background: #15212f;
     pointer-events: none;
   }
@@ -774,7 +782,7 @@
     outline-offset: -4px;
   }
   .header-tools[data-open='true'] .world-controls {
-    --tools-reveal-edge: calc(-1 * var(--header-tool-gap));
+    --tools-reveal-edge: 0px;
     visibility: visible;
     pointer-events: auto;
   }
