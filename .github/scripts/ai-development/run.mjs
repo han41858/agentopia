@@ -591,7 +591,7 @@ async function main() {
       }
       if (!matches)
         throw new ManualChange(
-          '최신 dev와 기존 검토 커밋을 병합한 내용과 일치하지 않습니다. 수동 변경을 확인하세요.',
+          '최신 main과 기존 검토 커밋을 병합한 내용과 일치하지 않습니다. 수동 변경을 확인하세요.',
         );
       recovery.head = state.head = head;
       state.base = target;
@@ -947,7 +947,7 @@ async function main() {
     }
     if (state.modelRetryRequired && !manualResume) {
       console.log(
-        '모델 호출을 재개하려면 AI 자동 개발의 Run workflow에서 dev와 이슈 번호를 선택해 새 실행을 시작하세요.',
+        '모델 호출을 재개하려면 AI 자동 개발의 Run workflow에서 main과 이슈 번호를 선택해 새 실행을 시작하세요.',
       );
       return;
     }
@@ -970,7 +970,7 @@ async function main() {
     } catch (error) {
       if (![401, 403, 404].includes(error.status)) throw error;
       throw new Stop(
-        `게시 토큰으로 ${base} 브랜치를 읽지 못했습니다 (GitHub HTTP ${error.status}). GitHub의 ai-development 환경에서 AI_AUTOMATION_TOKEN의 유효성과 저장소 접근 범위를 확인하세요.`,
+        `게시 토큰으로 ${base} 브랜치를 읽지 못했습니다 (GitHub HTTP ${error.status}). GitHub 저장소 시크릿 AI_AUTOMATION_TOKEN의 유효성과 저장소 접근 범위를 확인하세요. ai-development 환경에 같은 이름의 시크릿이 있으면 그 값이 우선합니다.`,
         'publisher_auth',
       );
     }
