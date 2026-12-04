@@ -44,50 +44,89 @@ export const initialRepositories: Repository[] = [
   { slug: 'han41858/agentopia', private: false },
 ];
 
-export const legacyRepositoryListKey = 'agentopia.public-repositories';
-
-export const settingsVersion = 2;
+const legacyRepositoryListKey = 'agentopia.public-repositories';
+const legacyModeKey = 'agentopia.display-mode';
+const settingsVersion = 2;
 
 export const settingsKey = 'agentopia.github-settings';
 
 export type GitHubSettings = { token: string; repositories: Repository[] };
 
-export function readSettings(): GitHubSettings {
+function storedSettings(): Record<string, unknown> {
+  const saved = localStorage.getItem(settingsKey);
   try {
-    const saved = localStorage.getItem(settingsKey);
     const stored: unknown = JSON.parse(saved ?? 'null');
-    const settings = stored && typeof stored === 'object' ? stored : {};
-    const token =
-      'token' in settings && typeof settings.token === 'string'
-        ? settings.token
-        : '';
-    const list: unknown =
-      saved === null
-        ? JSON.parse(localStorage.getItem(legacyRepositoryListKey) ?? '[]')
-        : 'repositories' in settings
-          ? settings.repositories
-          : [];
-    const needsMigration =
-      !('version' in settings) || settings.version !== settingsVersion;
-    const repositories = new Map<string, Repository>(
-      needsMigration
-        ? initialRepositories.map((repo) => [repo.slug, repo])
-        : [],
-    );
-    if (Array.isArray(list)) {
-      for (const item of list as unknown[]) {
-        const repo = typeof item === 'object' && item !== null ? item : {};
-        const candidate =
-          saved === null ? item : 'slug' in repo ? repo.slug : undefined;
-        const slug =
-          typeof candidate === 'string' ? repositorySlug(candidate) : undefined;
-        const restricted = 'private' in repo && repo.private === true;
-        if (slug && (!restricted || token))
-          repositories.set(slug, { slug, private: restricted });
-      }
-    }
-    return { token, repositories: [...repositories.values()] };
+    return stored && typeof stored === 'object' && !Array.isArray(stored)
+      ? (stored as Record<string, unknown>)
+      : {};
   } catch {
-    return { token: '', repositories: initialRepositories };
+    return {};
   }
+}
+
+export function readToken() {
+  try {
+    const { token } = storedSettings();
+    return typeof token === 'string' ? token : '';
+  } catch {
+    return '';
+  }
+}
+
+export function storeToken(token: string) {
+  try {
+    // Leave pending legacy configuration intact on an explicit shared URL.
+    localStorage.setItem(
+      settingsKey,
+      JSON.stringify({ ...storedSettings(), token }),
+    );
+  } catch {
+    // Authentication can still change in the current tab.
+  }
+}
+
+export function readLegacyWorld(token: string) {
+  const settings = storedSettings();
+  const hasList = 'repositories' in settings;
+  const oldList = localStorage.getItem(legacyRepositoryListKey);
+  const mode = localStorage.getItem(legacyModeKey);
+  if (!hasList && oldList === null && mode === null) return undefined;
+
+  let list: unknown = settings.repositories;
+  if (!hasList && oldList !== null) {
+    try {
+      list = JSON.parse(oldList);
+    } catch {
+      list = undefined;
+    }
+  }
+  const repositories = new Map<string, Repository>(
+    hasList && settings.version === settingsVersion && Array.isArray(list)
+      ? []
+      : initialRepositories.map((repo) => [repo.slug, repo]),
+  );
+  if (Array.isArray(list)) {
+    for (const item of list as unknown[]) {
+      const repo = typeof item === 'object' && item !== null ? item : {};
+      const candidate = hasList
+        ? 'slug' in repo
+          ? repo.slug
+          : undefined
+        : item;
+      const slug =
+        typeof candidate === 'string' ? repositorySlug(candidate) : undefined;
+      const restricted = 'private' in repo && repo.private === true;
+      if (slug && (!restricted || token))
+        repositories.set(slug, { slug, private: restricted });
+    }
+  }
+  return { repositories: [...repositories.values()], mode };
+}
+
+export function clearLegacyWorld() {
+  const settings = storedSettings();
+  delete settings.repositories;
+  localStorage.setItem(settingsKey, JSON.stringify(settings));
+  localStorage.removeItem(legacyRepositoryListKey);
+  localStorage.removeItem(legacyModeKey);
 }

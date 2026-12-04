@@ -1,39 +1,23 @@
 import { useEffect } from 'react';
-import {
-  readSettings,
-  settingsKey,
-  settingsVersion,
-  legacyRepositoryListKey,
-} from './settings.ts';
-import type { GitHubSettings } from './settings.ts';
+import { readToken, settingsKey } from './settings.ts';
 
-export function useSettingsStorage(
-  settings: GitHubSettings,
-  restore: (next: GitHubSettings) => void,
-) {
+export function useSettingsStorage(restore: (token: string) => void) {
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        settingsKey,
-        JSON.stringify({ version: settingsVersion, ...settings }),
-      );
-      localStorage.removeItem(legacyRepositoryListKey);
-    } catch {
-      // The current tab can still use the settings when storage is unavailable.
-    }
-  }, [settings]);
-
-  useEffect(() => {
-    function restoreSettings(event: StorageEvent) {
+    function restoreToken(event: StorageEvent) {
       if (
-        event.storageArea !== localStorage ||
-        (event.key !== null && event.key !== settingsKey)
+        event.storageArea === localStorage &&
+        (event.key === null || event.key === settingsKey)
       )
-        return;
-      const next = readSettings();
-      restore(next);
+        restore(readToken());
     }
-    window.addEventListener('storage', restoreSettings);
-    return () => window.removeEventListener('storage', restoreSettings);
+    function restoreCachedPage(event: PageTransitionEvent) {
+      if (event.persisted) restore(readToken());
+    }
+    window.addEventListener('storage', restoreToken);
+    window.addEventListener('pageshow', restoreCachedPage);
+    return () => {
+      window.removeEventListener('storage', restoreToken);
+      window.removeEventListener('pageshow', restoreCachedPage);
+    };
   }, [restore]);
 }
