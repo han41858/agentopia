@@ -970,7 +970,7 @@ async function main() {
     } catch (error) {
       if (![401, 403, 404].includes(error.status)) throw error;
       throw new Stop(
-        `게시 토큰으로 ${base} 브랜치를 읽지 못했습니다 (GitHub HTTP ${error.status}). GitHub의 ai-development 환경에서 AI_AUTOMATION_TOKEN의 유효성과 저장소 접근 범위를 확인하세요.`,
+        `게시 토큰으로 ${base} 브랜치를 읽지 못했습니다 (GitHub HTTP ${error.status}). GitHub 저장소 시크릿 AI_AUTOMATION_TOKEN의 유효성과 저장소 접근 범위를 확인하세요. ai-development 환경에 같은 이름의 시크릿이 있으면 그 값이 우선합니다.`,
         'publisher_auth',
       );
     }
