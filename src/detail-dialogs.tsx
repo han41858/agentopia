@@ -434,13 +434,11 @@ export function FacilityRows({
 export function PlazaDetail({
   region,
   pulls,
-  title = '개발 광장',
   openPull,
   close,
 }: {
   region: Region;
   pulls: PullQuest[];
-  title?: string;
   openPull: (pull: PullQuest) => void;
   close: () => void;
 }) {
@@ -451,7 +449,7 @@ export function PlazaDetail({
       (right.finishedAt ?? '').localeCompare(left.finishedAt ?? ''),
     );
   return (
-    <Dialog className="detail-dialog" title={title} close={close}>
+    <Dialog className="detail-dialog" title="개발 광장" close={close}>
       <h4>작업중</h4>
       {current.length ? (
         <FacilityRows entries={current} openPull={openPull} />

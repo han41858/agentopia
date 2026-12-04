@@ -568,11 +568,6 @@ function App() {
           <PlazaDetail
             region={selectedRoad.region}
             pulls={reportForges(snapshots[selectedRoad.region.slug]?.report)}
-            title={
-              roadPlacements.get(selectedRoad.region.slug)?.plazaRoad
-                ? undefined
-                : '작업 목록'
-            }
             openPull={(item) => openPull(selectedRoad.region, item)}
             close={() => setSelectedRoad(undefined)}
           />

@@ -125,11 +125,13 @@ export function BranchRoadMap({
   highlightedPull,
   highlightedIssue,
   open,
+  openPlaza,
 }: {
   placement: ReturnType<typeof placeBranchRoads>;
   highlightedPull?: number;
   highlightedIssue?: number;
   open: (selection: RoadSelection) => void;
+  openPlaza: () => void;
 }) {
   const {
     roads,
@@ -161,7 +163,7 @@ export function BranchRoadMap({
       const next = measureRoadLayout(area, {
         palace,
         plaza,
-        bridge,
+        bridge: mode === 'world' && bridge,
         palaceRoad,
         visible,
         roads,
@@ -214,7 +216,7 @@ export function BranchRoadMap({
       observer.disconnect();
       changes.disconnect();
     };
-  }, [palace, plaza, bridge, palaceRoad, visible, roads]);
+  }, [palace, plaza, bridge, palaceRoad, visible, roads, mode]);
 
   const focusedPulls = new Set<number>();
   if (highlightedPull !== undefined) focusedPulls.add(highlightedPull);
@@ -298,7 +300,11 @@ export function BranchRoadMap({
         onPointerLeave={() => setActive(undefined)}
         onFocus={() => setActive(road.name)}
         onBlur={() => setActive(undefined)}
-        onClick={() => open({ roads: [road], partial: false })}
+        onClick={() =>
+          road.role === 'plaza'
+            ? openPlaza()
+            : open({ roads: [road], partial: false })
+        }
       >
         {road.role === 'plaza' ? (
           <WorldArt sprite="plaza" size={objectSizes.plaza} />
@@ -397,18 +403,28 @@ export function BranchRoadMap({
           </svg>,
           region,
         )}
-      {plazaRoad && (
-        <div className="branch-plaza">
-          {bridge && (
-            <WorldArt
-              sprite="moatBridge"
-              className="branch-bridge"
-              size={objectSizes.moatBridge}
-            />
-          )}
-          {roadButton(plazaRoad)}
-        </div>
-      )}
+      <div className="branch-plaza">
+        {mode === 'world' && (
+          <WorldArt
+            sprite="moatBridge"
+            className="branch-bridge"
+            size={objectSizes.moatBridge}
+          />
+        )}
+        {plazaRoad ? (
+          roadButton(plazaRoad)
+        ) : (
+          <button
+            type="button"
+            className="branch-road-node"
+            data-road-role="plaza"
+            aria-label="개발 광장"
+            onClick={openPlaza}
+          >
+            <WorldArt sprite="plaza" size={objectSizes.plaza} />
+          </button>
+        )}
+      </div>
       {(rows.length > 0 || showMore) && (
         <div className="branch-road-tiers">
           {rows.map((roadsAtDepth, depth) => (

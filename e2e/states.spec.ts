@@ -56,16 +56,21 @@ test.describe('예외 상태', () => {
     await expect(healthy.locator('.monster-marker')).toHaveCount(4);
   });
 
-  test('광장(dev)이 없는 저장소는 작업 목록 단추로 PR 목록을 연다', async ({
+  test('왕궁과 기본 브랜치가 같아도 개발 광장에서 PR 목록을 연다', async ({
     page,
   }) => {
     await openWorld(page, [noPlaza]);
     const kingdom = page.getByRole('region', { name: 'noplaza' });
-    await expect(kingdom.locator('.branch-plaza')).toHaveCount(0);
+    await expect(kingdom.locator('.branch-bridge')).toBeVisible();
+    await expect(kingdom.locator('[data-road-node="main"]')).toHaveCount(0);
+    await expect(kingdom.locator('[data-road-key="perf/cache"]')).toHaveCount(
+      1,
+    );
+    await expect(kingdom.locator('[data-road-key="pr-21"]')).toHaveCount(1);
     await expect(kingdom.locator('.facility-marker')).toHaveText(['PR #21']);
 
-    await kingdom.getByRole('button', { name: '작업 목록' }).click();
-    const dialog = page.getByRole('dialog', { name: '작업 목록' });
+    await kingdom.getByRole('button', { name: '개발 광장' }).click();
+    const dialog = page.getByRole('dialog', { name: '개발 광장' });
     await expect(dialog.locator('.quest-row small')).toHaveText(['PR #21']);
     await expect(dialog.getByText('장비 검수 중')).toBeVisible();
     await expect(
@@ -73,7 +78,20 @@ test.describe('예외 상태', () => {
     ).toHaveCount(0);
   });
 
-  test('활동이 없는 저장소는 왕궁만 그리고 배포 기록이 없다고 알린다', async ({
+  test('간단 모드의 기본 브랜치 광장은 해자 없이 작업 목록을 연다', async ({
+    page,
+  }) => {
+    await openWorld(page, [noPlaza], 'simple');
+    const kingdom = page.getByRole('region', { name: 'noplaza' });
+    await expect(kingdom.locator('.branch-bridge')).toHaveCount(0);
+    await expect(kingdom.locator('[data-road-node="main"]')).toHaveCount(0);
+    await kingdom.getByRole('button', { name: '개발 광장' }).click();
+    await expect(page.getByRole('dialog', { name: '개발 광장' })).toContainText(
+      'PR #21',
+    );
+  });
+
+  test('활동이 없는 저장소는 왕궁과 개발 광장을 그리고 배포 기록이 없다고 알린다', async ({
     page,
   }) => {
     await openWorld(page, [empty]);
@@ -82,7 +100,10 @@ test.describe('예외 상태', () => {
     await expect(kingdom.locator('.facility-marker')).toHaveCount(0);
     await expect(kingdom.locator('.monster-marker')).toHaveCount(0);
     await expect(kingdom.locator('.heritage-slot')).toHaveCount(0);
-    await expect(kingdom.locator('.branch-road-node')).toHaveCount(0);
+    await expect(
+      kingdom.getByRole('button', { name: '개발 광장' }),
+    ).toBeVisible();
+    await expect(kingdom.locator('[data-road-node]')).toHaveCount(0);
     await expect(
       kingdom.getByRole('button', { name: '작업 목록' }),
     ).toHaveCount(0);

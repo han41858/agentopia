@@ -651,7 +651,7 @@ test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
     [1, false],
     [1, true],
   ] as const) {
-    test(`유산 ${slots}개 · 다리 ${bridge ? '있음' : '없음'}`, async ({
+    test(`유산 ${slots}개 · ${bridge ? '독립 브랜치' : '왕궁 브랜치'} 광장`, async ({
       page,
     }, testInfo) => {
       await openWorld(page, [empty], 'world');
@@ -693,7 +693,7 @@ test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
         .locator('.kingdom-area');
       await expect(area.locator('.kingdom')).toBeVisible();
       await expect(area.locator('.heritage-slot')).toHaveCount(slots);
-      await expect(area.locator('.branch-bridge')).toHaveCount(bridge ? 1 : 0);
+      await expect(area.locator('.branch-bridge')).toHaveCount(1);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
       const art = await heritageArtGaps(area, slots > 0);
@@ -2087,12 +2087,9 @@ for (const width of [1280, 411, 390, 320]) {
     test('두 모드에서 유산과 긴 저장소 이름 주변의 그림 여백을 줄인다', async ({
       page,
     }) => {
-      const area = page.locator('.kingdom-area:has(.branch-bridge)');
-      const withoutBridge = page.locator(
-        '.kingdom-area:not(:has(.branch-bridge))',
-      );
-      await expect(area).toHaveCount(1);
-      await expect(withoutBridge).toHaveCount(1);
+      const area = page
+        .getByRole('region', { name: 'alpha', exact: true })
+        .locator('.kingdom-area');
 
       const measure = () =>
         area.evaluate(async (node) => {
@@ -2105,11 +2102,11 @@ for (const width of [1280, 411, 390, 320]) {
           );
           const button = node.querySelector('.kingdom');
           const name = node.querySelector('.kingdom-label strong');
-          if (!palace || !bridge || !plaza || !button || !name)
+          if (!palace || !plaza || !button || !name)
             throw new Error(
               '왕궁, 저장소 이름, 다리 또는 개발 광장을 찾지 못했습니다.',
             );
-          await Promise.all([bridge, plaza].map((image) => image.decode()));
+          await Promise.all([bridge?.decode(), plaza.decode()]);
           // 월드 모드의 인라인 SVG 왕궁은 같은 크기의 이미지로 그려 측정합니다.
           let palaceImage: HTMLImageElement;
           if (palace instanceof HTMLImageElement) palaceImage = palace;
@@ -2154,7 +2151,7 @@ for (const width of [1280, 411, 390, 320]) {
           }
 
           const palaceArt = paintedBounds(palace, palaceImage);
-          const bridgeArt = paintedBounds(bridge, bridge);
+          const bridgeArt = bridge ? paintedBounds(bridge, bridge) : undefined;
           const plazaArt = paintedBounds(plaza, plaza);
           const label = name.getBoundingClientRect();
           const hit = button.getBoundingClientRect();
@@ -2164,10 +2161,10 @@ for (const width of [1280, 411, 390, 320]) {
           );
           return {
             above: (label.top - palaceArt.bottom) / mapScale,
-            below: (bridgeArt.top - label.bottom) / mapScale,
-            plazaGap: plazaArt.top - bridgeArt.bottom,
+            below: ((bridgeArt ?? plazaArt).top - label.bottom) / mapScale,
+            plazaGap: bridgeArt ? plazaArt.top - bridgeArt.bottom : undefined,
             lines: name.getClientRects().length,
-            sizes: [palaceArt.size, bridgeArt.size, [hit.width, hit.height]],
+            sizes: [palaceArt.size, bridgeArt?.size, [hit.width, hit.height]],
           };
         });
 
@@ -2179,7 +2176,6 @@ for (const width of [1280, 411, 390, 320]) {
 
         const currentHeritage = await heritageArtGaps(area);
         const current = await measure();
-        const [currentWithoutBridge] = await boxes(withoutBridge);
         const previousSpacing = await page.addStyleTag({
           content: `
             .kingdom-area:has(.heritage-slot) { padding-top: 52px; }
@@ -2189,7 +2185,6 @@ for (const width of [1280, 411, 390, 320]) {
         });
         const previousHeritage = await heritageArtGaps(area);
         const previous = await measure();
-        const [previousWithoutBridge] = await boxes(withoutBridge);
         await previousSpacing.evaluate((node) => {
           node.parentNode?.removeChild(node);
         });
@@ -2199,16 +2194,20 @@ for (const width of [1280, 411, 390, 320]) {
         expect(previousHeritage.above - currentHeritage.above).toBeGreaterThan(
           1,
         );
-        expect(currentHeritage.below).toBeCloseTo(previousHeritage.below, 1);
+        // SVG alpha bounds are rounded to bitmap pixels on each measurement.
+        expect(currentHeritage.below).toBeCloseTo(previousHeritage.below, 0);
         expect(current.lines).toBeGreaterThan(1);
         expect(current.lines).toBe(previous.lines);
         expect(current.above).toBeGreaterThan(0);
         expect(current.below).toBeGreaterThan(0);
         expect(previous.above - current.above).toBeCloseTo(4, 1);
-        expect(previous.below - current.below).toBeCloseTo(2, 1);
-        expect(current.plazaGap).toBeCloseTo(previous.plazaGap, 1);
+        expect(previous.below - current.below).toBeCloseTo(
+          mode === 'world' ? 2 : -4,
+          1,
+        );
+        if (current.plazaGap !== undefined)
+          expect(current.plazaGap).toBeCloseTo(previous.plazaGap!, 1);
         expect(current.sizes).toEqual(previous.sizes);
-        expect(currentWithoutBridge.height).toBe(previousWithoutBridge.height);
       }
     });
 

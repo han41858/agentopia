@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import type { PullQuest, Region } from '../server/model.ts';
 import type { Heritage } from '../server/heritage.ts';
-import { BranchRoadMap } from './branch-road-map.tsx';
+import { BranchRoadMap, placeBranchRoads } from './branch-road-map.tsx';
 import type { RoadPlacement, RoadSelection } from './branch-road-map.tsx';
 import type { HeritageSelection } from './detail-dialogs.tsx';
 import { isCurrentFacility } from './facility-kind.ts';
@@ -18,6 +18,8 @@ import { requestHeritage } from './request.ts';
 import { reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
 import { WorldArt } from './world-art.tsx';
+
+const emptyPlacement = placeBranchRoads(undefined);
 
 export type RoadTarget = {
   region: Region;
@@ -106,35 +108,17 @@ export const KingdomRegion = memo(function KingdomRegion({
             <strong>{region.name}</strong>
           </span>
         </button>
-        {placement && (
-          <BranchRoadMap
-            placement={placement}
-            highlightedIssue={
-              localFocus?.kind !== 'pull' ? localFocus?.number : undefined
-            }
-            highlightedPull={
-              localFocus?.kind === 'pull' ? localFocus.number : undefined
-            }
-            open={(selection) =>
-              openRoad({
-                region,
-                selection:
-                  selection.roads.length === 1 &&
-                  selection.roads[0].role === 'plaza'
-                    ? 'plaza'
-                    : selection,
-              })
-            }
-          />
-        )}
-        {!placement?.plazaRoad && forges.length > 0 && (
-          <button
-            className="text-button work-list-button"
-            onClick={() => openRoad({ region, selection: 'plaza' })}
-          >
-            작업 목록
-          </button>
-        )}
+        <BranchRoadMap
+          placement={placement ?? emptyPlacement}
+          highlightedIssue={
+            localFocus?.kind !== 'pull' ? localFocus?.number : undefined
+          }
+          highlightedPull={
+            localFocus?.kind === 'pull' ? localFocus.number : undefined
+          }
+          open={(selection) => openRoad({ region, selection })}
+          openPlaza={() => openRoad({ region, selection: 'plaza' })}
+        />
         {visibleFacilities.length > 0 && (
           <ul
             className="expeditions kingdom-workshops"
