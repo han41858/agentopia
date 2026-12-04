@@ -153,13 +153,13 @@ def request_recovery(issue, state, feedback=None, blocker=None, ci=None):
     if blocker:
         extra += ["-f", f"ci_blocker={blocker}"]
     subprocess.run(["gh", "workflow", "run", "ai-development.yml", "--repo", REPO,
-                    "--ref", "dev", "-f", f"issue={issue}", "-f", f"recovery_run={state['runId']}", *extra],
+                    "--ref", "main", "-f", f"issue={issue}", "-f", f"recovery_run={state['runId']}", *extra],
                    check=True)
     print(f"Issue #{issue}: requested development recovery and fresh validation.")
 
 
-def dev_head():
-    return repo("git/ref/heads/dev")["object"]["sha"]
+def main_head():
+    return repo("git/ref/heads/main")["object"]["sha"]
 
 
 def restore_draft(current):
@@ -170,7 +170,7 @@ def restore_draft(current):
 
 def restore_if_unchanged(current, previous):
     if (current["state"] == "open" and not current["draft"]
-            and current["head"]["sha"] == previous["head"]["sha"] and current["base"]["ref"] == "dev"
+            and current["head"]["sha"] == previous["head"]["sha"] and current["base"]["ref"] == "main"
             and current["body"] == previous["body"] and current["title"] == previous["title"]):
         restore_draft(current)
 
@@ -181,7 +181,7 @@ def current_target(issue, number, state, *, undrafted_pr=None):
             restore_if_unchanged(repo(f"pulls/{number}"), undrafted_pr)
         return None
     current = repo(f"pulls/{number}")
-    if current["head"]["sha"] != state["head"] or current["base"]["ref"] != "dev" or current["state"] != "open":
+    if current["head"]["sha"] != state["head"] or current["base"]["ref"] != "main" or current["state"] != "open":
         raise ManualChange("PR changed since review. Human confirmation required.")
     recovery = state.get("recovery")
     if recovery:
@@ -191,7 +191,7 @@ def current_target(issue, number, state, *, undrafted_pr=None):
         if (fingerprint(data["title"], data.get("body")) != recovery["issue"]
                 or fingerprint(number, current["title"], current["body"]) != recovery["pull"]):
             raise ManualChange("Issue or PR was edited since review. Human confirmation required.")
-    if dev_head() != state["base"]:
+    if main_head() != state["base"]:
         if undrafted_pr:
             restore_if_unchanged(current, undrafted_pr)
         request_recovery(issue, state)
@@ -207,7 +207,7 @@ def current_ci(head, branch, number):
 
 def merged_target(pull, head):
     return (pull.get("merged_at") and pull["head"]["sha"] == head
-            and pull["base"]["ref"] == "dev"
+            and pull["base"]["ref"] == "main"
             and re.fullmatch(r"[0-9a-f]{40}", pull.get("merge_commit_sha") or ""))
 
 
@@ -243,7 +243,7 @@ def complete(issue, run_id):
     if developer not in {"claude", "codex"}:
         return
     branch = f"ai/issue-{issue}-{developer}"
-    pulls = repo(f"pulls?state=all&base=dev&head=han41858:{branch}")
+    pulls = repo(f"pulls?state=all&base=main&head=han41858:{branch}")
     matches = [p for p in pulls if p["head"]["sha"] == head
                and p["head"]["repo"] and p["head"]["repo"]["full_name"] == REPO
                and f"<!-- agentopia-ai-issue:{issue} -->" in (p["body"] or "")]
@@ -278,7 +278,7 @@ def complete(issue, run_id):
                 if ci["conclusion"] != "success":
                     raise RuntimeError(f"CI did not pass: {ci['html_url']}")
                 break
-            if dev_head() != state["base"]:
+            if main_head() != state["base"]:
                 if not current_target(issue, number, state):
                     return
             time.sleep(10)
@@ -320,7 +320,7 @@ def complete(issue, run_id):
                      "CI 통과", ci=latest, kind="ci_passed")
     confirmed = repo(f"pulls/{number}")
     if not merged_target(confirmed, head):
-        raise RuntimeError("Cannot confirm the reviewed HEAD merged into dev.")
+        raise RuntimeError("Cannot confirm the reviewed HEAD merged into main.")
     record_event(issue, state, number, f"merge:{head}", f"PR #{number} 머지 확인", kind="merged")
     data = repo(f"issues/{issue}")
     if data["state"] == "open":

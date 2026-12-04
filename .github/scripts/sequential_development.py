@@ -1,4 +1,4 @@
-"""Coordinate opted-in, directly linked GitHub sub-issues on dev."""
+"""Coordinate opted-in, directly linked GitHub sub-issues on main."""
 import base64
 import json
 import os
@@ -163,7 +163,7 @@ def verified_completion(child):
     source = pr.get("head") or {}
     head, branch = source.get("sha"), source.get("ref")
     if (pr.get("number") != pull_number or not pr.get("merged_at")
-            or base.get("ref") != "dev" or (base.get("repo") or {}).get("full_name") != REPO
+            or base.get("ref") not in {"main", "dev"} or (base.get("repo") or {}).get("full_name") != REPO
             or not re.fullmatch(r"[a-f0-9]{40}", pr.get("merge_commit_sha") or "")
             or not re.fullmatch(r"[a-f0-9]{40}", head or "")
             or not branch or (source.get("repo") or {}).get("full_name") != REPO):
@@ -202,13 +202,13 @@ def next_child(children):
         if child["state"] == "open":
             return child
         if not verified_completion(child):
-            raise Hold(f"서브 이슈 #{child['number']}의 최종 HEAD 리뷰·CI 및 dev 머지를 확인하세요.")
+            raise Hold(f"서브 이슈 #{child['number']}의 최종 HEAD 리뷰·CI 및 main 머지를 확인하세요.")
     return None
 
 
 def dispatch(number, parent):
     subprocess.run([
-        "gh", "workflow", "run", "ai-development.yml", "--repo", REPO, "--ref", "dev",
+        "gh", "workflow", "run", "ai-development.yml", "--repo", REPO, "--ref", "main",
         "-f", f"issue={number}", "-f", f"sequence_parent={parent}",
     ], check=True, capture_output=True, text=True)
 
@@ -254,7 +254,7 @@ def reconcile(number, *, confirm=False, actor=None):
             raise Hold("순차 계획이 조회 중 바뀌었습니다. 현재 계획을 확인하세요.")
         updated = dict(state, plan=plan, active=active, reconfirm=False)
         if target is None:
-            save_sequence(number, comment, updated, "검증 완료", "모든 직접 서브 이슈의 리뷰·CI와 dev 머지를 확인했습니다.")
+            save_sequence(number, comment, updated, "검증 완료", "모든 직접 서브 이슈의 리뷰·CI와 main 머지를 확인했습니다.")
             return "complete"
         child = target["number"]
         selected = labels(target) & DEVELOPERS
@@ -355,7 +355,7 @@ if __name__ == "__main__":
         parent = parent_of(number)
         if parent and parent.get("repository_url") == REPOSITORY_URL and SEQUENTIAL in labels(parent):
             subprocess.run([
-                "gh", "workflow", "run", "parent-completion.yml", "--repo", REPO, "--ref", "dev",
+                "gh", "workflow", "run", "parent-completion.yml", "--repo", REPO, "--ref", "main",
                 "-f", "mode=parent", "-f", f"issue={parent['number']}",
             ], check=True, capture_output=True, text=True)
     else:

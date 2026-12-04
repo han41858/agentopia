@@ -53,7 +53,7 @@ def merged_progress_target(number):
     head = pull.get("head") or {}
     if (
         not pull.get("merged_at")
-        or base.get("ref") != "dev"
+        or base.get("ref") not in {"main", "dev"}
         or (base.get("repo") or {}).get("full_name") != journal.REPO
         or (head.get("repo") or {}).get("full_name") != journal.REPO
     ):
@@ -110,7 +110,7 @@ def reconcile_lifecycle(issue, state, merged_pull):
         return True  # The automatic completion path already wrote the issue journal.
     pull = repo(f"pulls/{number}")
     base = pull["base"]
-    if (not pull.get("merged_at") or base.get("ref") != "dev"
+    if (not pull.get("merged_at") or base.get("ref") not in {"main", "dev"}
             or (base.get("repo") or {}).get("full_name") != journal.REPO):
         return False
     current = repo(f"issues/{issue}")

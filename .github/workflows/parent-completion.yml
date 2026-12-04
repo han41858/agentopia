@@ -23,7 +23,7 @@ jobs:
   reconcile:
     name: 부모 이슈 검증 및 상태 반영
     if: >-
-      github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/dev' &&
+      github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
         github.event.action == 'reopened' ||
         contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))

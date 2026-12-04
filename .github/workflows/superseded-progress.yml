@@ -6,14 +6,14 @@ run-name: >-
 on:
   issues:
     types: [closed, reopened, edited]
-  # Process merged same-repository PRs using the trusted dev checkout.
+  # Process merged same-repository PRs using the trusted main checkout.
   pull_request:
     types: [closed]
-    branches: [dev]
+    branches: [main]
   workflow_dispatch:
     inputs:
       pull:
-        description: '진행 기록을 다시 동기화할 dev 머지 PR 번호'
+        description: '진행 기록을 다시 동기화할 main 또는 기존 dev 머지 PR 번호'
         required: true
         type: number
 permissions: {}
@@ -22,13 +22,13 @@ jobs:
     name: 동기화 대상 이슈 확인
     if: >-
       github.repository == 'han41858/agentopia' &&
-      ((github.event_name == 'issues' && github.ref == 'refs/heads/dev' &&
+      ((github.event_name == 'issues' && github.ref == 'refs/heads/main' &&
         (github.event.action != 'edited' || github.event.issue.state_reason == 'not_planned')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
-         github.event.pull_request.base.ref == 'dev' &&
+         github.event.pull_request.base.ref == 'main' &&
          github.event.pull_request.base.repo.full_name == github.repository &&
          github.event.pull_request.head.repo.full_name == github.repository) ||
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -46,7 +46,7 @@ jobs:
       - if: github.event_name != 'issues'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: refs/heads/dev
+          ref: refs/heads/main
           persist-credentials: false
       - if: github.event_name != 'issues'
         id: pull
@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: refs/heads/dev
+          ref: refs/heads/main
           persist-credentials: false
       - run: python3 .github/scripts/progress-sync.py
         env:

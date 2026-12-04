@@ -1,4 +1,4 @@
-"""Reconcile same-repository GitHub sub-issues from a trusted dev workflow."""
+"""Reconcile same-repository GitHub sub-issues from a trusted main workflow."""
 import hashlib
 import json
 import os

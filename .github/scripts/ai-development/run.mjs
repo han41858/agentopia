@@ -28,7 +28,7 @@ const developerLabels = { codex: 'ai:develop', claude: 'ai:develop:claude' };
 const names = { codex: 'Codex', claude: 'Claude' };
 let developer;
 let reviewer;
-const base = 'dev';
+const base = 'main';
 const maxReviewRevisions = 2;
 const maxCiRepairs = 1;
 const env = process.env;
@@ -204,7 +204,7 @@ async function mergedHead(head, target, resolveConflict) {
     '-p',
     target,
     '-m',
-    `dev 기준 갱신\n\n${marker}`,
+    `main 기준 갱신\n\n${marker}`,
   );
 }
 
@@ -361,7 +361,7 @@ async function main() {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   if (
     env.GITHUB_REPOSITORY !== repository ||
-    env.GITHUB_REF !== 'refs/heads/dev' ||
+    env.GITHUB_REF !== 'refs/heads/main' ||
     event.repository?.full_name !== repository ||
     !Number.isSafeInteger(number) ||
     number < 1
@@ -756,7 +756,7 @@ async function main() {
       ) {
         if (issue.state === 'open') await guard(recovery.issue, issue);
         await ready(
-          '검토한 HEAD의 dev 머지를 확인했습니다. 완료 기록을 재개합니다.',
+          '검토한 HEAD의 main 머지를 확인했습니다. 완료 기록을 재개합니다.',
           { type: 'manual_resume' },
         );
         return;
@@ -998,7 +998,7 @@ async function main() {
           (baseSha !== manualRepair.base || recovery.head !== manualRepair.head)
         )
           throw new Stop(
-            'PR HEAD 또는 dev 기준이 변경되었습니다. 일반 수동 재개 절차에 따라 현재 PR을 확인하세요.',
+            'PR HEAD 또는 main 기준이 변경되었습니다. 일반 수동 재개 절차에 따라 현재 PR을 확인하세요.',
           );
         if (
           ciBlocker &&
@@ -1019,7 +1019,7 @@ async function main() {
             await reserve(
               'update',
               'recovering',
-              `dev 기준 갱신 ${recovery.updates}/2 · 새 HEAD 리뷰 및 CI 준비`,
+              `main 기준 갱신 ${recovery.updates}/2 · 새 HEAD 리뷰 및 CI 준비`,
             );
             await verifyArtifacts();
             if (
@@ -1530,11 +1530,11 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
         delete state.reviews;
         if (manualRepair)
           throw new Stop(
-            '운영자 CI 추가 수정 중 dev 기준이 변경됐습니다. 현재 PR을 확인하세요.',
+            '운영자 CI 추가 수정 중 main 기준이 변경됐습니다. 현재 PR을 확인하세요.',
           );
         await save(
           'recovering',
-          'dev 변경을 확인했습니다. 이전 기준의 결과를 폐기하고 복구합니다.',
+          'main 변경을 확인했습니다. 이전 기준의 결과를 폐기하고 복구합니다.',
         );
       }
     }
@@ -1543,7 +1543,7 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
       if (error instanceof Stop) rejectManualCI(error.message);
       if (error instanceof BaseChanged)
         rejectManualCI(
-          'dev 기준이 변경되었습니다. CI 실행/시도 번호를 비워 일반 수동 재개로 최신 기준부터 반영하세요.',
+          'main 기준이 변경되었습니다. CI 실행/시도 번호를 비워 일반 수동 재개로 최신 기준부터 반영하세요.',
         );
       throw error;
     }

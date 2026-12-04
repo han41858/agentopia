@@ -174,7 +174,7 @@ class EvidenceTest(unittest.TestCase):
         pr = {"number": 30, "merged_at": "2026-12-02T05:00:00Z",
               "merge_commit_sha": "c" * 40,
               "head": {"sha": head, "ref": "ai/issue-21-codex", "repo": {"full_name": sequence.REPO}},
-              "base": {"ref": "dev", "repo": {"full_name": sequence.REPO}}}
+              "base": {"ref": "main", "repo": {"full_name": sequence.REPO}}}
         run = {"id": 31, "run_attempt": 2, "head_sha": head, "status": "completed",
                "head_branch": "ai/issue-21-codex", "event": "pull_request",
                "head_repository": {"full_name": sequence.REPO},
@@ -212,9 +212,11 @@ class EvidenceTest(unittest.TestCase):
             pr["head"]["sha"] = other
             self.assertFalse(sequence.verified_completion(child))
             pr["head"]["sha"] = head
-            pr["base"]["ref"] = "main"
-            self.assertFalse(sequence.verified_completion(child))
             pr["base"]["ref"] = "dev"
+            self.assertTrue(sequence.verified_completion(child))
+            pr["base"]["ref"] = "feature"
+            self.assertFalse(sequence.verified_completion(child))
+            pr["base"]["ref"] = "main"
             run["conclusion"] = "failure"
             self.assertFalse(sequence.verified_completion(child))
             run["conclusion"] = "success"
