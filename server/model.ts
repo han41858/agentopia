@@ -201,7 +201,7 @@ export type Report = {
   quests: Quest[];
   pullQuests?: PullQuest[];
   forges?: PullQuest[];
-  branchInventory?: BranchInventory;
+  branchInventory?: BranchInventory & { private?: boolean };
   branchPulls?: BranchPull[];
   tags?: { name: string; committedAt?: string }[];
   tagsPartial?: boolean;

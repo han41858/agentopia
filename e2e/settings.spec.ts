@@ -1,18 +1,20 @@
 import type { Locator, Page } from '@playwright/test';
-import { added, alpha, denied, empty, noPlaza, owner } from './fixtures.ts';
+import {
+  added,
+  alpha,
+  denied,
+  empty,
+  emptyReport,
+  noPlaza,
+  owner,
+} from './fixtures.ts';
 import { mockGitHub, openWorld, settled } from './github.ts';
 import { expect, test } from './test.ts';
 
 const token = 'github_pat_ui_test';
 
 function savedRepositories(page: Page) {
-  return page.evaluate(() => {
-    const saved = localStorage.getItem('agentopia.github-settings');
-    const settings = JSON.parse(saved ?? '{}') as {
-      repositories?: { slug: string }[];
-    };
-    return settings.repositories?.map(({ slug }) => slug);
-  });
+  return new URL(page.url()).searchParams.getAll('repo');
 }
 
 test.describe('저장소 설정', () => {
@@ -203,7 +205,71 @@ test.describe('GitHub 토큰', () => {
         localStorage.getItem('agentopia.github-settings'),
       ),
     ).not.toContain(token);
+    expect(page.url()).not.toContain(token);
+    expect(savedRepositories(page)).toEqual([alpha]);
   });
+
+  for (const reload of [false, true]) {
+    test(`토큰 해제 시 확인된 비공개 왕국을 제거한다 (새로고침: ${reload})`, async ({
+      page,
+    }) => {
+      await openWorld(page);
+      await page.route('**/api/github?**', async (route) => {
+        const req = route.request();
+        const params = new URL(req.url()).searchParams;
+        if (params.get('repo') !== added) return route.fallback();
+        if (req.headers().authorization !== `Bearer ${token}`) {
+          return route.fulfill({
+            status: 404,
+            json: { error: '저장소에 접근할 수 없습니다.' },
+          });
+        }
+        if (params.has('repository')) {
+          return route.fulfill({ json: { slug: added, private: true } });
+        }
+        return route.fulfill({
+          json: {
+            ...emptyReport,
+            branchInventory: {
+              defaultBranch: 'main',
+              names: ['main'],
+              partial: false,
+              private: true,
+            },
+          },
+        });
+      });
+
+      await page.getByRole('button', { name: 'GitHub 연결' }).click();
+      const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
+      await connect.getByLabel('GitHub 토큰').fill(token);
+      await connect.getByRole('button', { name: '토큰 연결' }).click();
+      const add = page.getByRole('dialog', { name: '저장소 추가' });
+      await add.getByLabel('GitHub 계정 또는 저장소').fill(added);
+      await add.getByRole('button', { name: '추가', exact: true }).click();
+      await expect(add).toBeHidden();
+      const privateKingdom = page.getByRole('region', { name: 'added' });
+      const palace = privateKingdom.getByTitle('왕궁 · main');
+      await expect(palace).toBeVisible();
+      expect(savedRepositories(page)).toEqual([alpha, added]);
+      expect(page.url()).not.toContain(token);
+
+      if (reload) {
+        await page.reload();
+        await expect(palace).toBeVisible();
+        expect(savedRepositories(page)).toEqual([alpha, added]);
+      }
+
+      await page.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+      await connect
+        .getByRole('button', { name: '현재 토큰 연결 해제' })
+        .click();
+      await expect(privateKingdom).toHaveCount(0);
+      await expect(page.getByRole('region', { name: 'alpha' })).toBeVisible();
+      expect(savedRepositories(page)).toEqual([alpha]);
+      expect(page.url()).not.toContain(token);
+    });
+  }
 });
 
 type VisibleArea = { height: number; offsetTop: number };
@@ -592,14 +658,19 @@ test.describe('터치 왕국 순서 조정', () => {
   });
 });
 
-test('다른 탭에서 순서를 저장하면 열려 있던 초안을 폐기한다', async ({
+test('다른 탭의 순서 저장·모드 변경은 현재 탭의 구성과 초안에 영향을 주지 않는다', async ({
   page,
   context,
 }) => {
   const github = await openWorld(page, [alpha, noPlaza, empty]);
   const other = await context.newPage();
-  await mockGitHub(other);
-  await other.goto('/');
+  const otherGitHub = await mockGitHub(other);
+  const params = new URLSearchParams([
+    ['repo', noPlaza],
+    ['repo', alpha],
+    ['mode', 'simple'],
+  ]);
+  await other.goto(`/?${params}`);
   await settled(other);
   const order = '왕국 순서 조정';
   for (const tab of [page, other]) {
@@ -609,21 +680,137 @@ test('다른 탭에서 순서를 저장하면 열려 있던 초안을 폐기한�
   await dialog.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
   const otherDialog = other.getByRole('dialog', { name: order });
   const callCount = github.calls.length;
+  const otherCallCount = otherGitHub.calls.length;
+  const historyLength = await other.evaluate(() => history.length);
   await otherDialog
-    .getByRole('button', { name: /empty, 3/ })
+    .getByRole('button', { name: /alpha, 2/ })
     .press('ArrowLeft');
   await otherDialog.getByRole('button', { name: '저장', exact: true }).click();
+  await other.getByRole('button', { name: '간단 모드' }).click();
 
-  await expect(dialog).toBeHidden();
-  await expect(page.locator('.kingdom-region').nth(1)).toHaveAccessibleName(
-    'empty',
-  );
+  await expect(dialog).toBeVisible();
+  expect(savedRepositories(page)).toEqual([alpha, noPlaza, empty]);
+  expect(savedRepositories(other)).toEqual([alpha, noPlaza]);
+  expect(new URL(other.url()).searchParams.get('mode')).toBe('world');
+  await expect(other.locator('[data-display-mode="world"]')).toBeVisible();
+  expect(await other.evaluate(() => history.length)).toBe(historyLength);
   expect(github.calls).toHaveLength(callCount);
-  await page.getByRole('button', { name: order }).click();
-  await expect(dialog.getByRole('button', { name: /alpha, 1/ })).toBeVisible();
-  await expect(
-    dialog.getByRole('button', { name: '저장', exact: true }),
-  ).toBeDisabled();
+  expect(otherGitHub.calls).toHaveLength(otherCallCount);
+
+  await other.evaluate(
+    (query) => history.pushState(null, '', `/?${query}`),
+    params.toString(),
+  );
+  await other.goBack();
+  await other.goForward();
+  await expect(other.locator('[data-display-mode="simple"]')).toBeVisible();
+  await expect(other.locator('.kingdom-region').first()).toHaveAccessibleName(
+    'noplaza',
+  );
+  expect(otherGitHub.calls).toHaveLength(otherCallCount);
+});
+
+test('공유 주소를 우선하고 기본 주소에서만 레거시 구성을 이전한다', async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await page.addInitScript(
+    ({ first, second, restricted, pat }) => {
+      if (localStorage.getItem('agentopia.github-settings')) return;
+      localStorage.setItem(
+        'agentopia.github-settings',
+        JSON.stringify({
+          token: pat,
+          version: 2,
+          repositories: [
+            { slug: first, private: false },
+            { slug: restricted, private: true },
+            { slug: second, private: false },
+          ],
+        }),
+      );
+      localStorage.setItem('agentopia.display-mode', 'simple');
+    },
+    { first: noPlaza, second: alpha, restricted: added, pat: token },
+  );
+  const params = new URLSearchParams([
+    ['repo', alpha.toUpperCase()],
+    ['repo', 'bad/path/format'],
+    ['repo', alpha],
+    ['mode', 'unsupported'],
+  ]);
+  await page.goto(`/?${params}`);
+  await settled(page);
+  await expect(page.locator('[data-display-mode="world"]')).toBeVisible();
+  await expect(page.locator('.kingdom-region')).toHaveCount(1);
+  expect(
+    await page.evaluate(() => localStorage.getItem('agentopia.display-mode')),
+  ).toBe('simple');
+  expect(
+    await page.evaluate(() => ({
+      repositories: JSON.parse(
+        localStorage.getItem('agentopia.github-settings')!,
+      ).repositories,
+    })),
+  ).toEqual({
+    repositories: [
+      { slug: noPlaza, private: false },
+      { slug: added, private: true },
+      { slug: alpha, private: false },
+    ],
+  });
+
+  const tools = page.getByRole('button', { name: '상단 도구 열기' });
+  if (await tools.isVisible()) await tools.click();
+  const sharedUrl = page.url();
+  const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
+  await page.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+  await connect.getByRole('button', { name: '현재 토큰 연결 해제' }).click();
+
+  if (await tools.isVisible()) await tools.click();
+  const replacement = 'github_pat_ui_replacement';
+  await page.getByRole('button', { name: 'GitHub 연결', exact: true }).click();
+  await connect.getByLabel('GitHub 토큰').fill(replacement);
+  await connect.getByRole('button', { name: '토큰 연결' }).click();
+  await expect(page.getByRole('dialog', { name: '저장소 추가' })).toBeVisible();
+  expect(page.url()).toBe(sharedUrl);
+
+  await page.goto('/');
+  await settled(page);
+  expect(savedRepositories(page)).toEqual([noPlaza, alpha]);
+  await expect(page.locator('[data-display-mode="simple"]')).toBeVisible();
+  expect(page.url()).not.toContain(token);
+  expect(page.url()).not.toContain(replacement);
+  expect(
+    await page.evaluate(() => ({
+      mode: localStorage.getItem('agentopia.display-mode'),
+      settings: JSON.parse(localStorage.getItem('agentopia.github-settings')!),
+    })),
+  ).toEqual({ mode: null, settings: { token: replacement, version: 2 } });
+
+  await page.goto('/');
+  await expect(page.locator('.kingdom-region')).toHaveAccessibleName(
+    'agentopia',
+  );
+  await expect(page.locator('[data-display-mode="world"]')).toBeVisible();
+  expect(new URL(page.url()).search).toBe('');
+});
+
+test('마지막 왕국을 제거하면 빈 주소 구성을 새로고침해도 유지한다', async ({
+  page,
+}) => {
+  await openWorld(page);
+  await page.getByTitle('왕궁 · main').click();
+  await page.getByRole('button', { name: '월드맵에서 제거' }).click();
+  await page
+    .getByRole('dialog', { name: '월드맵에서 제거' })
+    .getByRole('button', { name: '제거', exact: true })
+    .click();
+  expect(savedRepositories(page)).toEqual(['']);
+  await page.reload();
+  await expect(page.locator('.kingdom-region')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '새로 고침' })).toBeDisabled();
+  expect(savedRepositories(page)).toEqual(['']);
 });
 
 test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에도 상대 순서는 유지된다', async ({
