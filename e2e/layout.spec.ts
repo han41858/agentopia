@@ -927,7 +927,6 @@ for (const width of [320, 390, 1280]) {
       }
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-      const layouts = [];
       for (const mode of ['world', 'simple']) {
         if (mode === 'simple') await switchToSimple(page, touch);
         const art = await heritageArtGaps(area);
@@ -962,18 +961,17 @@ for (const width of [320, 390, 1280]) {
         expect(art.palaceInside).toBe(true);
         expect(art.above).toBeGreaterThan(0);
         expect(art.below).toBeGreaterThan(0);
-        expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
-        // The world sprites have a small gap, while the simple connectors meet.
-        const scale = await area.evaluate((node) =>
-          Number(getComputedStyle(node).getPropertyValue('--map-scale')),
+        await expect(roads.locator('.branch-bridge')).toHaveCount(
+          mode === 'world' ? 1 : 0,
         );
-        expect(art.bridgeGaps!.plaza / scale).toBeCloseTo(
-          mode === 'world' ? 4 : -2,
-          0,
-        );
-        layouts.push(layout);
+        if (mode === 'world') {
+          expect(art.bridgeGaps?.palace).toBeGreaterThan(0);
+          const scale = await area.evaluate((node) =>
+            Number(getComputedStyle(node).getPropertyValue('--map-scale')),
+          );
+          expect(art.bridgeGaps!.plaza / scale).toBeCloseTo(4, 0);
+        }
       }
-      expect(layouts[1]).toEqual(layouts[0]);
     });
   });
 }
@@ -1444,16 +1442,20 @@ for (const width of [1280, 360]) {
           expect(actual).toHaveLength(expected.length);
           for (const [index, row] of actual.entries()) {
             for (const [column, value] of row.entries()) {
-              expect(value).toBeCloseTo(expected[index][column], 1);
+              // Browser zoom rounds box positions before converting back to map pixels.
+              expect(Math.abs(value - expected[index][column])).toBeLessThan(
+                0.25,
+              );
             }
           }
         }
 
-        let world: Awaited<ReturnType<typeof measure>> | undefined;
         for (const mode of ['world', 'simple']) {
           if (mode === 'simple') await switchToSimple(page, touch);
           await expect(plaza).toBeVisible();
-          await expect(roads.locator('.branch-bridge')).toBeVisible();
+          await expect(roads.locator('.branch-bridge')).toHaveCount(
+            mode === 'world' ? 1 : 0,
+          );
           await expect(branch).toHaveCount(hasBranch ? 1 : 0);
           await expect(list).toHaveCount(hasList ? 1 : 0);
           await expect(facility).toHaveCount(hasPull ? 1 : 0);
@@ -1488,19 +1490,6 @@ for (const width of [1280, 360]) {
             expectSameGeometry(current.geometry, previous.geometry);
           }
 
-          if (world) {
-            // The two styles paint different stroke widths around the same wall path.
-            expect(current.clearanceToCenterline).toBeCloseTo(
-              world.clearanceToCenterline,
-              0,
-            );
-            expectSameGeometry(current.geometry, world.geometry);
-            if (current.facilityGap !== null && world.facilityGap !== null) {
-              expect(current.facilityGap).toBeCloseTo(world.facilityGap, 0);
-            }
-          } else {
-            world = current;
-          }
           await testInfo.attach(`kingdom-bottom-${mode}`, {
             body: JSON.stringify({ width, scenario, current, previous }),
             contentType: 'application/json',

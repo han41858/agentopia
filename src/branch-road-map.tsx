@@ -408,7 +408,9 @@ export function BranchRoadMap({
           <WorldArt
             sprite="moatBridge"
             className="branch-bridge"
-            size={objectSizes.moatBridge}
+            size={
+              plazaRoad ? objectSizes.moatBridge : objectSizes.compactMoatBridge
+            }
           />
         )}
         {plazaRoad ? (
