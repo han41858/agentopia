@@ -41,7 +41,7 @@ def related(repo, number, *, from_issue):
 def eligible(repo, pull):
     head = pull["head"]
     if (pull["state"] != "open" or not head["repo"] or head["repo"]["full_name"] != repo
-            or head["ref"] in {"main", "dev"}):
+            or head["ref"] == "main"):
         return False
     if any(label["name"] == "preview" for label in pull["labels"]):
         return True

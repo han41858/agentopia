@@ -17,7 +17,7 @@ class PreviewTest(unittest.TestCase):
 
     def test_pr_label_and_branch_exclusions(self):
         self.pull["labels"] = [{"name": "preview"}]
-        for ref, expected in [("main", False), ("dev", False), ("ai/issue-74-claude", True)]:
+        for ref, expected in [("main", False), ("ai/issue-74-claude", True)]:
             self.pull["head"]["ref"] = ref
             self.assertEqual(preview.eligible(REPO, self.pull), expected)
         self.pull["head"]["repo"]["full_name"] = "fork/agentopia"
