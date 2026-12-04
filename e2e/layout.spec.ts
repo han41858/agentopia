@@ -1851,7 +1851,7 @@ for (const width of [1280, 411, 390, 320]) {
   });
 }
 
-for (const width of [1280, 390, 320]) {
+for (const width of [1280, 411, 390, 320]) {
   // 좁은 화면은 터치 기기로 실행해 `pointer: coarse` 전용 스타일까지 확인합니다.
   const touch = width < 640;
 
@@ -3254,9 +3254,22 @@ for (const width of [1280, 390, 320]) {
             leftPoints.push([Math.max(0, Math.floor(refresh.x) - 2), pixelY]);
           }
 
-          // 부분 픽셀과 버튼 테두리를 제외하고 책갈피 면까지의 연결부를 검사합니다.
           const order = row[row.length - 1];
-          const firstConnectorX = Math.ceil(order.x + order.width);
+          const orderRight = order.x + order.width;
+          const expectedGap = width === 320 ? 0.5 : 4;
+          await expect(page.locator('.header-tools')).toHaveCSS(
+            'column-gap',
+            `${expectedGap}px`,
+          );
+          const actualGap = row[0].x - orderRight;
+          expect(actualGap).toBeCloseTo(expectedGap, 1);
+          await testInfo.attach(`${width}px-${mode}-toolbar-gap`, {
+            body: JSON.stringify({ expectedGap, actualGap }),
+            contentType: 'application/json',
+          });
+
+          // 부분 픽셀과 버튼 테두리를 제외하고 책갈피 면까지의 연결부를 검사합니다.
+          const firstConnectorX = Math.ceil(orderRight);
           const connectorPoints: [number, number][] = [];
           for (let x = firstConnectorX; x < Math.floor(expandedFace.x); x++) {
             connectorPoints.push([x, pixelY]);
