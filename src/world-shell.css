@@ -57,8 +57,7 @@ svg {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  /* Let the last kingdom scroll clear of the fixed legend. */
-  padding-bottom: calc(116px + var(--legend-edge));
+  padding-bottom: var(--legend-clearance, 0px);
   background-color: #152b22;
   background-image:
     linear-gradient(#a9c79813 1px, transparent 1px),

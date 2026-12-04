@@ -1005,8 +1005,27 @@ for (const width of [1280, 390, 320]) {
       test(`${mode}: 스크롤 후에도 상단 도구가 같은 자리에서 동작한다`, async ({
         page,
       }, testInfo) => {
-        const repositories = [alpha, noPlaza, empty, denied, added];
-        await openWorld(page, repositories, mode);
+        const extra = Array.from(
+          { length: 8 },
+          (_, index) => `${owner}/fixed-header-scroll-layout-fixture-${index}`,
+        );
+        const repositories = [alpha, noPlaza, empty, denied, added, ...extra];
+        await mockGitHub(page);
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            !extra.includes(params.get('repo') ?? '') ||
+            ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+              (key) => params.has(key),
+            )
+          ) {
+            await route.fallback();
+            return;
+          }
+          await route.fulfill({ json: emptyReport });
+        });
+        await seedSettings(page, repositories, mode);
+        await page.goto('/');
         await settled(page);
         await expect(page.locator('.kingdom-wall')).toHaveCount(
           repositories.length,
@@ -1548,7 +1567,7 @@ test.describe('창 너비에 따른 왕국 줄바꿈', () => {
   }
 });
 
-for (const width of [1280, 390]) {
+for (const width of [1280, 411, 390, 320]) {
   test.describe(`화면 폭 ${width}px · 범례 고정`, () => {
     test.use({
       viewport: { width, height: 560 },
@@ -1557,6 +1576,23 @@ for (const width of [1280, 390]) {
     });
 
     for (const mode of ['world', 'simple'] as const) {
+      test(`${mode}: 겹치지 않는 작은 지도에는 범례 여백이 없다`, async ({
+        page,
+      }) => {
+        await openWorld(page, [empty], mode);
+        await expect(page.locator('.kingdoms > .kingdom-region')).toHaveCount(
+          1,
+        );
+        await expect(page.locator('.world')).toHaveCSS('padding-bottom', '0px');
+        await expect(page.locator('.world-footer')).toBeInViewport({
+          ratio: 1,
+        });
+        const [palace, legend] = await boxes(
+          page.locator('.kingdoms .kingdom, .world-footer'),
+        );
+        expect(palace.y + palace.height).toBeLessThanOrEqual(legend.y);
+      });
+
       test(`${mode}: 지도를 위아래로 스크롤해도 범례의 화면 가장자리 간격이 같다`, async ({
         page,
       }) => {
@@ -1578,7 +1614,7 @@ for (const width of [1280, 390]) {
           }
           await route.fulfill({ json: emptyReport });
         });
-        await seedSettings(page, [alpha, ...repositories], mode);
+        await seedSettings(page, [...repositories, alpha], mode);
         await page.goto('/');
         await settled(page);
         const displayMode = page.locator('[data-display-mode]');
@@ -1667,6 +1703,87 @@ for (const width of [1280, 390]) {
           expect(position.height).toBeCloseTo(before.height, 1);
         }
         await expect(footer).toHaveCSS('position', 'fixed');
+
+        const lastKingdom = page.locator('.kingdoms > .kingdom-region').last();
+        const endGeometry = () =>
+          page.evaluate(() => {
+            const root = document.documentElement;
+            window.scrollTo(0, root.scrollHeight);
+            const legend = document
+              .querySelector('.world-footer')!
+              .getBoundingClientRect();
+            const markers = Array.from(
+              document.querySelectorAll(
+                '.kingdoms :is(button, a[href], [role="button"], img, .adventurer-glyph)',
+              ),
+              (marker) => marker.getBoundingClientRect(),
+            );
+            return {
+              scrollY: window.scrollY,
+              legendTop: legend.top,
+              clearance: parseFloat(
+                getComputedStyle(document.querySelector('.world')!)
+                  .paddingBottom,
+              ),
+              overlaps: markers.filter(
+                (marker) =>
+                  marker.width > 0 &&
+                  marker.height > 0 &&
+                  marker.left < legend.right &&
+                  marker.right > legend.left &&
+                  marker.top < legend.bottom &&
+                  marker.bottom > legend.top,
+              ).length,
+            };
+          });
+        await expect.poll(async () => (await endGeometry()).overlaps).toBe(0);
+        const end = await endGeometry();
+        expect(end.scrollY).toBeGreaterThan(0);
+        console.log(
+          `지도 하단 (px): ${JSON.stringify({ width, mode, ...end })}`,
+        );
+
+        if (width === 411) {
+          const largerLegend = await page.addStyleTag({
+            content: '.world-footer { padding: 64px 140px; }',
+          });
+          await expect
+            .poll(async () => (await endGeometry()).clearance)
+            .toBeGreaterThan(end.clearance);
+          await expect.poll(async () => (await endGeometry()).overlaps).toBe(0);
+          console.log(
+            `범례 패딩 변경 후: ${JSON.stringify(await endGeometry())}`,
+          );
+          await largerLegend.evaluate((node) =>
+            node.parentNode?.removeChild(node),
+          );
+          await expect
+            .poll(async () => (await endGeometry()).clearance)
+            .toBeCloseTo(end.clearance, 0);
+        }
+
+        const buttonsAtEnd = lastKingdom.getByRole('button');
+        const bottomIndex = await buttonsAtEnd.evaluateAll((buttons) => {
+          let index = -1;
+          let bottom = -Infinity;
+          for (const [i, button] of buttons.entries()) {
+            const rect = button.getBoundingClientRect();
+            if (rect.height && rect.bottom > bottom) {
+              index = i;
+              bottom = rect.bottom;
+            }
+          }
+          return index;
+        });
+        expect(bottomIndex).toBeGreaterThanOrEqual(0);
+        const lastButton = buttonsAtEnd.nth(bottomIndex);
+        await expect(lastButton).toBeInViewport({ ratio: 1 });
+        if (width < 640) await lastButton.tap();
+        else await lastButton.click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await page.evaluate(() => window.scrollTo(0, 0));
 
         if (mode === 'world') {
           const idleAvatar = page
