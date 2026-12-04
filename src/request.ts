@@ -10,6 +10,7 @@ export class RequestError extends Error {
     message: string,
     readonly status: number,
     readonly rateLimited = false,
+    readonly retryAt?: number,
   ) {
     super(message);
   }
@@ -50,6 +51,7 @@ export async function request<T>(
       body.error ?? 'GitHub 동기화에 실패했습니다.',
       response.status,
       body.rateLimited === true,
+      Number.isFinite(body.retryAt) ? body.retryAt : undefined,
     );
   return body as T;
 }

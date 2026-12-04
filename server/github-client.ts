@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { credentialScope, githubGet, observeGitHub } from './github-query.ts';
 import type { Region } from './model.ts';
 
@@ -12,12 +13,56 @@ export const publicRateLimit: {
 export class GitHubError extends Error {
   status: number;
   readonly rateLimited: boolean;
+  readonly retryAt?: number;
 
-  constructor(status: number, rateLimited = status === 429) {
+  constructor(status: number, rateLimited = status === 429, retryAt?: number) {
     super(`GitHub API · HTTP ${status}`);
     this.status = status;
     this.rateLimited = rateLimited;
+    this.retryAt = retryAt;
   }
+}
+
+export const rateLimitRequest = new AsyncLocalStorage<{
+  error?: GitHubError;
+}>();
+
+function checkRateLimit() {
+  const error = rateLimitRequest.getStore()?.error;
+  if (error) throw error;
+}
+
+function responseError(response: Response, rateLimited: boolean) {
+  const retry = response.headers.get('retry-after');
+  const now = Date.now();
+  const retryAt = retry
+    ? /^\d+$/.test(retry)
+      ? now + Number(retry) * 1000
+      : Date.parse(retry)
+    : 0;
+  const reset =
+    response.headers.get('x-ratelimit-remaining') === '0'
+      ? Number(response.headers.get('x-ratelimit-reset')) * 1000
+      : 0;
+  const until = Math.max(retryAt || 0, reset || 0);
+  return rememberRateLimit(
+    new GitHubError(
+      response.status,
+      rateLimited,
+      rateLimited && Number.isFinite(until) && until > now ? until : undefined,
+    ),
+  );
+}
+
+function rememberRateLimit(error: GitHubError) {
+  const scope = rateLimitRequest.getStore();
+  if (
+    scope &&
+    error.rateLimited &&
+    (!scope.error || (error.retryAt ?? 0) > (scope.error.retryAt ?? 0))
+  )
+    scope.error = error;
+  return error;
 }
 
 export function client(
@@ -35,6 +80,7 @@ export function client(
     ttl = 0,
     mode?: 'branch-probe',
   ): Promise<T> {
+    checkRateLimit();
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
@@ -49,7 +95,6 @@ export function client(
       force ? 0 : ttl,
       async (response) => {
         if (response.ok) return;
-        const retryAfter = Number(response.headers.get('retry-after'));
         const exhausted = response.headers.get('x-ratelimit-remaining') === '0';
         let rateLimited = response.status === 429;
         if (response.status === 403) {
@@ -57,24 +102,17 @@ export function client(
             { message?: string } | undefined;
           rateLimited =
             exhausted ||
-            retryAfter > 0 ||
+            response.headers.has('retry-after') ||
             /rate limit/i.test(payload?.message ?? '');
         }
-        const error = new GitHubError(response.status, rateLimited);
+        const error = responseError(response, rateLimited);
         if (
           !token &&
           rateLimited &&
           !path.startsWith('/search/') &&
           (response.headers.get('x-ratelimit-resource') ?? 'core') === 'core'
         ) {
-          const reset = exhausted
-            ? Number(response.headers.get('x-ratelimit-reset')) * 1000
-            : 0;
-          const now = Date.now();
-          const until = Math.max(
-            reset,
-            now + (retryAfter > 0 ? retryAfter * 1000 : publicReportTtl),
-          );
+          const until = error.retryAt ?? Date.now() + publicReportTtl;
           if (until > (publicRateLimit.current?.until ?? 0))
             publicRateLimit.current = { until, error };
         }
@@ -148,6 +186,7 @@ async function fetchGraphqlResult<T>(
   repo: string,
   endpoint: string,
 ) {
+  checkRateLimit();
   observeGitHub(
     repo,
     endpoint,
@@ -167,8 +206,18 @@ async function fetchGraphqlResult<T>(
     signal: AbortSignal.timeout(9000),
   });
   observeGitHub(repo, endpoint, 'response', response.status);
-  if (!response.ok) throw new GitHubError(response.status);
-  return (await response.json()) as GraphqlResult<T>;
+  const body = (await response.json().catch(() => undefined)) as
+    (GraphqlResult<T> & { message?: string }) | undefined;
+  const limited =
+    response.status === 429 ||
+    body?.errors?.some(({ type }) => type === 'RATE_LIMITED') ||
+    (response.status === 403 &&
+      (response.headers.get('x-ratelimit-remaining') === '0' ||
+        response.headers.has('retry-after') ||
+        /rate limit/i.test(body?.message ?? '')));
+  if (!response.ok || limited) throw responseError(response, Boolean(limited));
+  if (!body) throw new GitHubError(502);
+  return body;
 }
 
 export function requireGraphqlData<T>(body: GraphqlResult<T>) {

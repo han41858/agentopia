@@ -6,7 +6,8 @@ import type { Pull, Report } from './model.ts';
 import { getReport, publicCommitSample } from './github-report.ts';
 import { client } from './github-client.ts';
 import { nativePullLinks } from './github-pull-links.ts';
-import { githubGet } from './github-query.ts';
+import { githubGet, credentialScope } from './github-query.ts';
+import { githubDebugSnapshot } from './github-debug.ts';
 import { githubResponse } from './github.ts';
 import { summarizeActivity } from './activity.ts';
 import type { PullActivity } from './activity.ts';
@@ -246,6 +247,8 @@ test('authenticated responses share only in-flight work and remain isolated by t
 });
 
 test('a permission 403 does not suppress other public repositories and is distinct from rate limits', async (context) => {
+  const reset = Math.floor(Date.now() / 1000) + 90;
+  const token = 'Bearer checked_token';
   context.mock.method(globalThis, 'fetch', async (input: string) => {
     const path = new URL(input).pathname;
     if (path.includes('/permission/'))
@@ -256,7 +259,14 @@ test('a permission 403 does not suppress other public repositories and is distin
     if (path.includes('/limited/'))
       return Response.json(
         { message: 'API rate limit exceeded' },
-        { status: 403 },
+        {
+          status: 403,
+          headers: {
+            'x-ratelimit-resource': 'core',
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(reset),
+          },
+        },
       );
     if (path.endsWith('/actions/runs'))
       return Response.json({ workflow_runs: [] });
@@ -268,13 +278,10 @@ test('a permission 403 does not suppress other public repositories and is distin
   assert.equal(permission.status, 403);
   assert.match(permission.body, /권한/);
   assert.equal((await githubResponse(target('healthy'), 'GET')).status, 200);
-  const limited = await githubResponse(
-    target('limited'),
-    'GET',
-    'Bearer checked_token',
-  );
+  const limited = await githubResponse(target('limited'), 'GET', token);
   assert.equal(limited.status, 403);
-  assert.match(limited.body, /한도/);
+  assert.equal(JSON.parse(limited.body).retryAt, reset * 1000);
+  assert.equal(githubDebugSnapshot(credentialScope(token)).core?.remaining, 0);
 });
 
 test('popup counts request only their GitHub resources and keep unknown counts distinct from zero', async (context) => {

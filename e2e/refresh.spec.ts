@@ -642,3 +642,49 @@ for (const width of [390, 1280]) {
     expect(forced).toBe(3);
   });
 }
+
+test('API 한도 오류에서 잔여량을 갱신하고 지수 백오프로 한 번씩 확인한다', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2026-11-22T03:00:00Z') });
+  await openWorld(page, [alpha, noPlaza], 'world');
+  await settled(page);
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  const limit = 100;
+  const reset = Math.floor(new Date('2026-11-22T04:00:00Z').getTime() / 1000);
+  let requests = 0;
+  let recover = false;
+  await page.route('**/api/github?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('measure') !== 'refresh') return route.fallback();
+    requests++;
+    await route.fulfill({
+      status: recover ? 200 : 429,
+      headers: {
+        'X-Agentopia-GitHub-Usage': JSON.stringify({
+          core: { limit, remaining: 0, used: limit, reset },
+        }),
+      },
+      json: recover
+        ? alphaReport
+        : { error: 'GitHub API 사용 한도에 도달했습니다.', rateLimited: true },
+    });
+  });
+
+  await refresh.click();
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.locator('.github-usage-value')).toContainText('100.0%');
+  await settled(page);
+  await refresh.click();
+  await page.clock.fastForward(25_000);
+  expect(requests).toBe(2);
+  await page.clock.fastForward(6_000);
+  await expect.poll(() => requests).toBe(3);
+  await settled(page);
+  await page.clock.fastForward(50_000);
+  expect(requests).toBe(3);
+  recover = true;
+  await page.clock.fastForward(11_000);
+  await expect.poll(() => requests).toBeGreaterThan(3);
+  await settled(page);
+});

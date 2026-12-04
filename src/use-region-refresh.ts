@@ -16,6 +16,7 @@ import type { Snapshot } from './snapshot.ts';
 
 export type RefreshJobs = {
   token: string;
+  rateLimit?: { until: number; delay: number };
   jobs: Map<
     string,
     {
@@ -60,7 +61,8 @@ export function useRegionRefresh({
     const controller = new AbortController();
     if (refreshJobs.current.token !== token)
       refreshJobs.current = { token, jobs: new Map() };
-    const jobs = refreshJobs.current.jobs;
+    const state = refreshJobs.current;
+    const jobs = state.jobs;
     const slugs = new Set(worldRegions.map(({ slug }) => slug));
     for (const slug of jobs.keys()) if (!slugs.has(slug)) jobs.delete(slug);
     const pending = new Set<string>();
@@ -76,7 +78,18 @@ export function useRegionRefresh({
       const now = Date.now();
       const hidden = document.visibilityState !== 'visible';
       let next = Infinity;
-      if (forceRequested) {
+      if (state.rateLimit) {
+        if (pending.size || !slugs.size) return;
+        next = state.rateLimit.until;
+        if (next <= now) {
+          const slug = [...slugs].sort(
+            (a, b) => (jobs.get(a)?.last ?? 0) - (jobs.get(b)?.last ?? 0),
+          )[0];
+          void syncBatch([slug], true);
+          setLoading(true);
+          return;
+        }
+      } else if (forceRequested) {
         if (pending.size) return;
         forceRequested = false;
         void syncBatch([...slugs], true);
@@ -136,6 +149,7 @@ export function useRegionRefresh({
     }
 
     async function sync(slug: string, force: boolean) {
+      const probe = state.rateLimit;
       pending.add(slug);
       const previous = jobs.get(slug);
       const checkBranches =
@@ -168,6 +182,7 @@ export function useRegionRefresh({
           token ? (previous?.ticket ?? '') : undefined,
         );
         if (controller.signal.aborted) return;
+        if (probe && state.rateLimit === probe) state.rateLimit = undefined;
         const report = cachedHistory
           ? withCachedHistory(fetched, cachedHistory)
           : fetched;
@@ -211,6 +226,26 @@ export function useRegionRefresh({
         }));
       } catch (error) {
         if (controller.signal.aborted) return;
+        if (error instanceof RequestError && error.rateLimited) {
+          const now = Date.now();
+          const current = state.rateLimit;
+          const delay =
+            current && current !== probe
+              ? current.delay
+              : Math.min(300_000, (probe?.delay ?? 15_000) * 2);
+          const until =
+            error.retryAt && error.retryAt > now ? error.retryAt : now + delay;
+          state.rateLimit = {
+            delay,
+            until:
+              current && current !== probe
+                ? Math.max(current.until, until)
+                : until,
+          };
+        } else if (probe && state.rateLimit === probe) {
+          // An inconclusive probe must not create an immediate retry loop.
+          probe.until = Date.now() + probe.delay;
+        }
         const denied =
           Boolean(token) &&
           error instanceof RequestError &&
@@ -230,7 +265,12 @@ export function useRegionRefresh({
             ...(denied
               ? { accessDenied: true }
               : failedReportSnapshot(current[slug])),
-            error: (error as Error).message,
+            error:
+              error instanceof RequestError &&
+              error.rateLimited &&
+              state.rateLimit
+                ? `${error.message} 다음 확인: ${new Date(state.rateLimit.until).toLocaleTimeString('ko-KR')}.`
+                : (error as Error).message,
             httpStatus:
               error instanceof RequestError ? error.status : undefined,
           },
