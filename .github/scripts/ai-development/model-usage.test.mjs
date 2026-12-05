@@ -68,7 +68,8 @@ test('summary distinguishes no calls, missing usage and observed zero', () => {
   });
   assert.match(tracker.summary(), /actual-model \(응답\)/);
   assert.match(tracker.summary(), /mock \(요청\)/);
-  assert.match(tracker.summary(), /\| \*\*전체\*\* \| 2 \| 1 \| 1 \| 0 \| 0 \|/);
+  const summary = tracker.summary();
+  assert.match(summary, /\| \*\*전체\*\* \| 2 \| 1 \| 1 \| 0 \| 0 \|/);
   assert.doesNotMatch(tracker.summary(), /0 \(부분\)/);
   assert.equal(log.length, 2);
 });
