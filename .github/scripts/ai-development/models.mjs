@@ -476,6 +476,8 @@ export function createModels({
             complete,
             httpStatus: response?.status,
             turn,
+            requireResult:
+              body.tool_choice === 'none' || body.tool_choice?.type === 'none',
             attempt: attempt + 1,
           });
         }

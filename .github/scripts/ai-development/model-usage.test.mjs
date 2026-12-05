@@ -68,7 +68,8 @@ test('summary distinguishes no calls, missing usage and observed zero', () => {
   });
   assert.match(tracker.summary(), /actual-model \(응답\)/);
   assert.match(tracker.summary(), /mock \(요청\)/);
-  assert.match(tracker.summary(), /0 \(부분\)/);
+  assert.match(tracker.summary(), /\| \*\*전체\*\* \| 2 \| 1 \| 1 \| 0 \| 0 \|/);
+  assert.doesNotMatch(tracker.summary(), /0 \(부분\)/);
   assert.equal(log.length, 2);
 });
 
@@ -116,6 +117,7 @@ test('Claude interrupted stream records latest cumulative usage once', async () 
   assert.equal(logs.length, 1);
   const record = JSON.parse(logs[0]);
   assert.equal(record.complete, false);
+  assert.equal(record.requireResult, false);
   assert.equal(record.normalized.total, 42);
   assert.equal(record.normalized.output, 7);
   assert.match(tracker.summary(), /42 \(잠정\)/);
@@ -170,8 +172,12 @@ test('retry and terminal response are separate attempts', async () => {
   assert.equal(result.status, 'pass');
   assert.equal(logs.length, 2);
   assert.equal(JSON.parse(logs[0]).hasUsage, false);
+  assert.equal(JSON.parse(logs[0]).requireResult, false);
   assert.equal(JSON.parse(logs[1]).normalized.total, 110);
-  assert.match(tracker.summary(), /110 \(부분\)/);
+  const summary = tracker.summary();
+  assert.match(summary, /\| \*\*전체\*\* \| 2 \| 1 \| 1 \| 0 \| 100 \|/);
+  assert.match(summary, /\| 110 \| 20.0% \| 0 \|/);
+  assert.doesNotMatch(summary, /110 \(부분\)/);
 });
 
 test('summary groups different providers and roles without double counting', () => {
@@ -207,6 +213,31 @@ test('summary groups different providers and roles without double counting', () 
   assert.match(summary, /Anthropic · 개발 · actual-claude/);
   assert.match(
     summary,
-    /\| \*\*전체\*\* \| 2 \| 2 \| 0 \| 200 \| 20 \(부분\) \| 90 \| 60 \| 15 \| 미확인 \| 215 \| 45.0% \| 0 \|/,
+    /\| \*\*전체\*\* \| 2 \| 2 \| 0 \| 0 \| 200 \| 20 \(부분\) \| 90 \| 60 \| 15 \| 미확인 \| 215 \| 45.0% \| 0 \|/,
   );
+});
+
+test('known usage with a missing cache field remains partial', () => {
+  const tracker = createModelUsageTracker({ log: () => {} });
+  const common = {
+    agent: 'codex',
+    mode: 'review',
+    requestedModel: 'mock',
+    complete: true,
+  };
+  tracker.record({
+    ...common,
+    usage: {
+      input_tokens: 100,
+      input_tokens_details: { cached_tokens: 40 },
+      output_tokens: 10,
+    },
+  });
+  tracker.record({
+    ...common,
+    usage: { input_tokens: 100, output_tokens: 10 },
+  });
+  const summary = tracker.summary();
+  assert.match(summary, /40 \(부분\)/);
+  assert.match(summary, /\| 220 \| 미확인 \| 0 \|/);
 });
