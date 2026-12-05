@@ -1,10 +1,15 @@
-const count = (value) =>
-  Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+function count(value) {
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  return undefined;
+}
 
 // Only retain numeric usage fields; never copy response content into telemetry.
 export function modelUsageFields(usage = {}) {
-  const numericEntries = (object) =>
-    Object.entries(object).filter(([, value]) => count(value) !== undefined);
+  const numericEntries = (object) => {
+    return Object.entries(object).filter(([, value]) => {
+      return count(value) !== undefined;
+    });
+  };
   const result = Object.fromEntries(numericEntries(usage ?? {}));
   for (const key of [
     'input_tokens_details',
@@ -18,10 +23,10 @@ export function modelUsageFields(usage = {}) {
   return result;
 }
 
-const sum = (...values) =>
-  values.every((value) => value !== undefined)
-    ? values.reduce((total, value) => total + value, 0)
-    : undefined;
+function sum(...values) {
+  if (values.some((value) => value === undefined)) return undefined;
+  return values.reduce((total, value) => total + value, 0);
+}
 
 export function normalizeUsage(agent, usage = {}) {
   const openai = agent === 'codex';
@@ -38,6 +43,9 @@ export function normalizeUsage(agent, usage = {}) {
   );
   const totalInput = openai ? input : sum(input, read, write);
   const output = count(usage.output_tokens);
+  const derivedTotal = sum(totalInput, output);
+  let total = derivedTotal;
+  if (openai) total = count(usage.total_tokens) ?? derivedTotal;
   return {
     input: totalInput,
     general: openai ? undefined : input,
@@ -45,9 +53,7 @@ export function normalizeUsage(agent, usage = {}) {
     write,
     output,
     reasoning: count(usage.output_tokens_details?.reasoning_tokens),
-    total: openai
-      ? (count(usage.total_tokens) ?? sum(totalInput, output))
-      : sum(totalInput, output),
+    total,
     cacheMismatch:
       openai &&
       sum(read, write) !== undefined &&
@@ -67,9 +73,9 @@ const fields = [
 ];
 
 function safeModel(value) {
-  return typeof value === 'string' && /^[A-Za-z0-9_.:/-]{1,150}$/.test(value)
-    ? value
-    : '미확인';
+  if (typeof value !== 'string') return '미확인';
+  if (!/^[A-Za-z0-9_.:/-]{1,150}$/.test(value)) return '미확인';
+  return value;
 }
 
 function aggregate(rows) {
@@ -106,15 +112,18 @@ function display(value, attempts) {
 
 function summaryRow(label, rows) {
   const { attempts, responses, partial, mismatch, values } = aggregate(rows);
-  const rate =
+  let rate = '미확인';
+  if (
     partial === 0 &&
     mismatch === 0 &&
     values.input.known === attempts &&
     values.read.known === attempts &&
     values.input.value > 0 &&
     values.read.value <= values.input.value
-      ? ((100 * values.read.value) / values.input.value).toFixed(1) + '%'
-      : '미확인';
+  ) {
+    const percentage = (values.read.value / values.input.value) * 100;
+    rate = percentage.toFixed(1) + '%';
+  }
   return [
     label,
     attempts,
@@ -142,9 +151,9 @@ export function createModelUsageTracker({ log = console.log } = {}) {
     }) {
       const raw = modelUsageFields(usage);
       const normalized = normalizeUsage(agent, raw);
-      const hasUsage = Object.values(normalized).some(
-        (value) => typeof value === 'number',
-      );
+      const hasUsage = Object.values(normalized).some((value) => {
+        return typeof value === 'number';
+      });
       const row = {
         agent,
         mode,
@@ -180,14 +189,15 @@ export function createModelUsageTracker({ log = console.log } = {}) {
         if (!groups.has(label)) groups.set(label, []);
         groups.get(label).push(row);
       }
+      const groupRows = Array.from(groups, ([label, group]) => {
+        return '| ' + summaryRow(label, group) + ' |';
+      });
       return [
         heading.trimEnd(),
         '',
         '| 공급자 · 역할 · 모델 | 요청 시도 | 사용량 확인 | 불완전 시도 | 전체 입력 | 일반 입력 | 캐시 읽기 | 캐시 쓰기 | 출력 | 추론 | 총 토큰 | 적중률 | 캐시 불일치 |',
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-        ...Array.from(groups, ([label, group]) =>
-          '| ' + summaryRow(label, group) + ' |',
-        ),
+        ...groupRows,
         '| ' + summaryRow('**전체**', rows) + ' |',
         '',
         '확보된 사용량만 집계합니다. 불완전 시도에는 실패·중단·사용량 미제공 응답이 포함되며, 해당 토큰 합계는 잠정치일 수 있습니다. 강제 종료 시 기록이 누락될 수 있습니다.',
