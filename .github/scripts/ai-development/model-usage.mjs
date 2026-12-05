@@ -85,6 +85,7 @@ function aggregate(rows) {
         {
           value: known.reduce((total, row) => total + row.normalized[key], 0),
           known: known.length,
+          provisional: known.some((row) => !row.complete),
         },
       ];
     }),
@@ -102,13 +103,16 @@ function display(value, attempts) {
   if (!value.known) return '미확인';
   return (
     value.value.toLocaleString('en-US') +
-    (value.known < attempts ? ' (부분)' : '')
+    (value.known < attempts ? ' (부분)' : '') +
+    (value.provisional ? ' (잠정)' : '')
   );
 }
 
 function summaryRow(label, rows) {
   const { attempts, responses, partial, mismatch, values } = aggregate(rows);
   const rate =
+    partial === 0 &&
+    mismatch === 0 &&
     values.input.known === attempts &&
     values.read.known === attempts &&
     values.input.value > 0 &&
@@ -141,7 +145,8 @@ export function createModelUsageTracker({ log = console.log } = {}) {
       attempt,
     }) {
       const raw = modelUsageFields(usage);
-      const hasUsage = Object.values(normalizeUsage(agent, raw)).some(
+      const normalized = normalizeUsage(agent, raw);
+      const hasUsage = Object.values(normalized).some(
         (value) => typeof value === 'number',
       );
       const row = {
@@ -150,7 +155,7 @@ export function createModelUsageTracker({ log = console.log } = {}) {
         requestedModel: safeModel(requestedModel),
         responseModel: responseModel ? safeModel(responseModel) : undefined,
         raw,
-        normalized: normalizeUsage(agent, raw),
+        normalized,
         hasUsage,
         complete,
         httpStatus,
@@ -174,7 +179,8 @@ export function createModelUsageTracker({ log = console.log } = {}) {
         const provider = row.agent === 'codex' ? 'OpenAI' : 'Anthropic';
         const model = row.responseModel ?? row.requestedModel;
         const source = row.responseModel ? '응답' : '요청';
-        const label = `${provider} · ${row.mode} · ${model} (${source})`;
+        const role = row.mode === 'review' ? '리뷰' : '개발';
+        const label = `${provider} · ${role} · ${model} (${source})`;
         if (!groups.has(label)) groups.set(label, []);
         groups.get(label).push(row);
       }
@@ -189,7 +195,7 @@ export function createModelUsageTracker({ log = console.log } = {}) {
         '| ' + summaryRow('**전체**', rows) + ' |',
         '',
         '확보된 사용량만 집계합니다. 불완전 시도에는 실패·중단·사용량 미제공 응답이 포함되며, 해당 토큰 합계는 잠정치일 수 있습니다. 강제 종료 시 기록이 누락될 수 있습니다.',
-        'OpenAI 일반 입력은 산식 검증 전 미확인입니다. 추론 토큰은 출력에 중복 합산하지 않습니다.',
+        'OpenAI 일반 입력은 산식 검증 전 미확인입니다. 추론 토큰은 출력에 중복 합산하지 않습니다. 부분 합계는 필드 누락, 잠정 합계는 미완료 응답의 사용량 포함을 의미합니다.',
         '',
       ].join('\n');
     },

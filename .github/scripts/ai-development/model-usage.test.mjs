@@ -116,6 +116,7 @@ test('Claude interrupted stream records latest cumulative usage once', async () 
   assert.equal(record.complete, false);
   assert.equal(record.normalized.total, 42);
   assert.equal(record.normalized.output, 7);
+  assert.match(tracker.summary(), /42 \(잠정\)/);
 });
 
 test('retry and terminal response are separate attempts', async () => {
@@ -129,8 +130,7 @@ test('retry and terminal response are separate attempts', async () => {
     usageTracker: tracker,
     sleep: async () => {},
     request: async () => {
-      if (++requests === 1)
-        return Response.json({}, { status: 429 });
+      if (++requests === 1) return Response.json({}, { status: 429 });
       return Response.json({
         status: 'completed',
         model: 'actual-codex',
@@ -170,4 +170,41 @@ test('retry and terminal response are separate attempts', async () => {
   assert.equal(JSON.parse(logs[0]).hasUsage, false);
   assert.equal(JSON.parse(logs[1]).normalized.total, 110);
   assert.match(tracker.summary(), /110 \(부분\)/);
+});
+
+test('summary groups different providers and roles without double counting', () => {
+  const tracker = createModelUsageTracker({ log: () => {} });
+  tracker.record({
+    agent: 'codex',
+    mode: 'review',
+    requestedModel: 'mock',
+    responseModel: 'actual-codex',
+    complete: true,
+    usage: {
+      input_tokens: 100,
+      input_tokens_details: { cached_tokens: 40, cache_write_tokens: 30 },
+      output_tokens: 10,
+      total_tokens: 110,
+    },
+  });
+  tracker.record({
+    agent: 'claude',
+    mode: 'development',
+    requestedModel: 'mock',
+    responseModel: 'actual-claude',
+    complete: true,
+    usage: {
+      input_tokens: 20,
+      cache_creation_input_tokens: 30,
+      cache_read_input_tokens: 50,
+      output_tokens: 5,
+    },
+  });
+  const summary = tracker.summary();
+  assert.match(summary, /OpenAI · 리뷰 · actual-codex/);
+  assert.match(summary, /Anthropic · 개발 · actual-claude/);
+  assert.match(
+    summary,
+    /\| \*\*전체\*\* \| 2 \| 2 \| 0 \| 200 \| 20 \(부분\) \| 90 \| 60 \| 15 \| 미확인 \| 215 \| 45.0% \| 0 \|/,
+  );
 });

@@ -912,6 +912,7 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(saved().status, 'needs_human');
       assert.equal(saved().failureCode, 'publisher_auth');
       assert.match(saved().reason, /AI_AUTOMATION_TOKEN/);
+      assert.match(readFileSync(stepSummary, 'utf8'), /모델 호출 없음/);
       assert.equal(developmentCalls, 0);
       assert.equal(checks.length, 0);
       assert.equal(head, undefined);
@@ -923,6 +924,7 @@ function registerRecoveryCase(group, testCase) {
       assert.equal(saved().status, 'failed');
       const summary = readFileSync(stepSummary, 'utf8');
       assert.match(summary, /^## AI 개발 실패/m);
+      assert.match(summary, /## AI 모델 사용량 \(이 Job\)/);
       assert.ok(summary.includes(saved().reason));
       assert.match(
         saved().reason,

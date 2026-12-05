@@ -413,7 +413,7 @@ export function createModels({
       };
       let response;
       let rejectionReason;
-      let observed = {};
+      const observed = {};
       let complete = false;
       const observe = (data) => {
         if (typeof data?.model === 'string') observed.model = data.model;
@@ -446,6 +446,7 @@ export function createModels({
           return data;
         }
         const payload = await response.json().catch(() => null);
+        observe(payload);
         rejectionReason =
           providerReason(payload?.error) + providerField(payload?.error);
       } catch (error) {
