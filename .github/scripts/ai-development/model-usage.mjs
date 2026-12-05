@@ -3,20 +3,16 @@ const count = (value) =>
 
 // Only retain numeric usage fields; never copy response content into telemetry.
 export function modelUsageFields(usage = {}) {
-  const result = Object.fromEntries(
-    Object.entries(usage ?? {}).filter(([, value]) => count(value) !== undefined),
-  );
+  const numericEntries = (object) =>
+    Object.entries(object).filter(([, value]) => count(value) !== undefined);
+  const result = Object.fromEntries(numericEntries(usage ?? {}));
   for (const key of [
     'input_tokens_details',
     'output_tokens_details',
     'cache_creation',
   ]) {
     if (usage?.[key] && typeof usage[key] === 'object') {
-      result[key] = Object.fromEntries(
-        Object.entries(usage[key]).filter(
-          ([, value]) => count(value) !== undefined,
-        ),
-      );
+      result[key] = Object.fromEntries(numericEntries(usage[key]));
     }
   }
   return result;
