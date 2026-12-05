@@ -98,7 +98,9 @@ test('Claude interrupted stream records latest cumulative usage once', async () 
     usageTracker: tracker,
     request: async () =>
       new Response(
-        events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
+        events
+          .map((event) => 'data: ' + JSON.stringify(event) + '\n\n')
+          .join(''),
         { headers: { 'content-type': 'text/event-stream' } },
       ),
   });
