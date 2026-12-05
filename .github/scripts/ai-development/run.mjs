@@ -9,6 +9,7 @@ import {
 } from './publication.mjs';
 import { progressBody } from './journal.mjs';
 import { createModels } from './models.mjs';
+import { createModelUsageTracker } from './model-usage.mjs';
 import { replayLine } from './merge-base.mjs';
 import {
   currentPRCI,
@@ -32,6 +33,7 @@ const base = 'main';
 const maxReviewRevisions = 2;
 const maxCiRepairs = 1;
 const env = process.env;
+const usageTracker = createModelUsageTracker();
 const number = Number(env.AI_ISSUE);
 let branch;
 const marker = `<!-- agentopia-ai-issue:${number} -->`;
@@ -977,6 +979,7 @@ async function main() {
     models = createModels({
       keys: { codex: env.OPENAI_API_KEY, claude: env.ANTHROPIC_API_KEY },
       modelNames,
+      usageTracker,
     });
     models.verify();
     const ciFeedback = recoveryRun && event.inputs?.ci_feedback?.slice(0, 4000);
@@ -1575,4 +1578,14 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
   }
 }
 
-await main();
+try {
+  await main();
+} finally {
+  if (env.GITHUB_STEP_SUMMARY) {
+    try {
+      appendFileSync(env.GITHUB_STEP_SUMMARY, usageTracker.summary());
+    } catch {
+      console.warn('모델 사용량 실행 요약을 기록하지 못했습니다.');
+    }
+  }
+}
