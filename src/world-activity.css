@@ -68,10 +68,12 @@
   min-width: 0;
   max-width: min(100%, 720px);
 }
-/* Start paused until the kingdom has an intersection result. Keep its
-   intrinsic flex size, focusability and accessibility tree unchanged. */
+/* Decorative loops are paused CSS animations whose pose follows the shared
+   motion clock (kingdom-motion.ts). Hold the first pose until the kingdom has
+   an intersection result. Keep its intrinsic flex size, focusability and
+   accessibility tree unchanged. */
 .kingdom-region:not([data-kingdom-visible]) {
-  --kingdom-motion: paused;
+  --motion-pose: 0s;
 }
 /* Kingdom art follows the land hue: roofs stay lighter than the courtyard,
    and accents stay darker or more saturated than the light stone and
@@ -148,7 +150,8 @@
 }
 .working-party-leader {
   animation: forge-test 1.6s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 .facility-recovery,
 .monster-recovery {
@@ -219,11 +222,13 @@
 .facility-marker[data-stage='revising'] .facility-tool {
   transform-origin: bottom right;
   animation: forge-hammer 1.5s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 .facility-marker[data-stage='reviewing'] .facility-tool {
   animation: read-scroll 1.8s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 @keyframes forge-hammer {
   45% {
@@ -249,11 +254,13 @@
 
 .adventurer-glyph.crafting.develop .adventurer-avatar {
   animation: forge-test 1.7s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 .adventurer-glyph.crafting.develop .adventurer-role {
   animation: forge-hammer 1.7s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 
 .facility-sprite {
@@ -858,7 +865,8 @@
     .map-viewport
     :is(.adventurer-glyph.active .adventurer-avatar, .working-party-leader) {
     animation: forge-test 1.6s ease-in-out infinite !important;
-    animation-play-state: var(--kingdom-motion, running) !important;
+    animation-play-state: paused !important;
+    animation-delay: var(--motion-pose, 0s) !important;
   }
 }
 

@@ -225,15 +225,18 @@
 .adventurer-glyph.develop .adventurer-avatar,
 .adventurer-glyph.develop .adventurer-role {
   animation: attack 1.7s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 .adventurer-glyph.review .adventurer-role {
   animation: read-scroll 1.8s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 .adventurer-glyph.review .adventurer-avatar {
   animation: review-nod 1.8s ease-in-out infinite;
-  animation-play-state: var(--kingdom-motion, running);
+  animation-play-state: paused;
+  animation-delay: var(--motion-pose, 0s);
 }
 @keyframes review-nod {
   45% {
@@ -414,6 +417,9 @@
   transform: scaleY(0);
   transform-origin: bottom;
   animation: refresh-fill linear forwards;
+  /* The countdown advances in steps set by main.tsx, not on every frame. */
+  animation-play-state: paused;
+  animation-delay: var(--refresh-delay, 0s);
 }
 @keyframes refresh-fill {
   to {

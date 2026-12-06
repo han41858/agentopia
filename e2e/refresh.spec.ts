@@ -138,22 +138,47 @@ for (const mode of ['world', 'simple'] as const) {
       viewport.evaluate((node, end) => {
         node.scrollTop = end ? node.scrollHeight : 0;
       }, end);
-    const motion = (state: 'running' | 'paused') =>
-      expect
-        .poll(() =>
-          active.evaluate((node, state) => {
-            const repeated = node
-              .getAnimations({ subtree: true })
-              .filter(
-                (item) => item.effect?.getTiming().iterations === Infinity,
-              );
+    // Decorative loops stay paused CSS animations. The shared pose clock
+    // moves their delay only while the kingdom is visible.
+    const poses = () =>
+      active.evaluate((node) =>
+        node
+          .getAnimations({ subtree: true })
+          .filter((item) => item.effect?.getTiming().iterations === Infinity)
+          .map((item) => {
+            const target = (item.effect as KeyframeEffect | null)?.target;
+            return item.playState === 'paused' && target
+              ? getComputedStyle(target).animationDelay
+              : item.playState;
+          }),
+      );
+    const motion = async (state: 'running' | 'paused') => {
+      if (state === 'paused') {
+        await expect
+          .poll(async () => {
+            const current = await poses();
             return (
-              repeated.length > 0 &&
-              repeated.every((item) => item.playState === state)
+              current.length > 0 && current.every((delay) => delay === '0s')
             );
-          }, state),
-        )
+          })
+          .toBe(true);
+        return;
+      }
+      let previous: string | undefined;
+      await expect
+        .poll(async () => {
+          const current = await poses();
+          const key = current.join();
+          const advanced =
+            previous !== undefined &&
+            current.length > 0 &&
+            current.every((delay) => delay.endsWith('s') && delay !== '0s') &&
+            key !== previous;
+          previous = key;
+          return advanced;
+        })
         .toBe(true);
+    };
     const visibility = (value: 'visible' | 'hidden') =>
       page.evaluate((value) => {
         Object.defineProperty(document, 'visibilityState', {
@@ -640,6 +665,29 @@ test.describe('갱신 요청 수', () => {
     );
     expect(github.count('heritage')).toBe(1);
   });
+});
+
+test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차오른다', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install({ time: new Date('2026-11-22T03:00:00Z') });
+  // 익명 갱신 주기 60초를 6초 간격의 10단계로 나눕니다.
+  await openWorld(page, [empty]);
+  const fill = page.locator('.refresh-button .refresh-fill');
+  await expect(fill).toHaveCSS('animation-play-state', 'paused');
+  const scale = () =>
+    fill.evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).d);
+  const values: number[] = [];
+  for (let second = 0; second <= 13; second++) {
+    values.push(await scale());
+    await page.clock.runFor(1_000);
+  }
+  for (const value of values)
+    expect(Math.abs(value * 10 - Math.round(value * 10))).toBeLessThan(1e-6);
+  expect(values).toEqual([...values].sort((a, b) => a - b));
+  expect(new Set(values).size).toBeGreaterThanOrEqual(2);
+  expect(new Set(values).size).toBeLessThanOrEqual(4);
 });
 
 test.describe('모바일 책갈피의 갱신', () => {
