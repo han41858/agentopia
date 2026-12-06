@@ -98,6 +98,42 @@ for (const mode of ['world', 'simple'] as const) {
     const viewport = page.locator('.map-viewport');
     const active = page.getByRole('region', { name: /alpha/i });
     const root = page.locator('html');
+    const palace = active.locator('.kingdom');
+    const palaceClick = () =>
+      palace.evaluateHandle((node) => {
+        // The palace receives a fresh inline onClick on every KingdomRegion
+        // render. DOM identity alone would miss renders that reuse the node.
+        const key = Object.keys(node).find((key) =>
+          key.startsWith('__reactProps$'),
+        );
+        const props = key
+          ? (Reflect.get(node, key) as { onClick?: unknown } | undefined)
+          : undefined;
+        if (typeof props?.onClick !== 'function')
+          throw new Error('Cannot find the committed palace click handler');
+        return props.onClick;
+      });
+    const withoutKingdomRender = async (
+      action: string,
+      update: () => Promise<void>,
+    ) => {
+      const before = await palaceClick();
+      try {
+        await update();
+        const after = await palaceClick();
+        try {
+          const unchanged = await after.evaluate(
+            (current, prior) => current === prior,
+            before,
+          );
+          expect(unchanged, `${action}: alpha 왕국이 다시 렌더링됨`).toBe(true);
+        } finally {
+          await after.dispose();
+        }
+      } finally {
+        await before.dispose();
+      }
+    };
     const scroll = (end: boolean) =>
       viewport.evaluate((node, end) => {
         node.scrollTop = end ? node.scrollHeight : 0;
@@ -155,10 +191,12 @@ for (const mode of ['world', 'simple'] as const) {
     await visibility('visible');
     await motion('running');
 
-    await configure([empty, alpha]);
-    await expect(regions.first()).toContainText('empty');
-    await scroll(false);
-    await motion('paused');
+    await withoutKingdomRender('왕국 순서 변경', async () => {
+      await configure([empty, alpha]);
+      await expect(regions.first()).toContainText('empty');
+      await scroll(false);
+      await motion('paused');
+    });
     await expect(root).toHaveAttribute('data-observed-kingdoms', '2');
     await configure([alpha, empty]);
     await expect(regions.first()).toContainText('alpha');
@@ -192,12 +230,14 @@ for (const mode of ['world', 'simple'] as const) {
       await scroll(false);
       await motion('running');
       const emptyBefore = github.count('report', empty);
-      await page.getByRole('button', { name: '새로 고침' }).click();
-      await expect.poll(() => github.count('report', alpha)).toBe(before + 2);
-      await expect
-        .poll(() => github.count('report', empty))
-        .toBe(emptyBefore + 1);
-      await settled(page);
+      await withoutKingdomRender(`동일 보고서 갱신 ${cycle + 1}`, async () => {
+        await page.getByRole('button', { name: '새로 고침' }).click();
+        await expect.poll(() => github.count('report', alpha)).toBe(before + 2);
+        await expect
+          .poll(() => github.count('report', empty))
+          .toBe(emptyBefore + 1);
+        await settled(page);
+      });
       await expect(root).toHaveAttribute('data-observed-kingdoms', '2');
       expect(await root.getAttribute('data-visibility-listeners')).toBe(
         listenerCount,

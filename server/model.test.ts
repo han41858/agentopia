@@ -3704,6 +3704,81 @@ test('PR recovery follows the trusted PR, HEAD and CI attempt through repair', (
   );
 });
 
+test('report snapshots reuse identity only when display data and pulses are unchanged', () => {
+  const report: Report = {
+    quests: [
+      {
+        number: 1,
+        title: '지도 개편',
+        url: 'https://github.com/han41858/agentopia/issues/1',
+        state: 'open',
+        stage: 'idle',
+        pulls: [],
+        runs: [],
+      },
+    ],
+    forges: [
+      {
+        number: 2,
+        title: '지도 개편 구현',
+        url: 'https://github.com/han41858/agentopia/pull/2',
+        draft: false,
+        stage: 'idle',
+        runs: [],
+      },
+    ],
+    updatedAt: stamp,
+    releases: [],
+    warnings: [],
+  };
+  // The first refresh must not turn omitted participant lists into pulses.
+  const original = reportSnapshot(report);
+  assert.equal(reportSnapshot(structuredClone(report), original), original);
+
+  const title = '새 지도 개편';
+  const renamed = reportSnapshot(
+    { ...report, quests: [{ ...report.quests[0], title }] },
+    original,
+  );
+  assert.notEqual(renamed, original);
+  assert.equal(renamed.report?.quests[0].title, title);
+  assert.deepEqual(renamed.pulses, {});
+
+  const updatedAt = new Date(Date.parse(stamp) + 1000).toISOString();
+  const observed = reportSnapshot({ ...report, updatedAt }, original);
+  assert.notEqual(observed, original);
+  assert.equal(observed.report?.quests[0].lastConfirmedAt, updatedAt);
+  assert.deepEqual(observed.pulses, {});
+
+  const working: Report = {
+    ...report,
+    quests: [{ ...report.quests[0], stage: 'developing' }],
+  };
+  const pulsed = reportSnapshot(working, original);
+  assert.notEqual(pulsed, original);
+  assert.deepEqual(pulsed.pulses, { 'issue-1': 1 });
+  assert.equal(reportSnapshot(structuredClone(working), pulsed), pulsed);
+
+  // Exercise the pulse comparison even when the final report is unchanged.
+  const stale = { ...original, pulses: { 'issue-99': 1 } };
+  const pruned = reportSnapshot(report, stale);
+  assert.notEqual(pruned, stale);
+  assert.deepEqual(pruned.pulses, {});
+
+  for (const failure of [
+    { error: '갱신 실패' },
+    { httpStatus: 503 },
+    { accessDenied: true },
+  ]) {
+    const previous = { ...original, ...failure };
+    const restored = reportSnapshot(report, previous);
+    assert.notEqual(restored, previous);
+    assert.equal(restored.error, undefined);
+    assert.equal(restored.httpStatus, undefined);
+    assert.equal(restored.accessDenied, undefined);
+  }
+});
+
 test('partial and failed reports retain the last verified stage without active actors', () => {
   const links = new Map();
   const check = run(2, {
