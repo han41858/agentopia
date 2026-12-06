@@ -347,6 +347,17 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
     const next = pulse + Number(priorStates.get(key) !== state);
     if (next) pulses[key] = next;
   }
+  // Compare the final display snapshot, not just party states: titles,
+  // branches, and observation timestamps can change without a pulse.
+  if (
+    !previous.error &&
+    previous.httpStatus === undefined &&
+    !previous.accessDenied &&
+    oldReport.updatedAt === report.updatedAt &&
+    JSON.stringify(previous.pulses ?? {}) === JSON.stringify(pulses) &&
+    JSON.stringify(oldReport) === JSON.stringify(report)
+  )
+    return previous;
   return { report, pulses };
 }
 

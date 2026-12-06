@@ -220,10 +220,12 @@ export function useRegionRefresh({
           branchCheckedAt,
           historyCheckedAt,
         });
-        setSnapshots((current) => ({
-          ...current,
-          [slug]: reportSnapshot(report, current[slug]),
-        }));
+        setSnapshots((current) => {
+          const snapshot = reportSnapshot(report, current[slug]);
+          return snapshot === current[slug]
+            ? current
+            : { ...current, [slug]: snapshot };
+        });
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof RequestError && error.rateLimited) {
