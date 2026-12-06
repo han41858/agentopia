@@ -243,6 +243,12 @@ export function failedReportSnapshot(previous?: Snapshot): Snapshot {
   };
 }
 
+function retainEqualBranchData<T>(previous: T, next: T): T {
+  return previous === next || JSON.stringify(previous) === JSON.stringify(next)
+    ? previous
+    : next;
+}
+
 export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
   if (!previous?.report) return { report: withObservation(report) };
   const oldReport = previous.report;
@@ -268,10 +274,13 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
   }));
   report = {
     ...report,
-    branchInventory: report.branchInventory ?? oldReport.branchInventory,
+    branchInventory: retainEqualBranchData(
+      oldReport.branchInventory,
+      report.branchInventory ?? oldReport.branchInventory,
+    ),
     branchPulls: missingPulls
       ? (oldReport.branchPulls ?? report.branchPulls)
-      : report.branchPulls,
+      : retainEqualBranchData(oldReport.branchPulls, report.branchPulls),
     tags: warnings.has('태그') ? (oldReport.tags ?? report.tags) : report.tags,
     tagsPartial: warnings.has('태그')
       ? oldReport.tagsPartial

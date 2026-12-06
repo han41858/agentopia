@@ -94,7 +94,7 @@ function App() {
   const world = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (world.current) return observeLegendClearance(world.current);
-  }, [isSimple, snapshots, worldRegions]);
+  }, [isSimple]);
   const [selected, setSelected] = useState<Region>();
   const [selectedQuest, setSelectedQuest] = useState<MapEntry>();
   const [refreshUsage, setRefreshUsage] = useState<RefreshUsage>();

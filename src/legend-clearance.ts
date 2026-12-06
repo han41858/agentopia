@@ -53,16 +53,48 @@ export function observeLegendClearance(world: HTMLElement) {
     }
   };
 
-  const observer = new ResizeObserver(update);
+  let frame: number | undefined;
+  const schedule = () => {
+    if (frame !== undefined) return;
+    frame = window.requestAnimationFrame(() => {
+      frame = undefined;
+      update();
+    });
+  };
+  const observer = new ResizeObserver(schedule);
   observer.observe(footer, { box: 'border-box' });
   observer.observe(kingdoms, { box: 'border-box' });
-  for (const region of kingdoms.children) {
-    observer.observe(region, { box: 'border-box' });
-  }
-  window.addEventListener('resize', update);
+  let regions = new Set<Element>();
+  const observeRegions = () => {
+    const next = new Set(kingdoms.children);
+    for (const region of regions) {
+      if (!next.has(region)) observer.unobserve(region);
+    }
+    for (const region of next) {
+      if (!regions.has(region)) observer.observe(region, { box: 'border-box' });
+    }
+    regions = next;
+  };
+  observeRegions();
+  const changes = new MutationObserver((records) => {
+    if (records.some(({ target }) => target === kingdoms)) observeRegions();
+    schedule();
+  });
+  changes.observe(kingdoms, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    // Layout classes and interactive targets can affect overlap. Decorative
+    // pose updates use inline CSS variables and should not trigger this scan.
+    attributeFilter: ['class', 'hidden', 'href', 'role'],
+  });
+  window.addEventListener('resize', schedule);
   update();
   return () => {
+    changes.disconnect();
     observer.disconnect();
-    window.removeEventListener('resize', update);
+    window.removeEventListener('resize', schedule);
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
   };
 }
