@@ -81,6 +81,15 @@ export function retainParticipants(
   return members;
 }
 
+function retainObservedParticipants(
+  current?: Adventurer[],
+  previous?: Adventurer[],
+) {
+  // An omitted list must stay omitted when the same report is refreshed.
+  if (current === undefined && previous === undefined) return undefined;
+  return retainParticipants(current, previous);
+}
+
 // Authenticated history stays in the tab, scoped to the repository and token.
 export function withCachedHistory(report: Report, previous: Report): Report {
   const releases = previous.releases;
@@ -252,7 +261,7 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
     ...pull,
     ciParticipated:
       pull.ciParticipated || oldForges.get(pull.number)?.ciParticipated,
-    adventurers: retainParticipants(
+    adventurers: retainObservedParticipants(
       pull.adventurers,
       oldForges.get(pull.number)?.adventurers,
     ),
@@ -330,7 +339,10 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
       }
       quest = {
         ...quest,
-        adventurers: retainParticipants(quest.adventurers, old?.adventurers),
+        adventurers: retainObservedParticipants(
+          quest.adventurers,
+          old?.adventurers,
+        ),
       };
       return quest.state === 'open' &&
         !quest.reopened &&
@@ -347,6 +359,17 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
     const next = pulse + Number(priorStates.get(key) !== state);
     if (next) pulses[key] = next;
   }
+  // Compare the final display snapshot, not just party states: titles,
+  // branches, and observation timestamps can change without a pulse.
+  if (
+    !previous.error &&
+    previous.httpStatus === undefined &&
+    !previous.accessDenied &&
+    oldReport.updatedAt === report.updatedAt &&
+    JSON.stringify(previous.pulses ?? {}) === JSON.stringify(pulses) &&
+    JSON.stringify(oldReport) === JSON.stringify(report)
+  )
+    return previous;
   return { report, pulses };
 }
 

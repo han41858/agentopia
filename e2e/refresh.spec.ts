@@ -7,6 +7,250 @@ import { expect, test } from './test.ts';
 const summary = (calls: Call[]) =>
   calls.map((call) => `${call.kind} ${call.repo}`).sort();
 
+for (const mode of ['world', 'simple'] as const) {
+  test(`왕국 반복 애니메이션과 관찰 대상의 수명을 관리한다 (${mode})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'visible',
+      });
+      const targets = new Map<IntersectionObserver, Set<Element>>();
+      const listeners = new Set<EventListenerOrEventListenerObject>();
+      const count = () => {
+        const root = document.documentElement;
+        if (!root) return;
+        root.dataset.observedKingdoms = String(
+          [...targets.values()].reduce((sum, items) => sum + items.size, 0),
+        );
+        root.dataset.visibilityListeners = String(listeners.size);
+      };
+      const observer = IntersectionObserver.prototype;
+      const { observe, unobserve, disconnect } = observer;
+      observer.observe = function (target) {
+        observe.call(this, target);
+        if (!target.classList.contains('kingdom-region')) return;
+        const items = targets.get(this) ?? new Set<Element>();
+        items.add(target);
+        targets.set(this, items);
+        count();
+      };
+      observer.unobserve = function (target) {
+        unobserve.call(this, target);
+        const items = targets.get(this);
+        items?.delete(target);
+        if (items?.size === 0) targets.delete(this);
+        count();
+      };
+      observer.disconnect = function () {
+        disconnect.call(this);
+        targets.delete(this);
+        count();
+      };
+      const events = EventTarget.prototype;
+      const { addEventListener, removeEventListener } = events;
+      events.addEventListener = function (type, listener, options) {
+        addEventListener.call(this, type, listener, options);
+        if (this === document && type === 'visibilitychange' && listener) {
+          listeners.add(listener);
+          count();
+        }
+      };
+      events.removeEventListener = function (type, listener, options) {
+        removeEventListener.call(this, type, listener, options);
+        if (this === document && type === 'visibilitychange' && listener) {
+          listeners.delete(listener);
+          count();
+        }
+      };
+    });
+    let gate: Promise<void> | undefined;
+    const github = await mockGitHub(page, {
+      hold: ({ kind, repo }) =>
+        kind === 'report' && repo === alpha ? gate : undefined,
+    });
+    const params = new URLSearchParams();
+    params.append('repo', alpha);
+    params.append('repo', empty);
+    params.set('mode', mode);
+    await page.goto(`/?${params}`);
+    await settled(page);
+
+    const regions = page.locator('.kingdom-region');
+    expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([
+      alpha,
+      empty,
+    ]);
+    await expect(regions).toHaveCount(2);
+
+    // Use a clipped, nested scroller so a kingdom can be outside the map's
+    // visible area even when the map itself is inside the window.
+    await page.addStyleTag({
+      content: `
+        .map-viewport { height: 160px !important; overflow: auto !important; }
+        .kingdoms { flex-direction: column; flex-wrap: nowrap; }
+        .kingdom-region { min-block-size: 260px; }
+      `,
+    });
+    const viewport = page.locator('.map-viewport');
+    const active = page.getByRole('region', { name: /alpha/i });
+    const root = page.locator('html');
+    const palace = active.locator('.kingdom');
+    const palaceClick = () =>
+      palace.evaluateHandle((node) => {
+        // The palace receives a fresh inline onClick on every KingdomRegion
+        // render. DOM identity alone would miss renders that reuse the node.
+        const key = Object.keys(node).find((key) =>
+          key.startsWith('__reactProps$'),
+        );
+        const props = key
+          ? (Reflect.get(node, key) as { onClick?: unknown } | undefined)
+          : undefined;
+        if (typeof props?.onClick !== 'function')
+          throw new Error('Cannot find the committed palace click handler');
+        return props.onClick;
+      });
+    const withoutKingdomRender = async (
+      action: string,
+      update: () => Promise<void>,
+    ) => {
+      const before = await palaceClick();
+      try {
+        await update();
+        const after = await palaceClick();
+        try {
+          const unchanged = await after.evaluate(
+            (current, prior) => current === prior,
+            before,
+          );
+          expect(unchanged, `${action}: alpha 왕국이 다시 렌더링됨`).toBe(true);
+        } finally {
+          await after.dispose();
+        }
+      } finally {
+        await before.dispose();
+      }
+    };
+    const scroll = (end: boolean) =>
+      viewport.evaluate((node, end) => {
+        node.scrollTop = end ? node.scrollHeight : 0;
+      }, end);
+    const motion = (state: 'running' | 'paused') =>
+      expect
+        .poll(() =>
+          active.evaluate((node, state) => {
+            const repeated = node
+              .getAnimations({ subtree: true })
+              .filter(
+                (item) => item.effect?.getTiming().iterations === Infinity,
+              );
+            return (
+              repeated.length > 0 &&
+              repeated.every((item) => item.playState === state)
+            );
+          }, state),
+        )
+        .toBe(true);
+    const visibility = (value: 'visible' | 'hidden') =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value,
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, value);
+    const configure = (slugs: string[]) =>
+      page.evaluate((slugs) => {
+        const url = new URL(location.href);
+        url.searchParams.delete('repo');
+        for (const slug of slugs) url.searchParams.append('repo', slug);
+        history.replaceState(history.state, '', url);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, slugs);
+
+    await expect(root).toHaveAttribute('data-observed-kingdoms', '2');
+    const listenerCount = await root.getAttribute('data-visibility-listeners');
+    expect(Number(listenerCount)).toBeGreaterThanOrEqual(2);
+    await scroll(false);
+    await motion('running');
+    await scroll(true);
+    await motion('paused');
+    await scroll(false);
+    await motion('running');
+
+    const size = () =>
+      viewport.evaluate((node) => [node.scrollWidth, node.scrollHeight]);
+    const visibleSize = await size();
+    await visibility('hidden');
+    await motion('paused');
+    await expect(root).toHaveAttribute('data-observed-kingdoms', '0');
+    expect(await size()).toEqual(visibleSize);
+    await visibility('visible');
+    await motion('running');
+
+    await withoutKingdomRender('왕국 순서 변경', async () => {
+      await configure([empty, alpha]);
+      await expect(regions.first()).toContainText('empty');
+      await scroll(false);
+      await motion('paused');
+    });
+    await expect(root).toHaveAttribute('data-observed-kingdoms', '2');
+    await configure([alpha, empty]);
+    await expect(regions.first()).toContainText('alpha');
+    await scroll(false);
+    await motion('running');
+
+    for (let cycle = 0; cycle < 3; cycle++) {
+      const before = github.count('report', alpha);
+      await visibility('hidden');
+      await motion('paused');
+      await configure([empty]);
+      await expect(regions).toHaveCount(1);
+      await expect(root).toHaveAttribute('data-observed-kingdoms', '0');
+      await visibility('visible');
+      await expect(root).toHaveAttribute('data-observed-kingdoms', '1');
+      let release = () => {};
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      try {
+        await configure([alpha, empty]);
+        await expect(regions).toHaveCount(2);
+        await expect.poll(() => github.count('report', alpha)).toBe(before + 1);
+        await expect(active.locator('.facility-marker')).toHaveCount(0);
+        await expect(root).toHaveAttribute('data-observed-kingdoms', '2');
+      } finally {
+        release();
+        gate = undefined;
+      }
+      await settled(page);
+      await scroll(false);
+      await motion('running');
+      const emptyBefore = github.count('report', empty);
+      await withoutKingdomRender(`동일 보고서 갱신 ${cycle + 1}`, async () => {
+        await page.getByRole('button', { name: '새로 고침' }).click();
+        await expect.poll(() => github.count('report', alpha)).toBe(before + 2);
+        await expect
+          .poll(() => github.count('report', empty))
+          .toBe(emptyBefore + 1);
+        await settled(page);
+      });
+      await expect(root).toHaveAttribute('data-observed-kingdoms', '2');
+      expect(await root.getAttribute('data-visibility-listeners')).toBe(
+        listenerCount,
+      );
+    }
+
+    await active.locator('.kingdom').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+}
+
 for (const { mode, reducedMotion } of [
   { mode: 'world', reducedMotion: 'no-preference' },
   { mode: 'simple', reducedMotion: 'no-preference' },

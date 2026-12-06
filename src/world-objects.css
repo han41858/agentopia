@@ -225,12 +225,15 @@
 .adventurer-glyph.develop .adventurer-avatar,
 .adventurer-glyph.develop .adventurer-role {
   animation: attack 1.7s ease-in-out infinite;
+  animation-play-state: var(--kingdom-motion, running);
 }
 .adventurer-glyph.review .adventurer-role {
   animation: read-scroll 1.8s ease-in-out infinite;
+  animation-play-state: var(--kingdom-motion, running);
 }
 .adventurer-glyph.review .adventurer-avatar {
   animation: review-nod 1.8s ease-in-out infinite;
+  animation-play-state: var(--kingdom-motion, running);
 }
 @keyframes review-nod {
   45% {

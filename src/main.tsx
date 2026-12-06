@@ -45,6 +45,7 @@ import {
 import type { HeritageSelection } from './detail-dialogs.tsx';
 import { TokenDialog, RepositoryDialog } from './settings-dialogs.tsx';
 import { KingdomOrderDialog } from './kingdom-order-dialog.tsx';
+import { observeKingdomMotion } from './kingdom-motion.ts';
 import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
@@ -69,10 +70,26 @@ function App() {
     () => (JSON.parse(repositoryMembership) as string[]).map(repositoryRegion),
     [repositoryMembership],
   );
+  const previousRegions = useRef(new Map<string, Region>());
   const worldRegions = useMemo(
-    () => repositories.map(({ slug }) => repositoryRegion(slug)),
+    () =>
+      repositories.map(
+        ({ slug }) =>
+          previousRegions.current.get(slug) ?? repositoryRegion(slug),
+      ),
     [repositories],
   );
+  useLayoutEffect(() => {
+    // Keep identities for memoized kingdoms across reorder/add/remove, but
+    // retain only the current membership in this cache.
+    previousRegions.current = new Map(
+      worldRegions.map((region) => [region.slug, region]),
+    );
+  }, [worldRegions]);
+  const kingdoms = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (kingdoms.current) return observeKingdomMotion(kingdoms.current);
+  }, []);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
   const world = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -273,6 +290,9 @@ function App() {
 
   function removeRegion(region: Region) {
     saveRepositories(repositories.filter(({ slug }) => slug !== region.slug));
+    setInspections((current) =>
+      current.filter(({ entry }) => entry.region.slug !== region.slug),
+    );
     setSnapshots((current) => {
       const remaining = { ...current };
       delete remaining[region.slug];
@@ -468,7 +488,7 @@ function App() {
         </header>
 
         <section className="map-viewport" aria-label="저장소 왕국">
-          <div className="kingdoms">
+          <div className="kingdoms" ref={kingdoms}>
             {worldRegions.map((region) => {
               const focus = selectedQuest ?? inspected;
               return (
