@@ -2,7 +2,11 @@ import { useEffect } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { Region, Report } from '../server/model.ts';
 import type { RefreshConsumption } from '../server/github-debug.ts';
-import { nextRefreshInterval, refreshDue } from './refresh.ts';
+import {
+  nextRefreshInterval,
+  refreshDue,
+  resumeRefreshWait,
+} from './refresh.ts';
 import { RequestError, request } from './request.ts';
 import {
   activeStages,
@@ -21,6 +25,7 @@ export type RefreshJobs = {
     string,
     {
       last: number;
+      waitFrom: number;
       interval: number;
       report?: Report;
       ticket?: string;
@@ -30,6 +35,8 @@ export type RefreshJobs = {
     }
   >;
 };
+const refreshTimeout = 120_000;
+
 export type RefreshUsage = {
   token: string;
   usage: RefreshConsumption;
@@ -65,46 +72,50 @@ export function useRegionRefresh({
     const jobs = state.jobs;
     const slugs = new Set(worldRegions.map(({ slug }) => slug));
     for (const slug of jobs.keys()) if (!slugs.has(slug)) jobs.delete(slug);
-    const pending = new Set<string>();
+    let running = false;
     let forceRequested = false;
-    let nextBatch = 0;
-    let publishedBatch = 0;
     let timer: number | undefined;
 
     function schedule() {
       window.clearTimeout(timer);
-      if (controller.signal.aborted) return;
-      setLoading(pending.size > 0);
+      if (controller.signal.aborted || running) return;
+      if (!slugs.size) {
+        setLoading(false);
+        return;
+      }
+
       const now = Date.now();
       const hidden = document.visibilityState !== 'visible';
       let next = Infinity;
       if (state.rateLimit) {
-        if (pending.size || !slugs.size) return;
         next = state.rateLimit.until;
         if (next <= now) {
           const slug = [...slugs].sort(
             (a, b) => (jobs.get(a)?.last ?? 0) - (jobs.get(b)?.last ?? 0),
           )[0];
           void syncBatch([slug], true);
-          setLoading(true);
           return;
         }
       } else if (forceRequested) {
-        if (pending.size) return;
         forceRequested = false;
         void syncBatch([...slugs], true);
+        return;
       } else {
         const dueSlugs: string[] = [];
         for (const slug of slugs) {
-          if (pending.has(slug)) continue;
           const job = jobs.get(slug);
-          const due = job ? refreshDue(job.last, job.interval, hidden) : now;
+          const due = job
+            ? refreshDue(job.waitFrom, job.interval, hidden)
+            : now;
           if (due <= now) dueSlugs.push(slug);
           else next = Math.min(next, due);
         }
-        if (dueSlugs.length) void syncBatch(dueSlugs, false);
+        if (dueSlugs.length) {
+          void syncBatch(dueSlugs, false);
+          return;
+        }
       }
-      setLoading(pending.size > 0);
+      setLoading(false);
       if (Number.isFinite(next)) {
         const duration = Math.max(1, next - now);
         timer = window.setTimeout(schedule, duration);
@@ -113,11 +124,26 @@ export function useRegionRefresh({
     }
 
     async function syncBatch(batch: string[], force: boolean) {
-      if (!batch.length) return;
-      const id = ++nextBatch;
+      running = true;
+      setLoading(true);
+      const startedAt = Date.now();
       const usages = await Promise.all(batch.map((slug) => sync(slug, force)));
-      if (controller.signal.aborted || id < publishedBatch) return;
-      publishedBatch = id;
+      if (controller.signal.aborted) return;
+
+      const finishedAt = Date.now();
+      const hidden = document.visibilityState !== 'visible';
+      const refreshed = new Set(batch);
+      for (const [slug, job] of jobs) {
+        job.waitFrom = refreshed.has(slug)
+          ? finishedAt
+          : resumeRefreshWait(
+              job.waitFrom,
+              job.interval,
+              hidden,
+              startedAt,
+              finishedAt,
+            );
+      }
       const limits = new Set(
         usages.flatMap((usage) =>
           usage?.limit === undefined ? [] : [usage.limit],
@@ -146,11 +172,12 @@ export function useRegionRefresh({
           stale: false,
         };
       });
+      running = false;
+      schedule();
     }
 
     async function sync(slug: string, force: boolean) {
       const probe = state.rateLimit;
-      pending.add(slug);
       const previous = jobs.get(slug);
       const checkBranches =
         force ||
@@ -165,6 +192,9 @@ export function useRegionRefresh({
           ? previous?.report
           : undefined;
       let usage: RefreshConsumption | undefined;
+      const deadline = new AbortController();
+      const signal = AbortSignal.any([controller.signal, deadline.signal]);
+      const timeout = window.setTimeout(() => deadline.abort(), refreshTimeout);
       try {
         const params = new URLSearchParams({ repo: slug, measure: 'refresh' });
         if (force) params.set('refresh', '1');
@@ -175,7 +205,7 @@ export function useRegionRefresh({
         >(
           params,
           token,
-          controller.signal,
+          signal,
           (measured) => {
             usage = measured;
           },
@@ -211,8 +241,10 @@ export function useRegionRefresh({
               )
             ? undefined
             : Date.now();
+        const finishedAt = Date.now();
         jobs.set(slug, {
-          last: Date.now(),
+          last: finishedAt,
+          waitFrom: finishedAt,
           report,
           ticket: refreshTicket,
           restricted: fetched.branchInventory?.private ?? previous?.restricted,
@@ -226,8 +258,11 @@ export function useRegionRefresh({
             ? current
             : { ...current, [slug]: snapshot };
         });
-      } catch (error) {
+      } catch (cause) {
         if (controller.signal.aborted) return;
+        const error = deadline.signal.aborted
+          ? new Error('왕국 갱신 요청 시간이 초과되었습니다.')
+          : cause;
         if (error instanceof RequestError && error.rateLimited) {
           const now = Date.now();
           const current = state.rateLimit;
@@ -253,8 +288,10 @@ export function useRegionRefresh({
           error instanceof RequestError &&
           !error.rateLimited &&
           [401, 403, 404].includes(error.status);
+        const finishedAt = Date.now();
         jobs.set(slug, {
-          last: Date.now(),
+          last: finishedAt,
+          waitFrom: finishedAt,
           interval: refreshInterval,
           report: denied ? undefined : previous?.report,
           ticket: denied ? undefined : previous?.ticket,
@@ -278,8 +315,7 @@ export function useRegionRefresh({
           },
         }));
       } finally {
-        pending.delete(slug);
-        schedule();
+        window.clearTimeout(timeout);
       }
       return usage;
     }

@@ -667,6 +667,130 @@ test.describe('갱신 요청 수', () => {
   });
 });
 
+for (const { mode, width, outcome } of [
+  { mode: 'world', width: 1280, outcome: 'success' },
+  { mode: 'simple', width: 411, outcome: 'success' },
+  { mode: 'world', width: 1280, outcome: 'failure' },
+  { mode: 'simple', width: 411, outcome: 'timeout' },
+] as const) {
+  test(`${width}px ${mode}: 전체 왕국 조회가 ${outcome}으로 끝난 뒤 다음 회차를 예약한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const time = new Date('2026-11-22T03:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+    await page.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'visible',
+      });
+    });
+    await mockGitHub(page);
+    await seedSettings(page, [alpha, empty], mode);
+
+    const calls: { repo: string | null; forced: boolean }[] = [];
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      const repo = params.get('repo');
+      const first = !calls.some((call) => call.repo === repo);
+      calls.push({ repo, forced: params.has('refresh') });
+      if (repo === empty && first) {
+        if (outcome === 'timeout') return;
+        await slow;
+        if (outcome === 'failure') {
+          return route.fulfill({
+            status: 502,
+            json: { error: 'GitHub 일시 오류' },
+          });
+        }
+      }
+      return route.fulfill({
+        json: repo === alpha ? alphaReport : emptyReport,
+      });
+    });
+
+    try {
+      await page.goto('/');
+      const refresh = page.locator('.refresh-button');
+      const fill = refresh.locator('.refresh-fill');
+      await expect.poll(() => calls.length).toBe(2);
+      await expect(
+        page.getByRole('button', { name: /^이슈 #1 · / }),
+      ).toBeVisible();
+      await expect(refresh).toHaveAttribute('aria-busy', 'true');
+      await expect(fill).toHaveCount(0);
+
+      if (outcome === 'failure') {
+        await refresh.click();
+        await refresh.click();
+      }
+      await page.clock.fastForward(61_000);
+      await expect(refresh).toHaveAttribute('aria-busy', 'true');
+      expect(calls).toHaveLength(2);
+
+      if (outcome === 'timeout') {
+        await page.clock.fastForward(58_999);
+        await expect(refresh).toHaveAttribute('aria-busy', 'true');
+        expect(calls).toHaveLength(2);
+        await page.clock.fastForward(1);
+      } else {
+        release();
+      }
+
+      if (outcome === 'failure') {
+        await expect.poll(() => calls.length).toBe(4);
+        expect(calls.slice(2).filter(({ forced }) => forced)).toHaveLength(2);
+        expect(
+          calls
+            .slice(2)
+            .map(({ repo }) => repo)
+            .sort(),
+        ).toEqual([alpha, empty].sort());
+      }
+      await expect(refresh).toHaveAttribute('aria-busy', 'false');
+      await expect(fill).toHaveCSS('animation-duration', '60s');
+      const before = outcome === 'failure' ? 4 : 2;
+      await page.clock.fastForward(59_999);
+      await expect(refresh).toHaveAttribute('aria-busy', 'false');
+      expect(calls).toHaveLength(before);
+      await page.clock.fastForward(1);
+      await expect.poll(() => calls.length).toBe(before + 2);
+      expect(calls.slice(before).every(({ forced }) => !forced)).toBe(true);
+      await expect(refresh).toHaveAttribute('aria-busy', 'false');
+
+      if (outcome === 'success') {
+        // The active kingdom is due before the unchanged, idle kingdom.
+        await page.clock.fastForward(60_000);
+        await expect.poll(() => calls.length).toBe(5);
+        expect(calls[4]?.repo).toBe(alpha);
+        await expect(refresh).toHaveAttribute('aria-busy', 'false');
+        await expect(fill).toHaveCSS('animation-duration', '30s');
+
+        const visibility = (value: 'hidden' | 'visible') =>
+          page.evaluate((value) => {
+            Object.defineProperty(document, 'visibilityState', { value });
+            document.dispatchEvent(new Event('visibilitychange'));
+          }, value);
+        await visibility('hidden');
+        await expect(fill).toHaveCSS('animation-duration', '180s');
+        await page.clock.fastForward(31_000);
+        expect(calls).toHaveLength(5);
+        await visibility('visible');
+        await expect.poll(() => calls.length).toBe(6);
+        expect(calls[5]?.repo).toBe(empty);
+      }
+    } finally {
+      release();
+    }
+  });
+}
+
 test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면 다시 움직인다', async ({
   page,
 }) => {

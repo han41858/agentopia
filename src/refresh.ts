@@ -13,11 +13,23 @@ export function nextRefreshInterval(
 }
 
 export function refreshDue(
-  lastFinished: number,
+  waitFrom: number,
   interval: number,
   hidden: boolean,
 ) {
-  return (
-    lastFinished + (hidden ? Math.max(hiddenMinimum, interval * 3) : interval)
-  );
+  return waitFrom + (hidden ? Math.max(hiddenMinimum, interval * 3) : interval);
+}
+
+export function resumeRefreshWait(
+  waitFrom: number,
+  interval: number,
+  hidden: boolean,
+  startedAt: number,
+  finishedAt: number,
+) {
+  // Keep the remaining wait for kingdoms outside this round. Time spent
+  // fetching does not count as waiting, and overdue work is not replayed.
+  return refreshDue(waitFrom, interval, hidden) <= startedAt
+    ? finishedAt
+    : waitFrom + (finishedAt - startedAt);
 }
