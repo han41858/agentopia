@@ -971,3 +971,70 @@ test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 �
   await expect.poll(() => requests).toBe(2);
   await settled(page);
 });
+
+test('확인 시각만 바뀐 갱신은 왕국 배치를 다시 측정하지 않는다', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let reads = 0;
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.closest('.kingdoms')) reads++;
+      return original.call(this);
+    };
+    Object.assign(window, {
+      takeKingdomReads() {
+        const count = reads;
+        reads = 0;
+        return count;
+      },
+    });
+  });
+  const takeReads = () =>
+    page.evaluate(async () => {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      return (
+        window as Window & { takeKingdomReads?: () => number }
+      ).takeKingdomReads?.();
+    });
+  await mockGitHub(page);
+  let report = alphaReport;
+  await page.route(
+    (url) =>
+      url.pathname === '/api/github' && url.searchParams.get('repo') === alpha,
+    async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.has('heritage') || params.has('repository'))
+        return route.fallback();
+      await route.fulfill({ json: report });
+    },
+  );
+
+  const params = new URLSearchParams({ repo: alpha, mode: 'world' });
+  await page.goto(`/?${params}`);
+  await settled(page);
+  expect(await takeReads()).toBeGreaterThan(0);
+
+  const refresh = async () => {
+    const response = page.waitForResponse(
+      (reply) => new URL(reply.url()).searchParams.get('refresh') === '1',
+    );
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await response;
+    await settled(page);
+    return takeReads();
+  };
+
+  report = { ...alphaReport, updatedAt: '2026-12-01T00:00:00Z' };
+  expect(await refresh()).toBe(0);
+
+  report = {
+    ...report,
+    updatedAt: '2026-12-01T00:01:00Z',
+    forges: [],
+    branchPulls: [],
+  };
+  expect(await refresh()).toBeGreaterThan(0);
+});
