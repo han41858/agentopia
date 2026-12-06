@@ -46,6 +46,7 @@ import type { HeritageSelection } from './detail-dialogs.tsx';
 import { TokenDialog, RepositoryDialog } from './settings-dialogs.tsx';
 import { KingdomOrderDialog } from './kingdom-order-dialog.tsx';
 import { observeKingdomMotion } from './kingdom-motion.ts';
+import { stepRefreshProgress } from './refresh-progress.ts';
 import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
@@ -136,6 +137,9 @@ function App() {
     duration: refreshInterval,
     key: 0,
   });
+  useLayoutEffect(() => {
+    if (!loading) return stepRefreshProgress(progress.duration);
+  }, [loading, progress]);
   const refreshJobs = useRef<RefreshJobs>({ token, jobs: new Map() });
   const [showConnect, setShowConnect] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
