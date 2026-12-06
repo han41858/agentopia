@@ -972,7 +972,7 @@ test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 �
   await settled(page);
 });
 
-test('확인 시각만 바뀐 갱신은 왕국 배치를 다시 측정하지 않는다', async ({
+test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정하지 않는다', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -1029,6 +1029,12 @@ test('확인 시각만 바뀐 갱신은 왕국 배치를 다시 측정하지 않
 
   report = { ...alphaReport, updatedAt: '2026-12-01T00:00:00Z' };
   expect(await refresh()).toBe(0);
+
+  await page.locator('.kingdom-region').evaluate((region) => {
+    if (!(region instanceof HTMLElement)) throw new Error('왕국 영역 없음');
+    region.style.setProperty('--motion-pose', '-500ms');
+  });
+  expect(await takeReads()).toBe(0);
 
   report = {
     ...report,

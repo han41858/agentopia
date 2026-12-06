@@ -85,6 +85,8 @@ export function observeLegendClearance(world: HTMLElement) {
     subtree: true,
     characterData: true,
     attributes: true,
+    // Layout classes and interactive targets can affect overlap. Decorative
+    // pose updates use inline CSS variables and should not trigger this scan.
     attributeFilter: ['class', 'hidden', 'href', 'role'],
   });
   window.addEventListener('resize', schedule);
