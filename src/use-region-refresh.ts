@@ -125,55 +125,63 @@ export function useRegionRefresh({
 
     async function syncBatch(batch: string[], force: boolean) {
       running = true;
-      setLoading(true);
-      const startedAt = Date.now();
-      const usages = await Promise.all(batch.map((slug) => sync(slug, force)));
-      if (controller.signal.aborted) return;
+      try {
+        setLoading(true);
+        const startedAt = Date.now();
+        const results = await Promise.allSettled(
+          batch.map((slug) => sync(slug, force)),
+        );
+        if (controller.signal.aborted) return;
 
-      const finishedAt = Date.now();
-      const hidden = document.visibilityState !== 'visible';
-      const refreshed = new Set(batch);
-      for (const [slug, job] of jobs) {
-        job.waitFrom = refreshed.has(slug)
-          ? finishedAt
-          : resumeRefreshWait(
-              job.waitFrom,
-              job.interval,
-              hidden,
-              startedAt,
-              finishedAt,
-            );
-      }
-      const limits = new Set(
-        usages.flatMap((usage) =>
-          usage?.limit === undefined ? [] : [usage.limit],
-        ),
-      );
-      const consumed =
-        limits.size <= 1 &&
-        usages.every((usage) => usage?.consumed !== undefined)
-          ? usages.reduce((sum, usage) => sum + (usage?.consumed ?? 0), 0)
-          : undefined;
-      setRefreshUsage((previous) => {
-        const last = previous?.token === token ? previous.usage : undefined;
-        if (consumed === undefined)
+        const finishedAt = Date.now();
+        const hidden = document.visibilityState !== 'visible';
+        const refreshed = new Set(batch);
+        for (const [slug, job] of jobs) {
+          job.waitFrom = refreshed.has(slug)
+            ? finishedAt
+            : resumeRefreshWait(
+                job.waitFrom,
+                job.interval,
+                hidden,
+                startedAt,
+                finishedAt,
+              );
+        }
+        const usages = results.map((result) =>
+          result.status === 'fulfilled' ? result.value : undefined,
+        );
+        const limits = new Set(
+          usages.flatMap((usage) =>
+            usage?.limit === undefined ? [] : [usage.limit],
+          ),
+        );
+        const consumed =
+          limits.size <= 1 &&
+          usages.every((usage) => usage?.consumed !== undefined)
+            ? usages.reduce((sum, usage) => sum + (usage?.consumed ?? 0), 0)
+            : undefined;
+        setRefreshUsage((previous) => {
+          const last = previous?.token === token ? previous.usage : undefined;
+          if (consumed === undefined)
+            return {
+              token,
+              usage: last ?? {},
+              stale: last?.consumed !== undefined,
+            };
           return {
             token,
-            usage: last ?? {},
-            stale: last?.consumed !== undefined,
+            usage: {
+              consumed,
+              limit:
+                limits.size === 1 ? limits.values().next().value : last?.limit,
+            },
+            stale: false,
           };
-        return {
-          token,
-          usage: {
-            consumed,
-            limit:
-              limits.size === 1 ? limits.values().next().value : last?.limit,
-          },
-          stale: false,
-        };
-      });
-      running = false;
-      schedule();
+        });
+      } finally {
+        running = false;
+        if (!controller.signal.aborted) schedule();
+      }
     }
 
     async function sync(slug: string, force: boolean) {
@@ -192,10 +200,19 @@ export function useRegionRefresh({
           ? previous?.report
           : undefined;
       let usage: RefreshConsumption | undefined;
-      const deadline = new AbortController();
-      const signal = AbortSignal.any([controller.signal, deadline.signal]);
-      const timeout = window.setTimeout(() => deadline.abort(), refreshTimeout);
+      let timeout: number | undefined;
+      let timedOut = false;
+      const requestController = new AbortController();
+      const abortRequest = () => requestController.abort();
       try {
+        if (controller.signal.aborted) return;
+        controller.signal.addEventListener('abort', abortRequest, {
+          once: true,
+        });
+        timeout = window.setTimeout(() => {
+          timedOut = true;
+          abortRequest();
+        }, refreshTimeout);
         const params = new URLSearchParams({ repo: slug, measure: 'refresh' });
         if (force) params.set('refresh', '1');
         if (checkBranches) params.set('branches', '1');
@@ -205,7 +222,7 @@ export function useRegionRefresh({
         >(
           params,
           token,
-          signal,
+          requestController.signal,
           (measured) => {
             usage = measured;
           },
@@ -260,7 +277,7 @@ export function useRegionRefresh({
         });
       } catch (cause) {
         if (controller.signal.aborted) return;
-        const error = deadline.signal.aborted
+        const error = timedOut
           ? new Error('왕국 갱신 요청 시간이 초과되었습니다.')
           : cause;
         if (error instanceof RequestError && error.rateLimited) {
@@ -316,6 +333,7 @@ export function useRegionRefresh({
         }));
       } finally {
         window.clearTimeout(timeout);
+        controller.signal.removeEventListener('abort', abortRequest);
       }
       return usage;
     }

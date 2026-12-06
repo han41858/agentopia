@@ -680,12 +680,21 @@ for (const { mode, width, outcome } of [
     const time = new Date('2026-11-22T03:00:00Z');
     await page.clock.install({ time });
     await page.clock.pauseAt(new Date(time.getTime() + 1_000));
-    await page.addInitScript(() => {
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true,
-        value: 'visible',
-      });
-    });
+    await page.addInitScript(
+      ({ timeout }) => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        if (timeout) {
+          Object.defineProperty(AbortSignal, 'any', {
+            configurable: true,
+            value: undefined,
+          });
+        }
+      },
+      { timeout: outcome === 'timeout' },
+    );
     await mockGitHub(page);
     await seedSettings(page, [alpha, empty], mode);
 
@@ -694,12 +703,18 @@ for (const { mode, width, outcome } of [
     const slow = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let releaseManual = () => {};
+    const manual = new Promise<void>((resolve) => {
+      releaseManual = resolve;
+    });
     await page.route('**/api/github?**', async (route) => {
       const params = new URL(route.request().url()).searchParams;
       if (params.get('measure') !== 'refresh') return route.fallback();
       const repo = params.get('repo');
       const first = !calls.some((call) => call.repo === repo);
-      calls.push({ repo, forced: params.has('refresh') });
+      const forced = params.has('refresh');
+      calls.push({ repo, forced });
+      if (outcome === 'failure' && repo === empty && forced) await manual;
       if (repo === empty && first) {
         if (outcome === 'timeout') return;
         await slow;
@@ -730,6 +745,22 @@ for (const { mode, width, outcome } of [
         await refresh.click();
         await refresh.click();
       }
+      const dialog = page.getByRole('dialog', { name: empty });
+      const error = dialog.getByText(
+        outcome === 'timeout'
+          ? '왕국 갱신 요청 시간이 초과되었습니다.'
+          : 'GitHub 일시 오류',
+        { exact: true },
+      );
+      if (outcome !== 'success') {
+        await page
+          .getByRole('region', { name: 'empty', exact: true })
+          .locator('.kingdom')
+          .click();
+        await expect(
+          dialog.getByText('배포 기록을 조회하고 있습니다.'),
+        ).toBeVisible();
+      }
       await page.clock.fastForward(61_000);
       await expect(refresh).toHaveAttribute('aria-busy', 'true');
       expect(calls).toHaveLength(2);
@@ -752,17 +783,23 @@ for (const { mode, width, outcome } of [
             .map(({ repo }) => repo)
             .sort(),
         ).toEqual([alpha, empty].sort());
+        await expect(refresh).toHaveAttribute('aria-busy', 'true');
+        await expect(error).toBeVisible();
+        releaseManual();
       }
       await expect(refresh).toHaveAttribute('aria-busy', 'false');
+      if (outcome === 'timeout') await expect(error).toBeVisible();
       await expect(fill).toHaveCSS('animation-duration', '60s');
       const before = outcome === 'failure' ? 4 : 2;
       await page.clock.fastForward(59_999);
       await expect(refresh).toHaveAttribute('aria-busy', 'false');
       expect(calls).toHaveLength(before);
+      if (outcome === 'timeout') await expect(error).toBeVisible();
       await page.clock.fastForward(1);
       await expect.poll(() => calls.length).toBe(before + 2);
       expect(calls.slice(before).every(({ forced }) => !forced)).toBe(true);
       await expect(refresh).toHaveAttribute('aria-busy', 'false');
+      if (outcome !== 'success') await expect(error).toBeHidden();
 
       if (outcome === 'success') {
         // The active kingdom is due before the unchanged, idle kingdom.
@@ -787,6 +824,7 @@ for (const { mode, width, outcome } of [
       }
     } finally {
       release();
+      releaseManual();
     }
   });
 }
