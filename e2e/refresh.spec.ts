@@ -1,5 +1,5 @@
 import type { Report } from '../server/model.ts';
-import { alpha, alphaReport, empty, noPlaza } from './fixtures.ts';
+import { alpha, alphaReport, empty, emptyReport, noPlaza } from './fixtures.ts';
 import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import type { Call } from './github.ts';
 import { expect, test } from './test.ts';
@@ -665,6 +665,55 @@ test.describe('갱신 요청 수', () => {
     );
     expect(github.count('heritage')).toBe(1);
   });
+});
+
+test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면 다시 움직인다', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openWorld(page, [empty]);
+  const pose = () =>
+    page.evaluate(() =>
+      document.documentElement.style.getPropertyValue('--motion-pose'),
+    );
+  const loops = () =>
+    page.evaluate(
+      () =>
+        document
+          .getAnimations()
+          .filter((item) => item.effect?.getTiming().iterations === Infinity)
+          .length,
+    );
+  expect(await loops()).toBe(0);
+  const idle = await pose();
+  await page.waitForTimeout(1_500);
+  expect(await pose()).toBe(idle);
+
+  const report = structuredClone(emptyReport);
+  report.quests = [
+    {
+      number: 3,
+      title: '작업 중인 과제',
+      url: `https://github.com/${empty}/issues/3`,
+      stage: 'developing',
+      state: 'open',
+      pulls: [],
+      runs: [],
+      adventurers: [{ agent: 'codex', roles: ['develop'], active: 'develop' }],
+    },
+  ];
+  await page.route('**/api/github?**', (route) =>
+    new URL(route.request().url()).searchParams.has('refresh')
+      ? route.fulfill({ json: report })
+      : route.fallback(),
+  );
+  await page.getByRole('button', { name: '새로 고침' }).click();
+  await expect(
+    page.locator('[data-road-issue="3"] .codex .adventurer-avatar'),
+  ).toBeVisible();
+  expect(await loops()).toBeGreaterThan(0);
+  const woke = await pose();
+  await expect.poll(pose).not.toBe(woke);
 });
 
 test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차오른다', async ({

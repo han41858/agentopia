@@ -3,37 +3,66 @@
 // frame, which keeps the browser's shared compositor mostly idle.
 const motionPoseInterval = 500;
 
+// A loop moves only while its kingdom is visible. Dialog artwork has no
+// kingdom ancestor and follows the same clock.
+function hasVisibleLoop() {
+  return document.getAnimations().some((animation) => {
+    const effect = animation.effect;
+    if (
+      animation.playState !== 'paused' ||
+      !(effect instanceof KeyframeEffect) ||
+      effect.getTiming().iterations !== Infinity
+    )
+      return false;
+    return !effect.target?.closest(
+      '.kingdom-region:not([data-kingdom-visible])',
+    );
+  });
+}
+
 function startPoseClock() {
   const root = document.documentElement;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   let step = 0;
   let timer: number | undefined;
+  const rest = () => {
+    window.clearInterval(timer);
+    timer = undefined;
+  };
   const advance = () => {
+    // Rest on a static map instead of restyling the document for nothing.
+    // New loops (animationstart) or newly visible kingdoms wake the clock.
+    if (!hasVisibleLoop()) {
+      rest();
+      return;
+    }
     step++;
     root.style.setProperty('--motion-pose', `${-step * motionPoseInterval}ms`);
   };
-  const sync = () => {
+  const wake = () => {
     const run = document.visibilityState === 'visible' && !reduced?.matches;
-    if (run && timer === undefined)
+    if (!run) rest();
+    else if (timer === undefined)
       timer = window.setInterval(advance, motionPoseInterval);
-    if (!run && timer !== undefined) {
-      window.clearInterval(timer);
-      timer = undefined;
-    }
   };
-  reduced?.addEventListener('change', sync);
-  document.addEventListener('visibilitychange', sync);
-  sync();
-  return () => {
-    reduced?.removeEventListener('change', sync);
-    document.removeEventListener('visibilitychange', sync);
-    window.clearInterval(timer);
-    root.style.removeProperty('--motion-pose');
+  reduced?.addEventListener('change', wake);
+  document.addEventListener('visibilitychange', wake);
+  document.addEventListener('animationstart', wake, true);
+  wake();
+  return {
+    wake,
+    stop() {
+      reduced?.removeEventListener('change', wake);
+      document.removeEventListener('visibilitychange', wake);
+      document.removeEventListener('animationstart', wake, true);
+      rest();
+      root.style.removeProperty('--motion-pose');
+    },
   };
 }
 
 export function observeKingdomMotion(kingdoms: HTMLElement) {
-  const stopPoseClock = startPoseClock();
+  const poseClock = startPoseClock();
   const observed = new Set<Element>();
   const visible = 'data-kingdom-visible';
   // The implicit root includes the viewport and clips through intervening
@@ -47,6 +76,7 @@ export function observeKingdomMotion(kingdoms: HTMLElement) {
             if (observed.has(target))
               target.toggleAttribute(visible, isIntersecting);
           }
+          poseClock.wake();
         });
 
   function stop() {
@@ -86,6 +116,6 @@ export function observeKingdomMotion(kingdoms: HTMLElement) {
     document.removeEventListener('visibilitychange', sync);
     membership.disconnect();
     stop();
-    stopPoseClock();
+    poseClock.stop();
   };
 }
