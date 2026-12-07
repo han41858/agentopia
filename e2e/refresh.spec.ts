@@ -901,6 +901,193 @@ test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차�
   expect(new Set(values).size).toBeLessThanOrEqual(4);
 });
 
+for (const width of [1280, 320, 411]) {
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${width}px ${mode}: 지연된 갱신은 정적으로 표시하고 완료 후 진행률을 재개한다`, async ({
+      page,
+    }) => {
+      const mobile = width !== 1280;
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const time = new Date('2026-11-22T03:00:00Z');
+      await page.clock.install({ time });
+      await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+      await page.addInitScript(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+      });
+      await seedSettings(page, [alpha, empty], mode);
+
+      let gate: Promise<void> | undefined;
+      let release = () => {};
+      const holdRound = () => {
+        gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      };
+      const github = await mockGitHub(page, {
+        hold: ({ kind, repo }) =>
+          kind === 'report' && repo === empty ? gate : undefined,
+      });
+      const refresh = page.locator('.refresh-button');
+      const icon = refresh.locator('svg');
+      const bookmark = page.locator('.header-bookmark');
+      const fills = page.locator('.refresh-button .refresh-fill');
+      const bookmarkFill = bookmark.locator('.refresh-fill');
+      const progress = mobile ? bookmarkFill : fills;
+      const setTools = async (open: boolean) => {
+        if (!mobile) return;
+        if ((await bookmark.getAttribute('aria-expanded')) !== String(open)) {
+          await bookmark.click();
+        }
+        await expect(bookmark).toHaveAttribute('aria-expanded', String(open));
+      };
+      const runningLoops = () =>
+        page.evaluate(() =>
+          document
+            .getAnimations()
+            .filter(
+              (animation) =>
+                animation.effect?.getTiming().iterations === Infinity &&
+                animation.playState === 'running',
+            )
+            .map((animation) =>
+              animation instanceof CSSAnimation
+                ? animation.animationName
+                : 'WAAPI',
+            ),
+        );
+      const checkLoading = async (round: number, forced: boolean) => {
+        await expect.poll(() => github.count('report', empty)).toBe(round);
+        const requests = github.calls.filter(
+          (call) => call.kind === 'report' && call.repo === empty,
+        );
+        expect(requests.at(-1)?.params.has('refresh')).toBe(forced);
+        await expect(refresh).toHaveAttribute('aria-busy', 'true');
+        await expect(fills).toHaveCount(0);
+        await expect(bookmarkFill).toHaveCount(0);
+        await setTools(true);
+        await expect(icon).toBeVisible();
+        await expect(refresh).toHaveCSS('cursor', 'progress');
+        await expect(icon).toHaveCSS('animation-name', 'none');
+        expect(await icon.evaluate((node) => node.getAnimations())).toEqual([]);
+        expect(await runningLoops()).toEqual([]);
+        await setTools(false);
+        if (mobile) await expect(refresh).toBeHidden();
+        await page.clock.runFor(1_000);
+        await expect(refresh).toHaveAttribute('aria-busy', 'true');
+        expect(await runningLoops()).toEqual([]);
+      };
+      const completeRound = async () => {
+        release();
+        gate = undefined;
+        await expect(refresh).toHaveAttribute('aria-busy', 'false');
+        await expect(refresh).not.toHaveCSS('cursor', 'progress');
+        await expect(progress).toHaveCSS('animation-play-state', 'paused');
+        const duration = await progress.evaluate((node) => {
+          const timing = node.getAnimations()[0]?.effect?.getTiming();
+          if (typeof timing?.duration !== 'number') {
+            throw new Error('단계식 진행률 애니메이션이 없습니다.');
+          }
+          return timing.duration;
+        });
+        const scale = () =>
+          progress.evaluate(
+            (node) => new DOMMatrix(getComputedStyle(node).transform).d,
+          );
+        const step = duration / 10;
+        expect(await scale()).toBe(0);
+        await page.clock.fastForward(step - 1);
+        expect(await scale()).toBe(0);
+        await page.clock.fastForward(1);
+        expect(await scale()).toBeCloseTo(0.1, 6);
+        expect(await runningLoops()).toEqual([]);
+        return duration - step;
+      };
+
+      try {
+        holdRound();
+        await page.goto('/');
+        await checkLoading(1, false);
+        const untilAuto = await completeRound();
+
+        holdRound();
+        await page.clock.fastForward(untilAuto);
+        await checkLoading(2, false);
+        await completeRound();
+
+        holdRound();
+        await setTools(true);
+        await refresh.click();
+        await checkLoading(3, true);
+        await completeRound();
+      } finally {
+        release();
+      }
+
+      const active = page.getByRole('region', { name: /alpha/i });
+      await expect
+        .poll(() =>
+          active.evaluate(
+            (node) =>
+              node
+                .getAnimations({ subtree: true })
+                .filter(
+                  (animation) =>
+                    animation.effect?.getTiming().iterations === Infinity &&
+                    animation.playState === 'paused',
+                ).length,
+          ),
+        )
+        .toBeGreaterThan(0);
+      await active.locator('.kingdom').click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect(await runningLoops()).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      await setTools(true);
+      await page.getByRole('button', { name: '왕국 순서 조정' }).click();
+      const order = page.getByRole('dialog', { name: '왕국 순서 조정' });
+      const card = order.locator('.kingdom-order-card').first();
+      await card.scrollIntoViewIfNeeded();
+      const box = await card.boundingBox();
+      if (!box) throw new Error('드래그할 왕국 카드가 없습니다.');
+
+      // CSS/WAAPI 목록에는 드래그의 자바스크립트 프레임이 포함되지 않는다.
+      await page.evaluate(() => {
+        const root = document.documentElement;
+        const request = window.requestAnimationFrame.bind(window);
+        let count = 0;
+        window.requestAnimationFrame = (callback) => {
+          root.dataset.requestedFrames = String(++count);
+          return request(callback);
+        };
+      });
+      const frames = () =>
+        page.locator('html').getAttribute('data-requested-frames');
+      const beforeDrag = await frames();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await expect(card).toHaveAttribute('data-dragging', 'true');
+      await page.mouse.move(x + 10, y);
+      await page.clock.runFor(64);
+      expect(await frames()).not.toBe(beforeDrag);
+      await page.mouse.up();
+      await expect(order.locator('[data-dragging]')).toHaveCount(0);
+      await page.clock.runFor(500);
+      const afterDrag = await frames();
+      await page.clock.runFor(500);
+      expect(await frames()).toBe(afterDrag);
+      expect(await runningLoops()).toEqual([]);
+    });
+  }
+}
+
 test.describe('모바일 책갈피의 갱신', () => {
   test.use({ viewport: { width: 320, height: 800 }, hasTouch: true });
 

@@ -397,11 +397,7 @@ function App() {
       onClick={() => refresh.current?.()}
     >
       {refreshFill}
-      <RefreshCw
-        size={16}
-        className={loading ? 'rotate' : ''}
-        aria-hidden="true"
-      />
+      <RefreshCw size={16} aria-hidden="true" />
     </button>
   );
 
