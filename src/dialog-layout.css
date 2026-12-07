@@ -340,14 +340,6 @@
 .source:hover {
   color: #f4cf87;
 }
-.rotate {
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .token-form {
   display: grid;
   gap: 9px;
