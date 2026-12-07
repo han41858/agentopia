@@ -318,8 +318,19 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
     let above = Infinity;
     let below = Infinity;
     let heritageBottom = -Infinity;
+    const heritagePaintInsets: { left: number; right: number }[] = [];
     for (const art of heritage) {
-      for (const column of paintedColumns(art).columns) {
+      const { columns, rect } = paintedColumns(art);
+      const first = columns.findIndex(Boolean);
+      if (first < 0) throw new Error('유산 그림의 보이는 영역이 없습니다.');
+      let last = columns.length - 1;
+      while (!columns[last]) last--;
+      const columnWidth = rect.width / columns.length;
+      heritagePaintInsets.push({
+        left: first * columnWidth,
+        right: (columns.length - 1 - last) * columnWidth,
+      });
+      for (const column of columns) {
         if (!column) continue;
         heritageBottom = Math.max(heritageBottom, column.bottom);
         const point = new DOMPoint(column.x, column.top).matrixTransform(
@@ -423,7 +434,7 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
         plaza: verticalPaint(plaza).top - bridgeArt.bottom,
       };
     }
-    return { above, below, palaceInside, bridgeGaps };
+    return { above, below, palaceInside, bridgeGaps, heritagePaintInsets };
   }, expectHeritage);
 }
 
@@ -1926,103 +1937,141 @@ for (const width of [1280, 411, 390, 320]) {
     ) {
       const page = area.page();
       const arc = area.locator('.heritage-arc');
-      const gap = touch ? 3 : 4;
+      const mobile = width <= 640;
+      const gap = mobile ? 0 : 4;
+      const baselineGap = mobile ? 3 : 4;
       await expect(arc.locator('.heritage-slot')).toHaveCount(slotCount);
       await expect(arc).toHaveCSS('column-gap', `${gap}px`);
       await expect(arc).toHaveCSS('row-gap', '4px');
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-      const measure = () =>
-        arc.evaluate(async (node) => {
-          // 성벽이 새 광장 폭에 맞춰 갱신될 때까지 기다립니다.
-          await new Promise<void>((resolve) => {
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-          });
-          const palace = node.parentElement?.querySelector('.kingdom-crest');
-          const map = node.closest('.map-viewport');
-          if (!palace || !map)
-            throw new Error('왕궁 또는 지도를 찾지 못했습니다.');
-          const scale = Number(
-            getComputedStyle(node).getPropertyValue('--map-scale'),
-          );
-          const center = (rect: DOMRect) => (rect.left + rect.right) / 2;
-          const rows: { hit: DOMRect; art: DOMRect; tierSize: number }[][] = [];
-          for (const slot of node.querySelectorAll('.heritage-slot')) {
-            const art = slot.querySelector(
-              '.heritage-building > :is(img, svg)',
+      const measure = (paintInsets: { left: number; right: number }[]) =>
+        arc
+          .evaluate(async (node) => {
+            // 성벽이 새 광장 폭에 맞춰 갱신될 때까지 기다립니다.
+            await new Promise<void>((resolve) => {
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              );
+            });
+            const palace = node.parentElement?.querySelector('.kingdom-crest');
+            const map = node.closest('.map-viewport');
+            if (!palace || !map)
+              throw new Error('왕궁 또는 지도를 찾지 못했습니다.');
+            const scale = Number(
+              getComputedStyle(node).getPropertyValue('--map-scale'),
             );
-            if (!art) throw new Error('유산 그림을 찾지 못했습니다.');
-            if (art instanceof HTMLImageElement) await art.decode();
-            const hit = slot.getBoundingClientRect();
-            const last = rows.at(-1);
-            const entry = {
-              hit,
-              art: art.getBoundingClientRect(),
-              tierSize: parseFloat(
-                getComputedStyle(slot).getPropertyValue('--heritage-art-size'),
-              ),
-            };
-            if (last && Math.abs(last[0].hit.bottom - hit.bottom) < 0.5)
-              last.push(entry);
-            else rows.push([entry]);
-          }
-          const root = document.documentElement;
-          return {
-            pageOverflow: root.scrollWidth - root.clientWidth,
-            mapOverflow: map.scrollWidth - map.clientWidth,
-            scale,
-            rows: rows.map((row, index) => {
-              const first = row[0].hit;
-              const last = row[row.length - 1].hit;
-              return {
-                centerOffset:
-                  ((first.left + last.right) / 2 -
-                    center(palace.getBoundingClientRect())) /
-                  scale,
-                rowGap: index
-                  ? (Math.min(...row.map(({ hit }) => hit.top)) -
-                      rows[index - 1][0].hit.bottom) /
-                    scale
-                  : null,
-                hitSizes: row.map(({ hit }) => [hit.width, hit.height]),
-                artSizes: row.map(({ art }) => [art.width, art.height]),
-                artPlacement: row.map(({ hit, art, tierSize }) => ({
-                  tierSize,
-                  centerOffset: (center(art) - center(hit)) / scale,
-                  topInset: (art.top - hit.top) / scale,
-                  bottomInset: (hit.bottom - art.bottom) / scale,
-                })),
-                hitGaps: row.slice(1).map(({ hit }, i) => {
-                  return (hit.left - row[i].hit.right) / scale;
-                }),
-                artGaps: row.slice(1).map(({ art }, i) => {
-                  return (art.left - row[i].art.right) / scale;
-                }),
+            const center = (rect: DOMRect) => (rect.left + rect.right) / 2;
+            const rows: { hit: DOMRect; art: DOMRect; tierSize: number }[][] =
+              [];
+            for (const slot of node.querySelectorAll('.heritage-slot')) {
+              const art = slot.querySelector(
+                '.heritage-building > :is(img, svg)',
+              );
+              if (!art) throw new Error('유산 그림을 찾지 못했습니다.');
+              if (art instanceof HTMLImageElement) await art.decode();
+              const hit = slot.getBoundingClientRect();
+              const last = rows.at(-1);
+              const entry = {
+                hit,
+                art: art.getBoundingClientRect(),
+                tierSize: parseFloat(
+                  getComputedStyle(slot).getPropertyValue(
+                    '--heritage-art-size',
+                  ),
+                ),
               };
-            }),
-          };
-        });
+              if (last && Math.abs(last[0].hit.bottom - hit.bottom) < 0.5)
+                last.push(entry);
+              else rows.push([entry]);
+            }
+            const root = document.documentElement;
+            return {
+              mapScale: scale,
+              pageOverflow: root.scrollWidth - root.clientWidth,
+              mapOverflow: map.scrollWidth - map.clientWidth,
+              rows: rows.map((row, index) => {
+                const first = row[0].hit;
+                const last = row[row.length - 1].hit;
+                return {
+                  centerOffset:
+                    ((first.left + last.right) / 2 -
+                      center(palace.getBoundingClientRect())) /
+                    scale,
+                  rowGap: index
+                    ? (Math.min(...row.map(({ hit }) => hit.top)) -
+                        rows[index - 1][0].hit.bottom) /
+                      scale
+                    : null,
+                  hitSizes: row.map(({ hit }) => [hit.width, hit.height]),
+                  artSizes: row.map(({ art }) => [art.width, art.height]),
+                  slotArtInsets: row.map(({ hit, art }) => ({
+                    left: (art.left - hit.left) / scale,
+                    right: (hit.right - art.right) / scale,
+                  })),
+                  artPlacement: row.map(({ hit, art, tierSize }) => ({
+                    tierSize,
+                    centerOffset: (center(art) - center(hit)) / scale,
+                    topInset: (art.top - hit.top) / scale,
+                    bottomInset: (hit.bottom - art.bottom) / scale,
+                  })),
+                  hitGaps: row.slice(1).map(({ hit }, i) => {
+                    return (hit.left - row[i].hit.right) / scale;
+                  }),
+                  artGaps: row.slice(1).map(({ art }, i) => {
+                    return (art.left - row[i].art.right) / scale;
+                  }),
+                };
+              }),
+            };
+          })
+          .then((layout) => {
+            // 버튼 안쪽 여백과 그림 자체의 투명 여백을 구분합니다.
+            let offset = 0;
+            const rows = layout.rows.map((row) => {
+              const transparentArtInsets = paintInsets
+                .slice(offset, offset + row.artSizes.length)
+                .map(({ left, right }) => ({
+                  left: left / layout.mapScale,
+                  right: right / layout.mapScale,
+                }));
+              offset += row.artSizes.length;
+              const paintedArtGaps = row.artGaps.map(
+                (artGap, index) =>
+                  artGap +
+                  transparentArtInsets[index].right +
+                  transparentArtInsets[index + 1].left,
+              );
+              return { ...row, transparentArtInsets, paintedArtGaps };
+            });
+            return { ...layout, rows };
+          });
       const capture = async (state: 'before' | 'after') => {
-        if (width !== 411 || mode !== 'world') return;
-        await testInfo.attach(`heritage-${slotCount}-${state}`, {
+        if (width !== 411) return;
+        await testInfo.attach(`heritage-${slotCount}-${mode}-${state}`, {
           body: await area.screenshot({ animations: 'disabled', scale: 'css' }),
           contentType: 'image/png',
         });
       };
 
-      const after = await measure();
       const clearance = await heritageArtGaps(area);
+      const after = await measure(clearance.heritagePaintInsets);
       await capture('after');
       const baseline = await page.addStyleTag({
-        content: '.heritage-arc { column-gap: 4px; }',
+        content: `.heritage-arc { column-gap: ${baselineGap}px; }`,
       });
-      const before = await measure();
+      const baselineClearance = await heritageArtGaps(area);
+      const before = await measure(baselineClearance.heritagePaintInsets);
       await capture('before');
       await baseline.evaluate((node) => {
         node.parentNode?.removeChild(node);
       });
       await testInfo.attach(`heritage-spacing-${slotCount}-${mode}`, {
-        body: JSON.stringify({ width, before, after, clearance }, null, 2),
+        body: JSON.stringify(
+          { width, baselineGap, gap, before, after, clearance },
+          null,
+          2,
+        ),
         contentType: 'application/json',
       });
 
@@ -2034,45 +2083,71 @@ for (const width of [1280, 411, 390, 320]) {
       expect(after.rows.flatMap((row) => row.hitGaps).length).toBeGreaterThan(
         0,
       );
-      if (width === 1280 || (width === 411 && slotCount === 3)) {
+      if (width === 1280 || width === 411) {
         expect(after.rows).toHaveLength(1);
       }
-      for (const row of after.rows) {
-        expect(row.centerOffset).toBeCloseTo(0, 0);
-        if (row.rowGap !== null) expect(row.rowGap).toBeCloseTo(4, 0);
-        for (const hitGap of row.hitGaps) expect(hitGap).toBeCloseTo(gap, 0);
-        for (const artGap of row.artGaps) expect(artGap).toBeGreaterThan(0);
-        if (mode === 'world') {
-          for (const [index, placement] of row.artPlacement.entries()) {
-            const { tierSize, centerOffset, topInset, bottomInset } = placement;
-            const [hitWidth, hitHeight] = row.hitSizes[index];
-            const [artWidth, artHeight] = row.artSizes[index];
-            const minHitSize = touchTarget / after.scale;
-            expect(hitWidth / after.scale).toBeCloseTo(
-              Math.max(minHitSize, tierSize),
-              0,
-            );
-            expect(hitHeight / after.scale).toBeCloseTo(
-              Math.max(minHitSize, tierSize + 2),
-              0,
-            );
-            const expected = expectedWorldArtSize(
-              tierSize,
-              hitWidth / after.scale,
-              hitHeight / after.scale,
-            );
-            expect(artWidth / after.scale).toBeCloseTo(expected, 0);
-            expect(artHeight / after.scale).toBeCloseTo(expected, 0);
-            expect(centerOffset).toBeCloseTo(0, 0);
-            expect(topInset).toBeGreaterThanOrEqual(-0.1);
-            expect(bottomInset).toBeCloseTo(2, 0);
+      const assertRows = (layout: typeof after) => {
+        for (const row of layout.rows) {
+          expect(row.centerOffset).toBeCloseTo(0, 0);
+          if (row.rowGap !== null) expect(row.rowGap).toBeCloseTo(4, 0);
+          for (const hitGap of row.hitGaps) {
+            expect(hitGap).toBeCloseTo(gap, 1);
+          }
+          if (mode === 'world') {
+            for (const [index, placement] of row.artPlacement.entries()) {
+              const { tierSize, centerOffset, topInset, bottomInset } =
+                placement;
+              const [hitWidth, hitHeight] = row.hitSizes[index];
+              const [artWidth, artHeight] = row.artSizes[index];
+              const minHitSize = touchTarget / layout.mapScale;
+              expect(hitWidth / layout.mapScale).toBeCloseTo(
+                Math.max(minHitSize, tierSize),
+                0,
+              );
+              expect(hitHeight / layout.mapScale).toBeCloseTo(
+                Math.max(minHitSize, tierSize + 2),
+                0,
+              );
+              const expected = expectedWorldArtSize(
+                tierSize,
+                hitWidth / layout.mapScale,
+                hitHeight / layout.mapScale,
+              );
+              expect(artWidth / layout.mapScale).toBeCloseTo(expected, 0);
+              expect(artHeight / layout.mapScale).toBeCloseTo(expected, 0);
+              expect(centerOffset).toBeCloseTo(0, 0);
+              expect(topInset).toBeGreaterThanOrEqual(-0.1);
+              expect(bottomInset).toBeCloseTo(2, 0);
+            }
+          }
+          if (touch) {
+            for (const [hitWidth, hitHeight] of row.hitSizes) {
+              expect(hitWidth).toBeGreaterThanOrEqual(touchTarget - 0.1);
+              expect(hitHeight).toBeGreaterThanOrEqual(touchTarget - 0.1);
+            }
           }
         }
-        if (touch) {
-          for (const [hitWidth, hitHeight] of row.hitSizes) {
-            expect(hitWidth).toBeGreaterThanOrEqual(touchTarget - 0.1);
-            expect(hitHeight).toBeGreaterThanOrEqual(touchTarget - 0.1);
-          }
+      };
+      assertRows(after);
+      if (width === 320 && slotCount === 4 && after.rows.length === 1) {
+        // 기본 배치에서 모두 들어가면 같은 화면에서 가용 너비만 제한합니다.
+        const constraint = await page.addStyleTag({
+          content: '.heritage-arc { max-width: min(100%, 200px); }',
+        });
+        try {
+          const wrappedClearance = await heritageArtGaps(area);
+          const wrapped = await measure(wrappedClearance.heritagePaintInsets);
+          expect(wrapped.rows.length).toBeGreaterThan(1);
+          expect(wrapped.rows.flatMap((row) => row.hitSizes)).toHaveLength(4);
+          assertRows(wrapped);
+          await testInfo.attach(`heritage-wrap-${mode}`, {
+            body: JSON.stringify({ width, wrapped }, null, 2),
+            contentType: 'application/json',
+          });
+        } finally {
+          await constraint.evaluate((node) => {
+            node.parentNode?.removeChild(node);
+          });
         }
       }
       for (const key of ['hitSizes', 'artSizes'] as const) {
@@ -2087,7 +2162,7 @@ for (const width of [1280, 411, 390, 320]) {
         let offset = 0;
         const result = new Map<number, number>();
         for (const row of layout.rows) {
-          row.artGaps.forEach((artGap, index) => {
+          row.paintedArtGaps.forEach((artGap, index) => {
             result.set(offset + index, artGap);
           });
           offset += row.artSizes.length;
@@ -2095,10 +2170,15 @@ for (const width of [1280, 411, 390, 320]) {
         return result;
       };
       const previousGaps = adjacentArtGaps(before);
-      for (const [index, currentGap] of adjacentArtGaps(after)) {
+      const currentGaps = adjacentArtGaps(after);
+      if (width === 411) {
+        expect(previousGaps.size).toBe(slotCount - 1);
+        expect(currentGaps.size).toBe(slotCount - 1);
+      }
+      for (const [index, currentGap] of currentGaps) {
         const previousGap = previousGaps.get(index);
         if (previousGap !== undefined) {
-          expect(previousGap - currentGap).toBeCloseTo(4 - gap, 0);
+          expect(previousGap - currentGap).toBeCloseTo(baselineGap - gap, 0);
         }
       }
     }
@@ -2116,6 +2196,13 @@ for (const width of [1280, 411, 390, 320]) {
           mode,
         );
         await compareHeritageSpacing(area, 3, mode, testInfo);
+      }
+      if (width === 411) {
+        const arc = area.locator('.heritage-arc');
+        await page.setViewportSize({ width: 640, height: 800 });
+        await expect(arc).toHaveCSS('column-gap', '0px');
+        await page.setViewportSize({ width: 641, height: 800 });
+        await expect(arc).toHaveCSS('column-gap', '4px');
       }
     });
 
@@ -2317,8 +2404,13 @@ for (const width of [1280, 411, 390, 320]) {
             const previous = buildings[index - 1];
             // 같은 행은 바닥선을 맞추고, 줄바꿈한 칸은 앞 행 아래에 놓입니다.
             if (Math.abs(building.hitBottom - previous.hitBottom) < 0.5) {
-              expect(building.hitLeft).toBeGreaterThan(previous.hitRight);
-              expect(building.left).toBeGreaterThan(previous.right);
+              expect(building.hitLeft - previous.hitRight).toBeCloseTo(
+                touch ? 0 : 4,
+                1,
+              );
+              expect(building.left).toBeGreaterThanOrEqual(
+                previous.right - 0.1,
+              );
               expect(building.baseline).toBeCloseTo(previous.baseline, 0);
             } else {
               expect(building.hitTop).toBeGreaterThan(previous.hitBottom);
