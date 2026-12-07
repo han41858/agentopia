@@ -15,6 +15,38 @@ class GitHubError(RuntimeError):
     """A GitHub API request failed."""
 
 
+# GitHub errors can echo user-controlled values. Only publish known phrases.
+GITHUB_ERROR_MESSAGES = (
+    "Bad credentials",
+    "Resource not accessible by integration",
+    "Resource not accessible by personal access token",
+    "You have exceeded a secondary rate limit",
+    "API rate limit exceeded",
+    "Protected branch update failed",
+    "Merge not allowed",
+    "Pull Request is not mergeable",
+    "Head branch was modified",
+    "Not Found",
+)
+
+
+def github_error_message(stdout, stderr):
+    try:
+        payload = json.loads(stdout)
+    except ValueError:
+        payload = {}
+    message = payload.get("message") if isinstance(payload, dict) else None
+    candidates = [message] if isinstance(message, str) else []
+    candidates.extend(line.removeprefix("gh: ") for line in stderr.splitlines()
+                      if line.startswith("gh: "))
+    for candidate in candidates:
+        for known in GITHUB_ERROR_MESSAGES:
+            if re.match(re.escape(known) + r"(?:[. (:]|$)", candidate, flags=re.IGNORECASE):
+                return known
+    return ""
+
+
+
 def api(path, *, publisher=False, pages=False, method="GET", **fields):
     env = os.environ.copy()
     if publisher:
@@ -28,7 +60,9 @@ def api(path, *, publisher=False, pages=False, method="GET", **fields):
     if response.returncode:
         status = re.search(r"HTTP [0-9]{3}", response.stderr)
         reason = status[0] if status else f"gh exit {response.returncode}"
-        raise GitHubError(f"GitHub {method} {path.partition('?')[0]}: {reason}")
+        message = github_error_message(response.stdout, response.stderr)
+        detail = f" · {message}" if message else ""
+        raise GitHubError(f"GitHub {method} {path.partition('?')[0]}: {reason}{detail}")
     if pages:
         return [json.loads(line) for line in response.stdout.splitlines() if line]
     return json.loads(response.stdout)
