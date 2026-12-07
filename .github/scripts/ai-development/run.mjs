@@ -1580,6 +1580,16 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
 
 try {
   await main();
+} catch (error) {
+  if (
+    env.GITHUB_OUTPUT &&
+    error.eventType === 'github_error' &&
+    Number.isInteger(error.status) &&
+    error.status >= 400 &&
+    error.status <= 599
+  )
+    appendFileSync(env.GITHUB_OUTPUT, `failure_http_status=${error.status}\n`);
+  throw error;
 } finally {
   if (env.GITHUB_STEP_SUMMARY) {
     try {

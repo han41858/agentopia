@@ -83,14 +83,17 @@ jobs:
           AI_ISSUE: ${{ github.event.issue.number || inputs.issue }}
       - if: steps.sequence.outputs.allowed == 'true'
         name: AI 실행 환경의 브랜치 정책 확인
+        id: policy
         run: bash .github/scripts/check-ai-environment.sh
         env:
           GH_TOKEN: ${{ github.token }}
       - if: steps.sequence.outputs.allowed == 'true'
+        id: node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
       - if: steps.sequence.outputs.allowed == 'true'
+        id: dependencies
         run: npm ci --ignore-scripts
       - if: steps.sequence.outputs.allowed == 'true'
         name: 초안 PR 개발 및 리뷰
@@ -105,6 +108,15 @@ jobs:
           AI_SEQUENTIAL_PARENT: ${{ steps.sequence.outputs.parent }}
           AI_CODEX_MODEL: ${{ vars.AI_CODEX_MODEL }}
           AI_CLAUDE_MODEL: ${{ vars.AI_CLAUDE_MODEL }}
+      - name: 진행 기록이 없는 개발 실패 안내
+        if: ${{ failure() && (steps.sequence.outcome == 'failure' || steps.policy.outcome == 'failure' || steps.node.outcome == 'failure' || steps.dependencies.outcome == 'failure' || steps.review.outcome == 'failure') }}
+        continue-on-error: true
+        run: python3 .github/scripts/report-development-failure.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          AI_FAILED_STAGE: ${{ steps.sequence.outcome == 'failure' && 'sequence' || steps.policy.outcome == 'failure' && 'policy' || steps.node.outcome == 'failure' && 'node' || steps.dependencies.outcome == 'failure' && 'dependencies' || 'review' }}
+          AI_GITHUB_STATUS: ${{ steps.review.outputs.failure_http_status }}
       - name: 최신 이슈 진행 기록을 PR에 동기화
         if: ${{ !cancelled() && steps.review.outcome != 'skipped' }}
         continue-on-error: true
