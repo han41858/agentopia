@@ -23,6 +23,8 @@ GITHUB_ERROR_MESSAGES = (
     "You have exceeded a secondary rate limit",
     "API rate limit exceeded",
     "Protected branch update failed",
+    "Repository rule violations found",
+    "Pull Request is still a draft",
     "Merge not allowed",
     "Pull Request is not mergeable",
     "Head branch was modified",
@@ -44,7 +46,6 @@ def github_error_message(stdout, stderr):
             if re.match(re.escape(known) + r"(?:[. (:]|$)", candidate, flags=re.IGNORECASE):
                 return known
     return ""
-
 
 
 def api(path, *, publisher=False, pages=False, method="GET", **fields):

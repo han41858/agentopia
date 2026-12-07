@@ -52,6 +52,9 @@ class GitHubDiagnosticTest(unittest.TestCase):
              "gh: request failed (HTTP 403)", "Resource not accessible by integration"),
             ("", "gh: You have exceeded a secondary rate limit. secret (HTTP 403)",
              "You have exceeded a secondary rate limit"),
+            ('{"message":"Repository rule violations found for refs/heads/secret"}',
+             "gh: request failed (HTTP 403)", "Repository rule violations found"),
+            ("", "gh: Pull Request is still a draft (HTTP 403)", "Pull Request is still a draft"),
             ('{"message":"attacker supplied secret"}', "gh: secret (HTTP 403)", ""),
         ]:
             with self.subTest(expected=expected), patch(
