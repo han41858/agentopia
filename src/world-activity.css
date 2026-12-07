@@ -309,6 +309,11 @@
   /* Clear the sides of the arch without staggering the baseline. */
   padding-block-start: 12px;
 }
+@media (max-width: 640px) {
+  .heritage-arc {
+    column-gap: 3px;
+  }
+}
 .heritage-arc:empty {
   /* Keep a target for the lazy-load observer without reserving a row. */
   position: absolute;

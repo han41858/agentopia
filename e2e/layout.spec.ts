@@ -1840,6 +1840,43 @@ for (const width of [1280, 411, 390, 320]) {
   });
 }
 
+test.describe('320px에서 작은 왕국 두 개의 배치', () => {
+  test.use({
+    viewport: { width: 320, height: 800 },
+    hasTouch: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('작은 왕국 두 개는 같은 행에 놓인다', async ({ page }) => {
+    const repositories = [`${owner}/a`, `${owner}/b`];
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (
+        !repositories.includes(params.get('repo') ?? '') ||
+        ['owner', 'summary', 'activity', 'repository'].some((key) =>
+          params.has(key),
+        )
+      ) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ json: params.has('heritage') ? {} : emptyReport });
+    });
+    await seedSettings(page, repositories, 'world');
+    await page.goto('/');
+    await settled(page);
+    const regions = page.locator('.kingdoms > .kingdom-region');
+    await expect(regions).toHaveCount(2);
+    await expect(regions.locator('.kingdom')).toHaveCount(2);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const [left, right] = await boxes(regions);
+    expect(right.y).toBeCloseTo(left.y, 1);
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+    expect(right.x + right.width).toBeLessThanOrEqual(320);
+  });
+});
+
 for (const width of [1280, 411, 390, 320]) {
   // 좁은 화면은 터치 기기로 실행해 `pointer: coarse` 전용 스타일까지 확인합니다.
   const touch = width < 640;
@@ -1871,6 +1908,167 @@ for (const width of [1280, 411, 390, 320]) {
       expect(
         await page.evaluate(() => matchMedia('(pointer: coarse)').matches),
       ).toBe(touch);
+    });
+
+    async function compareHeritageSpacing(
+      area: Locator,
+      slotCount: number,
+      mode: 'world' | 'simple',
+      testInfo: import('@playwright/test').TestInfo,
+    ) {
+      const page = area.page();
+      const arc = area.locator('.heritage-arc');
+      const gap = touch ? 3 : 4;
+      await expect(arc.locator('.heritage-slot')).toHaveCount(slotCount);
+      await expect(arc).toHaveCSS('column-gap', `${gap}px`);
+      await expect(arc).toHaveCSS('row-gap', '4px');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const measure = () =>
+        arc.evaluate(async (node) => {
+          // 성벽이 새 광장 폭에 맞춰 갱신될 때까지 기다립니다.
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+          const palace = node.parentElement?.querySelector('.kingdom-crest');
+          const map = node.closest('.map-viewport');
+          if (!palace || !map)
+            throw new Error('왕궁 또는 지도를 찾지 못했습니다.');
+          const scale = Number(
+            getComputedStyle(node).getPropertyValue('--map-scale'),
+          );
+          const center = (rect: DOMRect) => (rect.left + rect.right) / 2;
+          const rows: { hit: DOMRect; art: DOMRect }[][] = [];
+          for (const slot of node.querySelectorAll('.heritage-slot')) {
+            const art = slot.querySelector(
+              '.heritage-building > :is(img, svg)',
+            );
+            if (!art) throw new Error('유산 그림을 찾지 못했습니다.');
+            if (art instanceof HTMLImageElement) await art.decode();
+            const hit = slot.getBoundingClientRect();
+            const last = rows.at(-1);
+            const entry = { hit, art: art.getBoundingClientRect() };
+            if (last && Math.abs(last[0].hit.bottom - hit.bottom) < 0.5)
+              last.push(entry);
+            else rows.push([entry]);
+          }
+          const root = document.documentElement;
+          return {
+            pageOverflow: root.scrollWidth - root.clientWidth,
+            mapOverflow: map.scrollWidth - map.clientWidth,
+            rows: rows.map((row, index) => {
+              const first = row[0].hit;
+              const last = row[row.length - 1].hit;
+              return {
+                centerOffset:
+                  ((first.left + last.right) / 2 -
+                    center(palace.getBoundingClientRect())) /
+                  scale,
+                rowGap: index
+                  ? (Math.min(...row.map(({ hit }) => hit.top)) -
+                      rows[index - 1][0].hit.bottom) /
+                    scale
+                  : null,
+                hitSizes: row.map(({ hit }) => [hit.width, hit.height]),
+                artSizes: row.map(({ art }) => [art.width, art.height]),
+                hitGaps: row.slice(1).map(({ hit }, i) => {
+                  return (hit.left - row[i].hit.right) / scale;
+                }),
+                artGaps: row.slice(1).map(({ art }, i) => {
+                  return (art.left - row[i].art.right) / scale;
+                }),
+              };
+            }),
+          };
+        });
+      const capture = async (state: 'before' | 'after') => {
+        if (width !== 411 || mode !== 'world') return;
+        await testInfo.attach(`heritage-${slotCount}-${state}`, {
+          body: await area.screenshot({ animations: 'disabled', scale: 'css' }),
+          contentType: 'image/png',
+        });
+      };
+
+      const after = await measure();
+      const clearance = await heritageArtGaps(area);
+      await capture('after');
+      const baseline = await page.addStyleTag({
+        content: '.heritage-arc { column-gap: 4px; }',
+      });
+      const before = await measure();
+      await capture('before');
+      await baseline.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
+      await testInfo.attach(`heritage-spacing-${slotCount}-${mode}`, {
+        body: JSON.stringify({ width, before, after, clearance }, null, 2),
+        contentType: 'application/json',
+      });
+
+      expect(after.pageOverflow).toBeLessThanOrEqual(0);
+      expect(after.mapOverflow).toBeLessThanOrEqual(0);
+      expect(clearance.above).toBeGreaterThan(0);
+      expect(clearance.below).toBeGreaterThan(0);
+      expect(after.rows.length).toBeLessThanOrEqual(before.rows.length);
+      expect(after.rows.flatMap((row) => row.hitGaps).length).toBeGreaterThan(
+        0,
+      );
+      if (width === 1280 || (width === 411 && slotCount === 3)) {
+        expect(after.rows).toHaveLength(1);
+      }
+      for (const row of after.rows) {
+        expect(row.centerOffset).toBeCloseTo(0, 0);
+        if (row.rowGap !== null) expect(row.rowGap).toBeCloseTo(4, 0);
+        for (const hitGap of row.hitGaps) expect(hitGap).toBeCloseTo(gap, 0);
+        if (touch) {
+          for (const [hitWidth, hitHeight] of row.hitSizes) {
+            expect(hitWidth).toBeGreaterThanOrEqual(touchTarget - 0.1);
+            expect(hitHeight).toBeGreaterThanOrEqual(touchTarget - 0.1);
+          }
+        }
+      }
+      for (const key of ['hitSizes', 'artSizes'] as const) {
+        const beforeSizes = before.rows.flatMap((row) => row[key]);
+        const afterSizes = after.rows.flatMap((row) => row[key]);
+        for (const [index, [afterWidth, afterHeight]] of afterSizes.entries()) {
+          expect(afterWidth).toBeCloseTo(beforeSizes[index][0], 0);
+          expect(afterHeight).toBeCloseTo(beforeSizes[index][1], 0);
+        }
+      }
+      const adjacentArtGaps = (layout: typeof after) => {
+        let offset = 0;
+        const result = new Map<number, number>();
+        for (const row of layout.rows) {
+          row.artGaps.forEach((artGap, index) => {
+            result.set(offset + index, artGap);
+          });
+          offset += row.artSizes.length;
+        }
+        return result;
+      };
+      const previousGaps = adjacentArtGaps(before);
+      for (const [index, currentGap] of adjacentArtGaps(after)) {
+        const previousGap = previousGaps.get(index);
+        if (previousGap !== undefined) {
+          expect(previousGap - currentGap).toBeCloseTo(4 - gap, 0);
+        }
+      }
+    }
+
+    test('두 모드에서 유산 건물 세 개의 간격과 중앙 정렬을 확인한다', async ({
+      page,
+    }, testInfo) => {
+      const area = page
+        .getByRole('region', { name: 'alpha', exact: true })
+        .locator('.kingdom-area');
+      for (const mode of ['world', 'simple'] as const) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        await compareHeritageSpacing(area, 3, mode, testInfo);
+      }
     });
 
     for (const mode of ['world', 'simple'] as const) {
@@ -2006,6 +2204,7 @@ for (const width of [1280, 411, 390, 320]) {
         const gaps = await heritageArtGaps(area);
         expect(gaps.above).toBeGreaterThan(0);
         expect(gaps.below).toBeGreaterThan(0);
+        await compareHeritageSpacing(area, 4, mode, testInfo);
         const layouts = [
           { buildings: mixed, artSizes: [36, 62, 49, 88] },
           { buildings: maximum, artSizes: [88, 88, 88, 88] },
