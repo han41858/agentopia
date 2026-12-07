@@ -1921,6 +1921,14 @@ for (const width of [1280, 411, 390, 320]) {
       ).toBe(touch);
     });
 
+    function expectedWorldArtSize(
+      tierSize: number,
+      hitWidth: number,
+      hitHeight: number,
+    ) {
+      return touch ? Math.min(tierSize + 4, hitWidth, hitHeight - 2) : tierSize;
+    }
+
     async function compareHeritageSpacing(
       area: Locator,
       slotCount: number,
@@ -1954,7 +1962,8 @@ for (const width of [1280, 411, 390, 320]) {
               getComputedStyle(node).getPropertyValue('--map-scale'),
             );
             const center = (rect: DOMRect) => (rect.left + rect.right) / 2;
-            const rows: { hit: DOMRect; art: DOMRect }[][] = [];
+            const rows: { hit: DOMRect; art: DOMRect; tierSize: number }[][] =
+              [];
             for (const slot of node.querySelectorAll('.heritage-slot')) {
               const art = slot.querySelector(
                 '.heritage-building > :is(img, svg)',
@@ -1963,7 +1972,15 @@ for (const width of [1280, 411, 390, 320]) {
               if (art instanceof HTMLImageElement) await art.decode();
               const hit = slot.getBoundingClientRect();
               const last = rows.at(-1);
-              const entry = { hit, art: art.getBoundingClientRect() };
+              const entry = {
+                hit,
+                art: art.getBoundingClientRect(),
+                tierSize: parseFloat(
+                  getComputedStyle(slot).getPropertyValue(
+                    '--heritage-art-size',
+                  ),
+                ),
+              };
               if (last && Math.abs(last[0].hit.bottom - hit.bottom) < 0.5)
                 last.push(entry);
               else rows.push([entry]);
@@ -1991,6 +2008,12 @@ for (const width of [1280, 411, 390, 320]) {
                   slotArtInsets: row.map(({ hit, art }) => ({
                     left: (art.left - hit.left) / scale,
                     right: (hit.right - art.right) / scale,
+                  })),
+                  artPlacement: row.map(({ hit, art, tierSize }) => ({
+                    tierSize,
+                    centerOffset: (center(art) - center(hit)) / scale,
+                    topInset: (art.top - hit.top) / scale,
+                    bottomInset: (hit.bottom - art.bottom) / scale,
                   })),
                   hitGaps: row.slice(1).map(({ hit }, i) => {
                     return (hit.left - row[i].hit.right) / scale;
@@ -2069,6 +2092,33 @@ for (const width of [1280, 411, 390, 320]) {
           if (row.rowGap !== null) expect(row.rowGap).toBeCloseTo(4, 0);
           for (const hitGap of row.hitGaps) {
             expect(hitGap).toBeCloseTo(gap, 1);
+          }
+          if (mode === 'world') {
+            for (const [index, placement] of row.artPlacement.entries()) {
+              const { tierSize, centerOffset, topInset, bottomInset } =
+                placement;
+              const [hitWidth, hitHeight] = row.hitSizes[index];
+              const [artWidth, artHeight] = row.artSizes[index];
+              const minHitSize = touchTarget / layout.mapScale;
+              expect(hitWidth / layout.mapScale).toBeCloseTo(
+                Math.max(minHitSize, tierSize),
+                0,
+              );
+              expect(hitHeight / layout.mapScale).toBeCloseTo(
+                Math.max(minHitSize, tierSize + 2),
+                0,
+              );
+              const expected = expectedWorldArtSize(
+                tierSize,
+                hitWidth / layout.mapScale,
+                hitHeight / layout.mapScale,
+              );
+              expect(artWidth / layout.mapScale).toBeCloseTo(expected, 0);
+              expect(artHeight / layout.mapScale).toBeCloseTo(expected, 0);
+              expect(centerOffset).toBeCloseTo(0, 0);
+              expect(topInset).toBeGreaterThanOrEqual(-0.1);
+              expect(bottomInset).toBeCloseTo(2, 0);
+            }
           }
           if (touch) {
             for (const [hitWidth, hitHeight] of row.hitSizes) {
@@ -2245,11 +2295,13 @@ for (const width of [1280, 411, 390, 320]) {
               return {
                 src: image.getAttribute('src'),
                 sprite: image.getAttribute('data-sprite'),
+                scale,
                 width: rect.width / scale,
                 height: rect.height / scale,
                 left: (rect.left - origin.left) / scale,
                 right: (rect.right - origin.left) / scale,
                 baseline: (rect.bottom - origin.top) / scale,
+                top: (rect.top - origin.top) / scale,
                 hitLeft: (hit.left - origin.left) / scale,
                 hitRight: (hit.right - origin.left) / scale,
                 hitTop: (hit.top - origin.top) / scale,
@@ -2267,6 +2319,11 @@ for (const width of [1280, 411, 390, 320]) {
         const [small, medium, , large] = mixed;
         expect(medium.height - small.height).toBeGreaterThan(10);
         expect(large.height - medium.height).toBeGreaterThan(10);
+        const mixedGaps = mode === 'world' ? await heritageArtGaps(area) : null;
+        if (mixedGaps) {
+          expect(mixedGaps.above).toBeGreaterThan(0);
+          expect(mixedGaps.below).toBeGreaterThan(0);
+        }
 
         const monument = arc.getByRole('button', { name: '완공 기념비' });
         if (touch) await monument.tap();
@@ -2297,9 +2354,14 @@ for (const width of [1280, 411, 390, 320]) {
         for (const { buildings, artSizes } of layouts) {
           for (const [index, building] of buildings.entries()) {
             const artSize = artSizes[index];
-            expect(building.hitWidth + 0.5).toBeGreaterThanOrEqual(artSize);
-            expect(building.hitHeight + 0.5).toBeGreaterThanOrEqual(
-              artSize + 2,
+            const minHitSize = touchTarget / building.scale;
+            expect(building.hitWidth).toBeCloseTo(
+              Math.max(minHitSize, artSize),
+              0,
+            );
+            expect(building.hitHeight).toBeCloseTo(
+              Math.max(minHitSize, artSize + 2),
+              0,
             );
             if (touch) {
               expect(building.screenHitWidth).toBeGreaterThanOrEqual(
@@ -2319,8 +2381,22 @@ for (const width of [1280, 411, 390, 320]) {
               expect(building.width).toBeCloseTo(18, 0);
               if (artSize === 88) expect(building.height).toBeCloseTo(68, 0);
             } else {
-              expect(building.width).toBeCloseTo(artSize, 0);
-              expect(building.height).toBeCloseTo(artSize, 0);
+              const expected = expectedWorldArtSize(
+                artSize,
+                building.hitWidth,
+                building.hitHeight,
+              );
+              expect(building.width).toBeCloseTo(expected, 0);
+              expect(building.height).toBeCloseTo(expected, 0);
+              expect(building.left + 0.1).toBeGreaterThanOrEqual(
+                building.hitLeft,
+              );
+              expect(building.right - 0.1).toBeLessThanOrEqual(
+                building.hitRight,
+              );
+              expect(
+                building.baseline - building.height + 0.1,
+              ).toBeGreaterThanOrEqual(building.hitTop);
               expect(building.sprite).toBe(mixed[index].sprite);
             }
 
@@ -2331,6 +2407,9 @@ for (const width of [1280, 411, 390, 320]) {
               expect(building.hitLeft - previous.hitRight).toBeCloseTo(
                 touch ? 0 : 4,
                 1,
+              );
+              expect(building.left).toBeGreaterThanOrEqual(
+                previous.right - 0.1,
               );
               expect(building.baseline).toBeCloseTo(previous.baseline, 0);
             } else {
@@ -2351,7 +2430,7 @@ for (const width of [1280, 411, 390, 320]) {
         }
         await testInfo.attach(`heritage-growth-${mode}`, {
           body: JSON.stringify(
-            { viewportWidth: width, mixed, maximum, gaps },
+            { viewportWidth: width, mixed, mixedGaps, maximum, gaps },
             null,
             2,
           ),
