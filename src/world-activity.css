@@ -334,10 +334,16 @@
   position: relative;
   flex: none;
   box-sizing: border-box;
-  /* The smaller simple bar uses the same tier-sized slot as the world art. */
-  width: max(var(--map-hit-size), var(--heritage-art-size));
-  height: max(var(--map-hit-size), calc(var(--heritage-art-size) + 2px));
-  padding: 0 0 2px;
+  /* Size the hit area from the growth tier, not the displayed art. */
+  --heritage-slot-bottom-padding: 2px;
+  --heritage-slot-width: max(var(--map-hit-size), var(--heritage-art-size));
+  --heritage-slot-height: max(
+    var(--map-hit-size),
+    calc(var(--heritage-art-size) + var(--heritage-slot-bottom-padding))
+  );
+  width: var(--heritage-slot-width);
+  height: var(--heritage-slot-height);
+  padding: 0 0 var(--heritage-slot-bottom-padding);
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -362,6 +368,16 @@
   height: auto;
   aspect-ratio: 1;
   object-fit: contain;
+}
+@media (max-width: 640px) {
+  .heritage-arc:not(.heritage-arc--simple) .facility-sprite {
+    /* The square art must fit above the slot's bottom padding. */
+    width: min(
+      calc(var(--heritage-art-size) + 4px),
+      var(--heritage-slot-width),
+      calc(var(--heritage-slot-height) - var(--heritage-slot-bottom-padding))
+    );
+  }
 }
 .heritage-total dd {
   margin: 4px 0 0;
