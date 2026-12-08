@@ -289,7 +289,7 @@ test('progress header links to the current run attempt without altering history'
     state: { ...first, attempt: 2 },
   });
   const [header, history] = next.split('**진행 기록**');
-  assert.match(header, /현재 실행 시도.*runs\/12\/attempts\/2/);
+  assert.match(header, /개발 실행 시도.*runs\/12\/attempts\/2/);
   assert.doesNotMatch(header, /attempts\/1/);
   assert.match(history, /attempts\/1/);
 });

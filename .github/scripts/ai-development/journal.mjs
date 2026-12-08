@@ -202,7 +202,7 @@ export function progressBody({
     : '';
   const execution =
     state.runId && state.attempt
-      ? ` · [현재 실행 시도](${root}/actions/runs/${state.runId}/attempts/${state.attempt})`
+      ? ` · [개발 실행 시도](${root}/actions/runs/${state.runId}/attempts/${state.attempt})`
       : '';
   const header = `**${ordinal}차 실행 · ${progressLabels[state.status] || '실행 준비'}**${target}${execution}\n\n${plain(state.reason)}`;
   const encoded = Buffer.from(JSON.stringify(state)).toString('base64');

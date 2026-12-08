@@ -17,6 +17,20 @@ spec.loader.exec_module(completion)
 
 
 class CompletionTest(unittest.TestCase):
+    def test_unexpected_exception_is_reported_without_exposing_raw_error(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary"
+            with patch.dict("os.environ", {
+                "AI_ISSUE": "1",
+                "AI_REVIEW_RUN": "",
+                "GITHUB_STEP_SUMMARY": str(path),
+            }), patch.object(completion, "complete", side_effect=ValueError("raw detail")):
+                with self.assertRaises(ValueError):
+                    completion.main()
+            body = path.read_text()
+            self.assertTrue(body.startswith("## 완료 단계 실패"))
+            self.assertNotIn("raw detail", body)
+
     def test_summary_shows_result_before_reason_and_links_to_attempts(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "summary"

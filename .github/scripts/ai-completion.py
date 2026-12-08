@@ -427,6 +427,9 @@ def main():
     except subprocess.CalledProcessError:
         summary.update(result="완료 단계 중단", reason="후속 실행 요청 실패 · Actions 로그를 확인하세요.")
         raise
+    except Exception:
+        summary.update(result="완료 단계 실패", reason="Actions 로그에서 실패 원인을 확인하세요.")
+        raise
     finally:
         write_completion_summary(issue, summary)
 
