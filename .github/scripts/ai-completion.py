@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from html import escape
 import os
 import re
 import subprocess
@@ -227,7 +228,10 @@ def classify(issue, state, number, pull):
     return classify_completion(issue, number, pull, body, automatic_merge=automatic)
 
 
-def complete(issue, run_id):
+def complete(issue, run_id, summary=None):
+    if summary is None:
+        summary = {}
+    summary.update(phase="완료 대상 확인", result="완료 대상 없음")
     # The merge and close may already have succeeded before the final comment write.
     closed = not eligible(issue)
     if closed:
@@ -251,6 +255,7 @@ def complete(issue, run_id):
         raise ManualChange("Reviewed PR or commit changed.")
     pull = matches[0]
     number = pull["number"]
+    summary["pull"] = number
     if closed and not merged_target(pull, head):
         return
     if run_id is None and os.environ.get("GITHUB_RUN_ID"):
@@ -260,9 +265,11 @@ def complete(issue, run_id):
     if not pull["merged_at"]:
         if pull["state"] != "open":
             return
+        summary.update(phase="CI 확인", result="완료 확인 필요")
         for _ in range(90):
             ci = current_ci(head, branch, number)
             if ci and ci["status"] == "completed":
+                summary["ci"] = ci
                 if not current_target(issue, number, state):
                     return
                 if ci["conclusion"] == "failure" and state.get("recovery"):
@@ -272,6 +279,8 @@ def complete(issue, run_id):
                                  f"CI 실패 · {blocker or feedback_summary(feedback)}", ci=ci,
                                  kind=ci_failure_type(jobs))
                     request_recovery(issue, state, feedback, blocker, ci)
+                    summary.update(result="CI 실패 · 자동 후속 실행 대기",
+                                   reason=blocker or feedback_summary(feedback))
                     return
                 if ci["conclusion"] in {"cancelled", "timed_out", "stale"}:
                     raise RetryCompletion(f"CI {ci['conclusion']}. CI 통과 후 AI 개발 머지 및 종료를 실행하세요: {ci['html_url']}")
@@ -287,6 +296,7 @@ def complete(issue, run_id):
         current = current_target(issue, number, state)
         if not current:
             return
+        summary["phase"] = "PR 머지"
         undrafted = current["draft"]
         if undrafted:
             api("graphql", publisher=True, method="POST",
@@ -322,6 +332,7 @@ def complete(issue, run_id):
     if not merged_target(confirmed, head):
         raise RuntimeError("Cannot confirm the reviewed HEAD merged into main.")
     record_event(issue, state, number, f"merge:{head}", f"PR #{number} 머지 확인", kind="merged")
+    summary["phase"] = "이슈 종료 확인"
     data = repo(f"issues/{issue}")
     if data["state"] == "open":
         if (not eligible(issue, developer, snapshot=data) or (state.get("recovery")
@@ -341,6 +352,7 @@ def complete(issue, run_id):
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as handoff:
             print("child_closed=true", file=handoff)
+    summary.update(result="머지 및 이슈 종료 확인", phase="완료")
     print(f"PR #{number} merged, issue #{issue} completed.")
 
 
@@ -365,13 +377,43 @@ def stop_type(error, status):
     return "human_check" if status == "needs_human" else "execution_failed"
 
 
+def write_completion_summary(issue, summary):
+    if not (path := os.environ.get("GITHUB_STEP_SUMMARY")):
+        return
+    root = f"https://github.com/{REPO}"
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    links = [f"[이슈 #{issue}]({root}/issues/{issue})"]
+    if number := summary.get("pull"):
+        links.append(f"[PR #{number}]({root}/pull/{number})")
+    if run.isdecimal() and attempt.isdecimal():
+        links.append(f"[실행 시도]({root}/actions/runs/{run}/attempts/{attempt})")
+    if ci := summary.get("ci"):
+        ci_id, ci_attempt = ci.get("id"), ci.get("run_attempt")
+        if type(ci_id) is int and type(ci_attempt) is int:
+            links.append(f"[CI 검사]({root}/actions/runs/{ci_id}/attempts/{ci_attempt})")
+    try:
+        with open(path, "a", encoding="utf-8") as output:
+            print(f"## {summary.get('result', '완료 단계 결과 미확인')} · " + " · ".join(links), file=output)
+            print(f"\n마지막 단계 · {summary.get('phase', '완료 대상 확인')}", file=output)
+            if reason := summary.get("reason"):
+                print(f"\n<p>{escape(' '.join(reason.split()))}</p>", file=output)
+    except OSError:
+        print("Actions 완료 요약을 기록하지 못했습니다.", file=sys.stderr)
+
+
 def main():
     run = os.environ.get("AI_REVIEW_RUN")
     issue = int(os.environ["AI_ISSUE"])
     run_id = int(run) if run else None
+    summary = {}
     try:
-        complete(issue, run_id)
+        complete(issue, run_id, summary)
     except RuntimeError as error:
+        summary.update(
+            result="CI 대기" if isinstance(error, RetryCompletion) else "완료 단계 중단",
+            reason=str(error),
+        )
         state = ready_state(issue)
         if state and (not run_id or state["runId"] == run_id) and state.get("pullNumber"):
             number = state["pullNumber"]
@@ -382,6 +424,14 @@ def main():
             record_event(issue, state, number, f"completion-stop:{state['head']}:{error}",
                          f"완료 단계 중단 · {error}", status=status, kind=stop_type(error, status))
         raise
+    except subprocess.CalledProcessError:
+        summary.update(result="완료 단계 중단", reason="후속 실행 요청 실패 · Actions 로그를 확인하세요.")
+        raise
+    except Exception:
+        summary.update(result="완료 단계 실패", reason="Actions 로그에서 실패 원인을 확인하세요.")
+        raise
+    finally:
+        write_completion_summary(issue, summary)
 
 
 if __name__ == "__main__":

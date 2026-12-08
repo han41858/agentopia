@@ -278,3 +278,18 @@ test('a run reduced to its heading keeps event counts without repeating them', (
     ),
   );
 });
+
+test('progress header links to the current run attempt without altering history', () => {
+  const repository = 'han41858/agentopia';
+  const first = { issue: 7, runId: 12, attempt: 1, status: 'developing' };
+  const body = progressBody({ repository, state: first });
+  const next = progressBody({
+    repository,
+    body,
+    state: { ...first, attempt: 2 },
+  });
+  const [header, history] = next.split('**진행 기록**');
+  assert.match(header, /개발 실행 시도.*runs\/12\/attempts\/2/);
+  assert.doesNotMatch(header, /attempts\/1/);
+  assert.match(history, /attempts\/1/);
+});

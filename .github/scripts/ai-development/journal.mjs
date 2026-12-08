@@ -13,7 +13,7 @@ const eventMarker = /<!-- event:[a-f0-9]+(?::([a-z_]+))? -->/g;
 const fullMarker = /<!-- history-full(?::((?:[a-z_]+=\d+,?)*))? -->/g;
 const divider = '\n\n**진행 기록**\n';
 const marker = /\n*<!-- agentopia-ai-state:([A-Za-z0-9+/=]+) -->$/;
-const labels = {
+export const progressLabels = {
   developing: '개발 중',
   reviewing: '리뷰 중',
   revising: '수정 중',
@@ -200,7 +200,11 @@ export function progressBody({
   const target = state.pullNumber
     ? ` · [PR #${state.pullNumber}](${root}/pull/${state.pullNumber})`
     : '';
-  const header = `**${ordinal}차 실행 · ${labels[state.status] || '실행 준비'}**${target}\n\n${plain(state.reason)}`;
+  const execution =
+    state.runId && state.attempt
+      ? ` · [개발 실행 시도](${root}/actions/runs/${state.runId}/attempts/${state.attempt})`
+      : '';
+  const header = `**${ordinal}차 실행 · ${progressLabels[state.status] || '실행 준비'}**${target}${execution}\n\n${plain(state.reason)}`;
   const encoded = Buffer.from(JSON.stringify(state)).toString('base64');
   const footer = `\n\n<!-- agentopia-ai-state:${encoded} -->`;
   const budget =

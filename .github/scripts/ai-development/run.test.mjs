@@ -722,6 +722,9 @@ function registerRecoveryCase(group, testCase) {
             body.title,
             '🎨 이슈 팝업: 제목 옆에 활동량 표시하고 파티 목록 정리',
           );
+        assert.match(body.body, /Closes #\d+/);
+        assert.match(body.body, /게시 시점 결과 대기/);
+        assert.match(body.body, /\/actions\/runs\/\d+\/attempts\/\d+/);
         assert.equal(body.draft, true);
         assert.equal(body.base, 'main');
         assert.equal(body.head, branch);
@@ -923,7 +926,9 @@ function registerRecoveryCase(group, testCase) {
       await assert.rejects(import(runner + '?first'));
       assert.equal(saved().status, 'failed');
       const summary = readFileSync(stepSummary, 'utf8');
-      assert.match(summary, /^## AI 개발 실패/m);
+      assert.match(summary, /^## AI 개발 실패 · \[이슈 #/);
+      assert.match(summary, /마지막 단계/);
+      assert.match(summary, /\[실행 시도\]/);
       assert.match(summary, /## AI 모델 사용량 \(이 Job\)/);
       assert.ok(summary.includes(saved().reason));
       assert.match(
