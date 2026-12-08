@@ -17,6 +17,29 @@ spec.loader.exec_module(completion)
 
 
 class CompletionTest(unittest.TestCase):
+    def test_summary_shows_result_before_reason_and_links_to_attempts(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary"
+            with patch.dict("os.environ", {
+                "GITHUB_STEP_SUMMARY": str(path),
+                "GITHUB_RUN_ID": "81",
+                "GITHUB_RUN_ATTEMPT": "2",
+            }):
+                completion.write_completion_summary(1, {
+                    "result": "CI 실패 · 자동 후속 실행 대기",
+                    "phase": "CI 확인",
+                    "pull": 2,
+                    "ci": {"id": 92, "run_attempt": 3},
+                    "reason": "<검사 오류>",
+                })
+            body = path.read_text()
+            self.assertTrue(body.startswith("## CI 실패 · 자동 후속 실행 대기"))
+            self.assertIn("/issues/1", body)
+            self.assertIn("/pull/2", body)
+            self.assertIn("/runs/81/attempts/2", body)
+            self.assertIn("/runs/92/attempts/3", body)
+            self.assertIn("&lt;검사 오류&gt;", body)
+
     def run_case(self, ci="success", merged=False, changed=False, status="completed", stale_head=False, merge_error=False, stop_after_undraft=False, wrong_close=False, rerunning=False, dispatched=False, lookup_error=False):
         calls = []
         mutations = []
