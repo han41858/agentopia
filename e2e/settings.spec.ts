@@ -913,6 +913,28 @@ const longKingdom = 'angular-internationalization-reference-ko';
 const otherLongKingdom =
   'angular-internationalization-reference-documentation-and-translation-guides-en';
 
+async function expectMarqueeStart(marquee: Locator) {
+  await expect(marquee).toHaveText(longKingdom);
+  await expect(marquee).toBeVisible();
+  const [initial, beforeDelay, atDelay, afterDelay] = await marquee.evaluate(
+    async (element) => {
+      const [animation] = element.getAnimations();
+      animation.pause();
+      await animation.ready;
+      const viewport = element.parentElement!;
+      return [0, 999, 1000, 1100].map((time) => {
+        animation.currentTime = time;
+        return (
+          element.getBoundingClientRect().left -
+          viewport.getBoundingClientRect().left
+        );
+      });
+    },
+  );
+  expect([initial, beforeDelay, atDelay]).toEqual([0, 0, 0]);
+  expect(afterDelay).toBeLessThan(0);
+}
+
 for (const mode of ['world', 'simple'] as const) {
   test(`긴 왕국 이름은 실제 너비에 맞춰 앞뒤를 표시한다 (${mode})`, async ({
     page,
@@ -936,24 +958,10 @@ for (const mode of ['world', 'simple'] as const) {
     );
 
     await card.hover();
-    await expect(marquee).toHaveText(longKingdom);
-    expect(
-      await marquee.evaluate((element) => {
-        const effect = element.getAnimations()[0].effect as KeyframeEffect;
-        const frames = effect.getKeyframes();
-        return (
-          effect.getTiming().delay === 0 &&
-          frames[0].transform !== frames[1].transform
-        );
-      }),
-    ).toBe(true);
+    await expectMarqueeStart(marquee);
+    await expect(name).toBeHidden();
     await expect(card.locator('[title]')).toHaveCount(0);
     await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
-    await expect
-      .poll(() =>
-        marquee.evaluate((element) => getComputedStyle(element).transform),
-      )
-      .not.toBe('none');
 
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', {
@@ -982,7 +990,7 @@ for (const mode of ['world', 'simple'] as const) {
     await dialog.getByRole('button', { name: 'alpha, 1/3' }).focus();
     await page.keyboard.press('Tab');
     await expect(card).toBeFocused();
-    await expect(marquee).toHaveCount(1);
+    await expectMarqueeStart(marquee);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(marquee).toHaveCount(0);

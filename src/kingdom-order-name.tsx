@@ -81,7 +81,7 @@ export function KingdomOrderName({
     const duration = 2 * travel + 2;
     const start = 'translateX(0px)';
     const end = `translateX(-${fit.overflow}px)`;
-    // Move on the first frame, then hold for one second at each end.
+    // Show the first frame during the initial delay without changing the loop.
     const animation = full.current!.animate(
       [
         { transform: start, offset: 0 },
@@ -90,7 +90,12 @@ export function KingdomOrderName({
         { transform: start, offset: (2 * travel + 1) / duration },
         { transform: start, offset: 1 },
       ],
-      { duration: duration * 1000, iterations: Infinity },
+      {
+        delay: 1000,
+        duration: duration * 1000,
+        fill: 'backwards',
+        iterations: Infinity,
+      },
     );
     return () => animation.cancel();
   }, [fit.overflow, marquee]);
