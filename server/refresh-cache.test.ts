@@ -3,16 +3,9 @@ import { test } from 'node:test';
 import { githubResponse } from './github.ts';
 import { measureRefresh } from './github-debug.ts';
 
-test('authenticated reports validate each list and preserve independent activity lookups', async (t) => {
+test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
   t.mock.method(Date, 'now', () => now);
-  const old = process.env.AGENTOPIA_REFRESH_CACHE_KEY;
-  process.env.AGENTOPIA_REFRESH_CACHE_KEY =
-    'test-only-32-byte-signing-key-for-reports';
-  t.after(() => {
-    if (old === undefined) delete process.env.AGENTOPIA_REFRESH_CACHE_KEY;
-    else process.env.AGENTOPIA_REFRESH_CACHE_KEY = old;
-  });
   const repo = 'example/large';
   const url = new URL(
     'https://app.test/api/github?repo=' +
@@ -24,6 +17,7 @@ test('authenticated reports validate each list and preserve independent activity
   let denied = false;
   let reviewRequests = 0;
   let reviews = 0;
+  let pullHead = 'abc';
   let fullPage = false;
   const base = 'https://github.com/' + repo;
   const issue = {
@@ -78,9 +72,9 @@ test('authenticated reports validate each list and preserve independent activity
         });
       }
       const etag = new Headers(init.headers).get('if-none-match');
-      const tag = '"' + (path === '/issues/comments' ? version : 1) + '"';
+      const tag = `"${path === '/issues/comments' ? version : path === '/pulls' ? pullHead : 1}"`;
       const status =
-        denied && path === '/issues' ? 403 : etag === tag ? 304 : 200;
+        denied && path === '/actions/runs' ? 403 : etag === tag ? 304 : 200;
       calls.push({ path, etag, status });
       if (status === 403)
         return Response.json({ message: 'permission denied' }, { status });
@@ -95,9 +89,10 @@ test('authenticated reports validate each list and preserve independent activity
             fullPage && new URL(input).searchParams.get('state') === 'all'
               ? Array.from({ length: 50 }, (_, i) => ({
                   ...pull,
+                  head: { ...pull.head, sha: pullHead },
                   number: 3 + i,
                 }))
-              : [pull];
+              : [{ ...pull, head: { ...pull.head, sha: pullHead } }];
           break;
         case '/actions/runs':
           body = { workflow_runs: [] };
@@ -168,17 +163,22 @@ test('authenticated reports validate each list and preserve independent activity
     }),
   );
   assert.equal(warm.status, 200);
-  assert.equal(calls.length, 4);
+  assert.deepEqual(calls.map((call) => call.path).sort(), [
+    '/actions/runs',
+    '/issues/comments',
+  ]);
   assert.ok(calls.every((c) => c.status === 304));
   assert.equal(warm.usage.consumed, 0);
-  assert.equal(reviewRequests, 2);
+  assert.equal(reviewRequests, 1);
   assert.deepEqual(warm.data.quests, cold.data.quests);
   reviews++;
-  const reviewOnly = await refresh(warm.data.refreshTicket);
-  assert.ok(calls.every((c) => c.status === 304));
-  assert.equal(reviewOnly.data.forges[0].activities.reviews, 1);
+  const unchanged = await refresh(warm.data.refreshTicket);
+  assert.equal(unchanged.data.forges[0].activities.reviews, 0);
+  assert.equal(reviewRequests, 1);
   version++;
-  const edited = await refresh(warm.data.refreshTicket);
+  const edited = await refresh(unchanged.data.refreshTicket);
+  assert.equal(edited.data.forges[0].activities.reviews, 1);
+  assert.equal(reviewRequests, 2);
   assert.equal(
     edited.data.quests.find((q: { number: number }) => q.number === 1).stage,
     'attention',
@@ -188,12 +188,26 @@ test('authenticated reports validate each list and preserve independent activity
     ['/issues/comments'],
   );
   now += 61_000;
-  await refresh(edited.data.refreshTicket);
+  const revalidated = await refresh(edited.data.refreshTicket);
+  assert.equal(reviewRequests, 2);
   assert.ok(calls.some((c) => c.path === '/issues/8'));
   assert.ok(!calls.some((c) => c.path.endsWith('sub_issues')));
+  assert.ok(calls.some((c) => c.path === '/issues' && c.status === 304));
+  assert.ok(calls.some((c) => c.path === '/pulls' && c.status === 304));
+  reviews++;
+  now += 60_000;
+  const refreshedActivity = await refresh(revalidated.data.refreshTicket);
+  assert.equal(refreshedActivity.data.forges[0].activities.reviews, 2);
+  assert.equal(reviewRequests, 3);
+  pullHead = 'def';
+  now += 60_000;
+  const changedHead = await refresh(refreshedActivity.data.refreshTicket);
+  assert.equal(reviewRequests, 4);
+  assert.ok(calls.some((c) => c.path === '/pulls' && c.status === 200));
   url.searchParams.set('refresh', '1');
-  await refresh(warm.data.refreshTicket);
+  await refresh(changedHead.data.refreshTicket);
   assert.equal(calls.length, 6);
+  assert.equal(reviewRequests, 5);
   for (const [ticket, token] of [
     [warm.data.refreshTicket, 'Bearer different'],
     ['invalid', 'Bearer fixture'],
@@ -207,8 +221,8 @@ test('authenticated reports validate each list and preserve independent activity
   const many = await refresh();
   assert.equal(calls.filter((c) => c.path === '/pulls').length, 2);
   const unchangedMany = await refresh(many.data.refreshTicket);
-  assert.equal(calls.filter((c) => c.path === '/pulls').length, 1);
-  now += 46_000;
+  assert.equal(calls.filter((c) => c.path === '/pulls').length, 0);
+  now += 61_000;
   await refresh(unchangedMany.data.refreshTicket);
   assert.equal(calls.filter((c) => c.path === '/pulls').length, 2);
   denied = true;

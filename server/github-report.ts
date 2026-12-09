@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { refreshCache } from './refresh-cache.ts';
 import { indexPulls } from './pull-index.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
 import { preferredPalaceBranches } from './branch-roads.ts';
@@ -64,6 +66,76 @@ export async function publicCommitSample(
   };
 }
 
+async function readReportPullActivity(
+  region: Region,
+  token: string,
+  pulls: Pull[],
+  issues: Issue[],
+  runs: Run[],
+  comments: Promise<Comment[]> | undefined,
+  force: boolean,
+) {
+  const session = refreshCache.getStore();
+  if (!session) return nativePullLinks(region, token, pulls);
+  const states = ((await comments) ?? []).flatMap((comment) => {
+    const state = readState(comment, region);
+    return state
+      ? [
+          [
+            state.issue,
+            state.runId,
+            state.attempt,
+            state.status,
+            state.head,
+            state.pullNumber,
+          ],
+        ]
+      : [];
+  });
+  const revision = createHash('sha256')
+    .update(
+      JSON.stringify([
+        pulls.map((pull) => [
+          pull.number,
+          pull.head.sha,
+          pull.state,
+          pull.updated_at,
+        ]),
+        issues.map((issue) => [issue.number, issue.state, issue.updated_at]),
+        runs
+          .filter(
+            (run) => runIssue(run) !== undefined || run.pull_requests.length,
+          )
+          .map((run) => [run.id, run.run_attempt, run.status, run.conclusion]),
+        states,
+      ]),
+    )
+    .digest('hex');
+  const cached = session.previousActivity;
+  if (
+    !force &&
+    cached?.revision === revision &&
+    Date.now() - cached.checkedAt < 120_000
+  ) {
+    session.nextActivity = cached;
+    observeGitHub(region.slug, 'graphql/pull-activity', 'hit');
+    return {
+      links: new Map(cached.links),
+      reopened: new Set(cached.reopened),
+      partial: false,
+    };
+  }
+  const fresh = await nativePullLinks(region, token, pulls);
+  if (!fresh.partial)
+    session.nextActivity = {
+      revision,
+      checkedAt: Date.now(),
+      links: [...fresh.links],
+      reopened: [...fresh.reopened],
+    };
+  return fresh;
+}
+
 export async function getReport(
   region: Region,
   token?: string,
@@ -112,9 +184,12 @@ export async function getReport(
         .sort((a, b) => b.published_at!.localeCompare(a.published_at!))[0]
         ?.tag_name,
   );
+  const listTtl = token ? 60_000 : 0;
   const current = Promise.all([
     get<Issue[]>(
       `/issues${recent}&state=all&sort=updated&direction=desc`,
+      undefined,
+      listTtl,
     ).catch((error) => {
       if (!(error instanceof GitHubError) || error.status !== 410) throw error;
       warnings.add('이슈 비활성화');
@@ -122,7 +197,11 @@ export async function getReport(
     }),
     optional(
       'PR',
-      get<Pull[]>(`/pulls${recent}&state=all&sort=updated&direction=desc`),
+      get<Pull[]>(
+        `/pulls${recent}&state=all&sort=updated&direction=desc`,
+        undefined,
+        listTtl,
+      ),
       [],
     ),
     optional(
@@ -158,6 +237,22 @@ export async function getReport(
     pulls.push(...open.filter(({ number }) => !seen.has(number)));
     pulls.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
+  const canReadActivity = pulls.some(
+    ({ state, merged_at }) => state === 'open' || merged_at,
+  );
+  const readComments = () =>
+    optional(
+      'AI 상태 기록',
+      get<Comment[]>(
+        '/issues/comments?per_page=100&sort=updated&direction=desc',
+      ),
+      [],
+    );
+  const recentComments =
+    issuePage.some((issue) => issue.comments !== 0) ||
+    runs.some((run) => runIssue(run) !== undefined)
+      ? readComments()
+      : undefined;
   const emptyPullLinks = () => ({
     links: new Map<number, PullLinks>(),
     reopened: new Set<number>(),
@@ -167,11 +262,18 @@ export async function getReport(
     links: pullLinks,
     reopened,
     partial,
-  } = token &&
-  pulls.some(({ state, merged_at }) => state === 'open' || merged_at)
+  } = token && canReadActivity
     ? await optional(
         'PR 이슈 연결 및 리뷰',
-        nativePullLinks(region, token, pulls),
+        readReportPullActivity(
+          region,
+          token,
+          pulls,
+          issuePage,
+          runs,
+          recentComments,
+          force,
+        ),
         emptyPullLinks(),
       )
     : emptyPullLinks();
@@ -225,17 +327,7 @@ export async function getReport(
     (number): number is number => number !== undefined && !issues.has(number),
   );
   const commentsTask =
-    missing.length ||
-    issuePage.some((issue) => issue.comments !== 0) ||
-    runs.some((run) => runIssue(run) !== undefined)
-      ? optional(
-          'AI 상태 기록',
-          get<Comment[]>(
-            '/issues/comments?per_page=100&sort=updated&direction=desc',
-          ),
-          [],
-        )
-      : Promise.resolve([]);
+    recentComments ?? (missing.length ? readComments() : Promise.resolve([]));
   const parentCandidates = [...issues.values()].filter(
     (issue) => issue.sub_issues_summary?.total,
   );
