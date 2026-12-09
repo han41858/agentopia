@@ -235,7 +235,7 @@ export function KingdomOrderDialog({
     if (
       active.mode === 'drag' &&
       !active.moved &&
-      Math.hypot(active.x - active.dragX, active.y - active.dragY) >= 4
+      (active.x !== active.dragX || active.y !== active.dragY)
     )
       active.moved = true;
     if (active.mode === 'pending') {

@@ -557,11 +557,16 @@ for (const width of [411, 1280]) {
     await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
     await page.waitForTimeout(300);
     await expectStillOrderStrip(centerWatch, centerRest, dragged);
-    // 가운데 기준을 넘지 않는 이동은 재배치하지 않습니다.
+    // 둘째 카드 안에서 가운데 기준 직전에 머무는 동안은 재배치하지 않습니다.
+    const centerLine = second.x + second.width / 2;
     const shortWatch = await watchOrderStrip(strip);
-    await page.mouse.move(startX + 20, startY, { steps: 2 });
-    await page.waitForTimeout(100);
+    await page.mouse.move(centerLine - 3, startY, { steps: 4 });
+    await page.waitForTimeout(200);
     await expectStillOrderStrip(shortWatch, centerRest, dragged);
+    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/2/i);
+    // 가운데 기준을 넘으면 실제로 재배치합니다.
+    await page.mouse.move(centerLine + 3, startY);
+    await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
     await page.mouse.move(endX, endY, { steps: 12 });
     await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
     await expect(save).toBeDisabled();
@@ -679,8 +684,8 @@ test('마우스로 넘치는 목록의 가장자리 카드를 잡고 있으면 �
   await page.waitForTimeout(300);
   await expectStillOrderStrip(watch, resting, dragged);
 
-  // 포인터를 실제로 움직이면 기존 가로 자동 스크롤이 작동합니다.
-  await page.mouse.move(list.x + list.width - 4, y, { steps: 2 });
+  // 경계에서 포인터를 조금만 움직이고 멈춰도 기존 가로 자동 스크롤이 작동합니다.
+  await page.mouse.move(x + 2, y);
   await expect.poll(scrollLeft).toBeGreaterThan(resting.scrollLeft);
   await page.mouse.up();
   await expect(strip.locator('[data-dragging]')).toHaveCount(0);
@@ -764,6 +769,51 @@ test.describe('터치 왕국 순서 조정', () => {
       touchPoints: [],
     });
     await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
+    await expect(
+      page.getByRole('button', { name: '저장', exact: true }),
+    ).toBeDisabled();
+  });
+
+  test('넘치지 않는 목록의 가장자리 카드를 길게 누르고 있으면 목록이 움직이지 않는다', async ({
+    page,
+    context,
+  }) => {
+    await openWorld(page, [alpha, noPlaza]);
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    if (await tools.isVisible()) await tools.tap();
+    await page.getByRole('button', { name: '왕국 순서 조정' }).tap();
+    const strip = page.getByRole('group', { name: '왕국 목록' });
+    const cards = strip.getByRole('button');
+    await expect(cards).toHaveCount(2);
+    expect(
+      await strip.evaluate((list) => list.scrollWidth <= list.clientWidth),
+    ).toBe(true);
+    const touch = await context.newCDPSession(page);
+    const first = (await cards.first().boundingBox())!;
+    const point = {
+      x: Math.round(first.x + 6),
+      y: Math.round(first.y + first.height / 2),
+    };
+    const dragged = await cards.first().getAttribute('data-kingdom');
+    await page.waitForTimeout(300);
+    const resting = await orderStripLayout(strip);
+
+    // 터치 시작 전부터 기록해 길게 누르기가 드래그로 바뀌는 순간도 확인합니다.
+    const watch = await watchOrderStrip(strip);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [point],
+    });
+    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
+    await page.waitForTimeout(400);
+    await expectStillOrderStrip(watch, resting, dragged);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await expect(strip.locator('[data-dragging]')).toHaveCount(0);
+    expect((await orderStripLayout(strip)).scrollLeft).toBe(resting.scrollLeft);
+    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/2/);
     await expect(
       page.getByRole('button', { name: '저장', exact: true }),
     ).toBeDisabled();
