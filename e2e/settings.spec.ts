@@ -639,8 +639,10 @@ test.describe('터치 왕국 순서 조정', () => {
     await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
 
     await strip.evaluate((element) => (element.scrollLeft = 0));
+    const shortLayout = await orderCardLayout(cards.first());
     await start();
     await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
+    await expectDragName(page.getByRole('dialog'), shortLayout, 'alpha');
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
       touchPoints: [{ x: Math.floor(list.x + list.width - 4), y }],
@@ -894,6 +896,59 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   });
 }
 
+async function orderCardLayout(card: Locator) {
+  return card.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const palace = element
+      .querySelector(':scope > :is(svg, img)')!
+      .getBoundingClientRect();
+    const name = element
+      .querySelector('.kingdom-order-name')!
+      .getBoundingClientRect();
+    const round = (value: number) => Math.round(value * 10) / 10;
+    return {
+      width: round(bounds.width),
+      height: round(bounds.height),
+      palaceLeft: round(palace.left - bounds.left),
+      palaceTop: round(palace.top - bounds.top),
+      palaceBottom: round(palace.bottom - bounds.top),
+      nameLeft: round(name.left - bounds.left),
+      nameTop: round(name.top - bounds.top),
+      nameRight: round(name.right - bounds.left),
+      nameBottom: round(name.bottom - bounds.top),
+    };
+  });
+}
+
+async function expectDragName(
+  dialog: Locator,
+  before: Awaited<ReturnType<typeof orderCardLayout>>,
+  text: string,
+) {
+  const preview = dialog.locator('.kingdom-order-drag-card');
+  const name = preview.locator('.kingdom-order-name');
+  const label = name.locator('.kingdom-name-static');
+  await expect(label).toBeVisible();
+  await expect(label).toHaveText(text);
+  await expect(name).toHaveCSS('white-space', 'nowrap');
+  expect(
+    await label.evaluate((element) => {
+      const text = element.getBoundingClientRect();
+      const clip = element.parentElement!.getBoundingClientRect();
+      return text.left >= clip.left - 0.1 && text.right <= clip.right + 0.1;
+    }),
+  ).toBe(true);
+
+  const layout = await orderCardLayout(preview);
+  expect(layout).toEqual(before);
+  expect(layout.nameTop).toBeGreaterThan(layout.palaceBottom);
+  expect(layout.nameBottom).toBeLessThan(layout.height);
+  expect(layout.nameLeft).toBeGreaterThan(0);
+  expect(layout.nameRight).toBeLessThan(layout.width);
+  await expect(dialog.locator('[data-marquee]')).toHaveCount(0);
+  await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
+}
+
 async function expectTooltipFits(dialog: Locator) {
   const tooltip = dialog.locator('.kingdom-name-tooltip');
   const body = dialog.locator('.dialog-body');
@@ -949,13 +1004,21 @@ for (const mode of ['world', 'simple'] as const) {
     const card = dialog.getByRole('button', { name: `${longKingdom}, 2/3` });
     const name = card.locator('.kingdom-name-static');
     const marquee = card.locator('[data-marquee]');
-    await expect(dialog.locator('.kingdom-name-static').first()).toHaveText(
-      'alpha',
-    );
+    const shortCard = dialog.getByRole('button', { name: 'alpha, 1/3' });
+    await expect(shortCard.locator('.kingdom-name-static')).toHaveText('alpha');
     await expect(name).toHaveText(/^ang.*….*ko$/);
     await expect(dialog.locator('.kingdom-name-static').last()).toHaveText(
       /^ang.*….*en$/,
     );
+    const shortLayout = await orderCardLayout(shortCard);
+    const longLayout = await orderCardLayout(card);
+    const truncated = (await name.textContent())!;
+
+    await shortCard.hover();
+    await page.mouse.down();
+    await expectDragName(dialog, shortLayout, 'alpha');
+    await page.mouse.up();
+    await expect(dialog.locator('.kingdom-order-drag-card')).toHaveCount(0);
 
     await card.hover();
     await expectMarqueeStart(marquee);
@@ -978,12 +1041,10 @@ for (const mode of ['world', 'simple'] as const) {
     await expect(marquee).toHaveCount(1);
 
     await page.mouse.down();
-    await expect(marquee).toHaveCount(0);
-    await expect(dialog.locator('.kingdom-name-drag-label')).toHaveText(
-      longKingdom,
-    );
+    await expectDragName(dialog, longLayout, truncated);
     await page.mouse.up();
-    await expect(marquee).toHaveCount(1);
+    await expect(dialog.locator('.kingdom-order-drag-card')).toHaveCount(0);
+    await expectMarqueeStart(marquee);
 
     await dialog.getByRole('heading').hover();
     await expect(marquee).toHaveCount(0);
@@ -1064,6 +1125,10 @@ test.describe('긴 왕국 이름 터치', () => {
     await dialog.getByRole('heading').tap();
     await expect(tooltip).toHaveCount(0);
 
+    const label = name.locator('.kingdom-name-static');
+    await expect(label).toHaveText(/^ang.*….*ko$/);
+    const truncated = (await label.textContent())!;
+    const before = await orderCardLayout(card);
     await name.tap();
     const box = (await name.boundingBox())!;
     const touch = await context.newCDPSession(page);
@@ -1071,16 +1136,16 @@ test.describe('긴 왕국 이름 터치', () => {
       type: 'touchStart',
       touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
     });
-    await expect(dialog.locator('.kingdom-name-drag-label')).toHaveText(
-      longKingdom,
-    );
-    await expect(tooltip).toHaveCount(0);
+    await expectDragName(dialog, before, truncated);
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchCancel',
       touchPoints: [],
     });
-    await expect(dialog.locator('.kingdom-name-drag-label')).toHaveCount(0);
+    await expect(dialog.locator('.kingdom-order-drag-card')).toHaveCount(0);
     await expect(tooltip).toHaveCount(0);
     await expect(card).toHaveAccessibleName(`${longKingdom}, 1/3`);
+    await expect(label).toBeVisible();
+    await expect(label).toHaveText(truncated);
+    expect(await orderCardLayout(card)).toEqual(before);
   });
 });

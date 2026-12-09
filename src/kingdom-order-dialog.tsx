@@ -364,9 +364,13 @@ export function KingdomOrderDialog({
             }}
           >
             <WorldArt sprite="palace" size={52} />
-            <span className="kingdom-name-drag-label">
-              {draggedRegion.name}
-            </span>
+            <KingdomOrderName
+              name={draggedRegion.name}
+              active={false}
+              mode="hidden"
+              tapped={false}
+              tooltipHost={null}
+            />
           </div>
         </div>
       )}
