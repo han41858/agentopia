@@ -119,9 +119,15 @@ function outsideWall(page: Page, selector: string) {
       if (!shape || !matrix) throw new Error('성벽 도형을 찾지 못했습니다.');
       for (const node of area.querySelectorAll(selector)) {
         const box = node.getBoundingClientRect();
+        // 유산 버튼의 위쪽 터치 영역은 성벽에 걸칠 수 있습니다. 보이는
+        // 그림은 heritageArtGaps로 따로 검사합니다.
         const corners = [
-          [box.left, box.top],
-          [box.right, box.top],
+          ...(node.matches('.heritage-slot')
+            ? []
+            : [
+                [box.left, box.top],
+                [box.right, box.top],
+              ]),
           [box.left, box.bottom],
           [box.right, box.bottom],
         ];
@@ -434,7 +440,14 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
         plaza: verticalPaint(plaza).top - bridgeArt.bottom,
       };
     }
-    return { above, below, palaceInside, bridgeGaps, heritagePaintInsets };
+    return {
+      above,
+      aboveScreen: above * matrix.d,
+      below,
+      palaceInside,
+      bridgeGaps,
+      heritagePaintInsets,
+    };
   }, expectHeritage);
 }
 
@@ -478,16 +491,24 @@ function courtyardLayout(area: Locator) {
         const palace = element.matches('.kingdom');
         const bridge = element.matches('.branch-bridge');
         // 왕궁 버튼 위쪽에는 투명한 그림 여백이 있어 실제 그림과 이름을 따로 검사합니다.
-        const inside = [rect.left, rect.right].every((x) =>
-          [rect.top, rect.bottom].every((y) => {
-            const point = new DOMPoint(x, y).matrixTransform(inverse);
-            return [-3.01, 3.01].every((dx) =>
-              [-3.01, 3.01].every((dy) =>
-                shape.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
-              ),
-            );
-          }),
-        );
+        // 유산 버튼의 위쪽 터치 영역도 성벽에 걸칠 수 있어 그림을 따로 검사합니다.
+        const inside = [
+          ...(element.matches('.heritage-slot')
+            ? []
+            : [
+                [rect.left, rect.top],
+                [rect.right, rect.top],
+              ]),
+          [rect.left, rect.bottom],
+          [rect.right, rect.bottom],
+        ].every(([x, y]) => {
+          const point = new DOMPoint(x, y).matrixTransform(inverse);
+          return [-3.01, 3.01].every((dx) =>
+            [-3.01, 3.01].every((dy) =>
+              shape.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
+            ),
+          );
+        });
         if (!inside && !palace)
           outside.push(element.getAttribute('aria-label') ?? element.className);
         return {
@@ -2343,8 +2364,9 @@ for (const width of [1280, 411, 390, 320]) {
         counts = [20_001, 20_001, 100_001, 45_001];
         await load([5, 5, 5, 5]);
         const maximum = await measure();
+        await expect(area).toHaveCSS('padding-top', '28px');
         const gaps = await heritageArtGaps(area);
-        expect(gaps.above).toBeGreaterThan(0);
+        expect(gaps.aboveScreen).toBeGreaterThanOrEqual(1);
         expect(gaps.below).toBeGreaterThan(0);
         await compareHeritageSpacing(area, 4, mode, testInfo);
         const layouts = [
@@ -2642,10 +2664,10 @@ for (const width of [1280, 411, 390, 320]) {
               '.branch-roads:has(.branch-plaza) .branch-road-row:only-child > [data-road-role="road"]:only-child',
           );
           const expectedReduction = (await compact.count())
-            ? 33
+            ? 43
             : (await singleTier.count())
-              ? 28
-              : 20;
+              ? 38
+              : 30;
           expect(before.height - after.height).toBeCloseTo(
             expectedReduction,
             0,
@@ -3014,6 +3036,10 @@ for (const width of [1280, 411, 390, 320]) {
         .poll(() => outsideWall(page, '.facility-marker'))
         .toEqual([]);
       await expect.poll(() => outsideWall(page, '.heritage-slot')).toEqual([]);
+      for (const area of await page
+        .locator('.kingdom-area:has(.heritage-slot)')
+        .all())
+        expect((await heritageArtGaps(area)).above).toBeGreaterThan(0);
       await expect
         .poll(() => outsideWall(page, '.branch-road-node'))
         .toEqual([]);
@@ -3049,7 +3075,7 @@ for (const width of [1280, 411, 390, 320]) {
           throw new Error('왕궁이 HTML 요소가 아닙니다.');
         return node.offsetTop;
       });
-      expect(emptyPalaceOffset).toBe(25);
+      expect(emptyPalaceOffset).toBe(20);
 
       if (!touch) {
         const previousSpacing = await page.addStyleTag({
@@ -3063,8 +3089,8 @@ for (const width of [1280, 411, 390, 320]) {
         await previousSpacing.evaluate((node) => {
           node.parentNode?.removeChild(node);
         });
-        expect(previous.above - gaps.above).toBeGreaterThanOrEqual(20);
-        expect(previous.above - gaps.above).toBeLessThanOrEqual(24);
+        expect(previous.above - gaps.above).toBeGreaterThanOrEqual(30);
+        expect(previous.above - gaps.above).toBeLessThanOrEqual(34);
         expect(previous.below - gaps.below).toBeGreaterThanOrEqual(4);
         expect(previous.below - gaps.below).toBeLessThanOrEqual(8);
       }
@@ -3126,6 +3152,7 @@ for (const width of [1280, 411, 390, 320]) {
         await expect
           .poll(() => outsideWall(page, '.heritage-slot'))
           .toEqual([]);
+        expect((await heritageArtGaps(area)).above).toBeGreaterThan(0);
         const layout = await measure();
         await test.info().attach(label, {
           body: JSON.stringify(layout),

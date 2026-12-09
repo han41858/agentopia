@@ -294,7 +294,7 @@
 .kingdom-area:has(.heritage-slot) {
   /* Flatten the arch so the outer monuments still clear the wall. */
   --kingdom-arch-depth: 56;
-  padding-top: 38px;
+  padding-top: 28px;
   padding-inline: var(--heritage-courtyard-padding-inline, 24px);
 }
 .heritage-arc {
