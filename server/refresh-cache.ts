@@ -1,16 +1,26 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
+import type { PullLinks } from './model.ts';
 import type { QueryResponse } from './github-query.ts';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 export const maxCacheBytes = 256 * 1024;
 const maxDecoded = 1024 * 1024;
+const signingKey = randomBytes(32);
 const lifetime = 2 * 60 * 60_000;
 type Entries = Record<string, QueryResponse>;
+type PullActivityCache = {
+  revision: string;
+  checkedAt: number;
+  links: [number, PullLinks][];
+  reopened: number[];
+};
 type Session = {
+  previousActivity?: PullActivityCache;
+  nextActivity?: PullActivityCache;
   previous: Entries;
   next: Entries;
   pending: Map<string, Promise<QueryResponse>>;
@@ -45,14 +55,12 @@ export async function withRefreshCache<T>(
   ticket: string,
   load: () => Promise<T>,
 ) {
-  const secret = process.env.AGENTOPIA_REFRESH_CACHE_KEY;
-  if (!secret || Buffer.byteLength(secret) < 32)
-    return { result: await load() };
   const sign = (payload: string) =>
-    createHmac('sha256', secret)
+    createHmac('sha256', signingKey)
       .update(JSON.stringify(['v1', repo, token, payload]))
       .digest();
   let previous: Entries = {};
+  let previousActivity: PullActivityCache | undefined;
   if (ticket && ticket.length <= maxCacheBytes) {
     const [signature, payload] = ticket.split('.');
     if (signature?.length === 43 && payload) {
@@ -62,18 +70,33 @@ export async function withRefreshCache<T>(
           maxOutputLength: maxDecoded,
         });
         const saved = JSON.parse(raw.toString());
-        if (Date.now() - saved.at < lifetime) previous = saved.entries;
+        if (Date.now() - saved.at < lifetime) {
+          previous = saved.entries;
+          previousActivity = saved.activity;
+        }
       }
     }
   }
-  const session: Session = { previous, next: {}, pending: new Map() };
+  const session: Session = {
+    previous,
+    previousActivity,
+    next: {},
+    pending: new Map(),
+  };
   const result = await refreshCache.run(session, load);
   if (session.denied) throw session.denied;
-  const raw = JSON.stringify({ at: Date.now(), entries: session.next });
-  if (Buffer.byteLength(raw) > maxDecoded || !Object.keys(session.next).length)
-    return { result };
-  const payload = (await compress(raw)).toString('base64url');
-  if (payload.length + 44 > maxCacheBytes) return { result };
+  if (!Object.keys(session.next).length) return { result };
+  const at = Date.now();
+  async function encode(activity?: PullActivityCache) {
+    const raw = JSON.stringify({ at, entries: session.next, activity });
+    if (Buffer.byteLength(raw) > maxDecoded) return;
+    const payload = (await compress(raw)).toString('base64url');
+    if (payload.length + 44 <= maxCacheBytes) return payload;
+  }
+  let payload = await encode(session.nextActivity);
+  // Keep REST revalidation available for reports with large review details.
+  if (!payload && session.nextActivity) payload = await encode();
+  if (!payload) return { result };
   return {
     result,
     refreshTicket: sign(payload).toString('base64url') + '.' + payload,

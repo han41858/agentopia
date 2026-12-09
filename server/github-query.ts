@@ -4,6 +4,7 @@ import {
   recordRefreshResponse,
 } from './github-debug.ts';
 import { reportCachePath, refreshCache } from './refresh-cache.ts';
+import { compactReportBody } from './report-fields.ts';
 import { createHash } from 'node:crypto';
 
 export type QueryResponse = {
@@ -165,8 +166,9 @@ export async function githubGet(
           throw error;
         }
       }
+      const body = missing ? null : await response.json();
       result = {
-        body: missing ? null : await response.json(),
+        body: session && resource ? compactReportBody(resource, body) : body,
         etag: missing ? null : response.headers.get('etag'),
         next: /rel="next"/.test(response.headers.get('link') ?? ''),
         link: response.headers.get('link'),

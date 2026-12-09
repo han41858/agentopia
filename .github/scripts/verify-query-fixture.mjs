@@ -6,8 +6,6 @@ const { githubResponse } = await import(
 const current = process.argv[2] === 'after';
 const slug = 'example/large',
   web = 'https://github.com/' + slug;
-process.env.AGENTOPIA_REFRESH_CACHE_KEY =
-  'fixture-only-long-enough-for-signatures';
 const stamp = '2026-11-25T00:00:00Z';
 const issues = Array.from({ length: 50 }, (_, i) => ({
   number: i + 1,
@@ -145,7 +143,11 @@ async function phase(name, params) {
       manual_partial: 6,
     };
     assert.ok(calls <= requestLimits[name], `${name}: ${calls} requests`);
-    if (name === 'automatic') assert.ok(validated >= 3);
+    if (name === 'automatic') {
+      // This fixture has no issue comments to revalidate.
+      assert.equal(calls, 1);
+      assert.equal(validated, 1);
+    }
   }
   console.log(name, {
     requests: calls,
