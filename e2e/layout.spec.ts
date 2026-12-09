@@ -119,9 +119,15 @@ function outsideWall(page: Page, selector: string) {
       if (!shape || !matrix) throw new Error('성벽 도형을 찾지 못했습니다.');
       for (const node of area.querySelectorAll(selector)) {
         const box = node.getBoundingClientRect();
+        const corner =
+          (parseFloat(
+            getComputedStyle(node).getPropertyValue('--heritage-slot-corner'),
+          ) || 0) / matrix.a;
         const corners = [
-          [box.left, box.top],
-          [box.right, box.top],
+          [box.left + corner, box.top],
+          [box.right - corner, box.top],
+          [box.left, box.top + corner],
+          [box.right, box.top + corner],
           [box.left, box.bottom],
           [box.right, box.bottom],
         ];
@@ -321,6 +327,24 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
     const heritagePaintInsets: { left: number; right: number }[] = [];
     for (const art of heritage) {
       const { columns, rect } = paintedColumns(art);
+      const slot = art.closest('.heritage-slot')!;
+      const slotBox = slot.getBoundingClientRect();
+      const corner =
+        parseFloat(
+          getComputedStyle(slot).getPropertyValue('--heritage-slot-corner'),
+        ) * matrix.d;
+      if (
+        columns.some((column) => {
+          if (!column) return false;
+          const side = Math.min(
+            column.x - slotBox.left,
+            slotBox.right - column.x,
+          );
+          return side + column.top - slotBox.top < corner - 0.5;
+        })
+      ) {
+        throw new Error('유산 버튼 모서리가 그림의 보이는 부분을 가립니다.');
+      }
       const first = columns.findIndex(Boolean);
       if (first < 0) throw new Error('유산 그림의 보이는 영역이 없습니다.');
       let last = columns.length - 1;
@@ -485,16 +509,27 @@ function courtyardLayout(area: Locator) {
         const palace = element.matches('.kingdom');
         const bridge = element.matches('.branch-bridge');
         // 왕궁 버튼 위쪽에는 투명한 그림 여백이 있어 실제 그림과 이름을 따로 검사합니다.
-        const inside = [rect.left, rect.right].every((x) =>
-          [rect.top, rect.bottom].every((y) => {
-            const point = new DOMPoint(x, y).matrixTransform(inverse);
-            return [-3.01, 3.01].every((dx) =>
-              [-3.01, 3.01].every((dy) =>
-                shape.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
-              ),
-            );
-          }),
-        );
+        const corner =
+          (parseFloat(
+            getComputedStyle(element).getPropertyValue(
+              '--heritage-slot-corner',
+            ),
+          ) || 0) / inverse.a;
+        const inside = [
+          [rect.left + corner, rect.top],
+          [rect.right - corner, rect.top],
+          [rect.left, rect.top + corner],
+          [rect.right, rect.top + corner],
+          [rect.left, rect.bottom],
+          [rect.right, rect.bottom],
+        ].every(([x, y]) => {
+          const point = new DOMPoint(x, y).matrixTransform(inverse);
+          return [-3.01, 3.01].every((dx) =>
+            [-3.01, 3.01].every((dy) =>
+              shape.isPointInFill(new DOMPoint(point.x + dx, point.y + dy)),
+            ),
+          );
+        });
         if (!inside && !palace)
           outside.push(element.getAttribute('aria-label') ?? element.className);
         return {
@@ -2350,7 +2385,7 @@ for (const width of [1280, 411, 390, 320]) {
         counts = [20_001, 20_001, 100_001, 45_001];
         await load([5, 5, 5, 5]);
         const maximum = await measure();
-        await expect(area).toHaveCSS('padding-top', '37px');
+        await expect(area).toHaveCSS('padding-top', '28px');
         const gaps = await heritageArtGaps(area);
         expect(gaps.aboveScreen).toBeGreaterThanOrEqual(1);
         expect(gaps.below).toBeGreaterThan(0);
@@ -2650,10 +2685,10 @@ for (const width of [1280, 411, 390, 320]) {
               '.branch-roads:has(.branch-plaza) .branch-road-row:only-child > [data-road-role="road"]:only-child',
           );
           const expectedReduction = (await compact.count())
-            ? 34
+            ? 43
             : (await singleTier.count())
-              ? 29
-              : 21;
+              ? 38
+              : 30;
           expect(before.height - after.height).toBeCloseTo(
             expectedReduction,
             0,
@@ -3071,8 +3106,8 @@ for (const width of [1280, 411, 390, 320]) {
         await previousSpacing.evaluate((node) => {
           node.parentNode?.removeChild(node);
         });
-        expect(previous.above - gaps.above).toBeGreaterThanOrEqual(21);
-        expect(previous.above - gaps.above).toBeLessThanOrEqual(25);
+        expect(previous.above - gaps.above).toBeGreaterThanOrEqual(30);
+        expect(previous.above - gaps.above).toBeLessThanOrEqual(34);
         expect(previous.below - gaps.below).toBeGreaterThanOrEqual(4);
         expect(previous.below - gaps.below).toBeLessThanOrEqual(8);
       }

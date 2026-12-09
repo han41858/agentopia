@@ -294,7 +294,7 @@
 .kingdom-area:has(.heritage-slot) {
   /* Flatten the arch so the outer monuments still clear the wall. */
   --kingdom-arch-depth: 56;
-  padding-top: 37px;
+  padding-top: 28px;
   padding-inline: var(--heritage-courtyard-padding-inline, 24px);
 }
 .heritage-arc {
@@ -336,6 +336,8 @@
   box-sizing: border-box;
   /* Size the hit area from the growth tier, not the displayed art. */
   --heritage-slot-bottom-padding: 2px;
+  /* Keep the central hit area and trim only the upper corners. */
+  --heritage-slot-corner: 18px;
   --heritage-slot-width: max(var(--map-hit-size), var(--heritage-art-size));
   --heritage-slot-height: max(
     var(--map-hit-size),
@@ -344,12 +346,22 @@
   width: var(--heritage-slot-width);
   height: var(--heritage-slot-height);
   padding: 0 0 var(--heritage-slot-bottom-padding);
+  clip-path: polygon(
+    var(--heritage-slot-corner) 0,
+    calc(100% - var(--heritage-slot-corner)) 0,
+    100% var(--heritage-slot-corner),
+    100% 100%,
+    0 100%,
+    0 var(--heritage-slot-corner)
+  );
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: #e4dbad;
 }
 .heritage-slot:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .heritage-building {
