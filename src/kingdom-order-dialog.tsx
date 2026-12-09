@@ -331,7 +331,11 @@ export function KingdomOrderDialog({
             <KingdomOrderName
               name={region.name}
               active={
-                !dragging && [hovered, focused].includes(region.slug) && !tapped
+                !dragging &&
+                !tapped &&
+                (nameMode === 'tooltip'
+                  ? (hovered ?? focused) === region.slug
+                  : hovered === region.slug || focused === region.slug)
               }
               mode={nameMode}
               tapped={!dragging && tapped === region.slug}

@@ -895,7 +895,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
 }
 
 const longKingdom = 'angular-internationalization-reference-ko';
-const otherLongKingdom = 'angular-internationalization-reference-en';
+const otherLongKingdom =
+  'angular-internationalization-reference-documentation-and-translation-guides-en';
 
 for (const mode of ['world', 'simple'] as const) {
   test(`긴 왕국 이름은 실제 너비에 맞춰 앞뒤를 표시한다 (${mode})`, async ({
@@ -921,7 +922,16 @@ for (const mode of ['world', 'simple'] as const) {
 
     await card.hover();
     await expect(marquee).toHaveText(longKingdom);
-    await expect(marquee).toHaveCSS('animation-name', 'kingdom-name-pan');
+    expect(
+      await marquee.evaluate((element) => {
+        const effect = element.getAnimations()[0].effect as KeyframeEffect;
+        const frames = effect.getKeyframes();
+        return (
+          effect.getTiming().delay === 0 &&
+          frames[0].transform !== frames[1].transform
+        );
+      }),
+    ).toBe(true);
     await expect(card.locator('[title]')).toHaveCount(0);
     await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
     await expect
@@ -981,16 +991,44 @@ test.describe('긴 왕국 이름 터치', () => {
     page,
     context,
   }) => {
-    await openWorld(page, [`owner/${longKingdom}`, alpha]);
+    await openWorld(page, [
+      `owner/${longKingdom}`,
+      alpha,
+      `owner/${otherLongKingdom}`,
+    ]);
     await page.getByRole('button', { name: '상단 도구 열기' }).tap();
     await page.getByRole('button', { name: '왕국 순서 조정' }).tap();
     const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
-    const card = dialog.getByRole('button', { name: `${longKingdom}, 1/2` });
+    const card = dialog.getByRole('button', { name: `${longKingdom}, 1/3` });
     const name = card.locator('.kingdom-order-name');
     const tooltip = dialog.locator('.kingdom-name-tooltip');
     await name.tap();
     await expect(tooltip).toHaveText(longKingdom);
     await expect(dialog.locator('[data-marquee]')).toHaveCount(0);
+    await expect(name).toHaveCSS('white-space', 'nowrap');
+    const other = dialog.getByRole('button', {
+      name: `${otherLongKingdom}, 3/3`,
+    });
+    const firstTooltip = (await tooltip.boundingBox())!;
+    await other.locator('.kingdom-order-name').tap();
+    await expect(tooltip).toHaveText(otherLongKingdom);
+    await expect(tooltip).toHaveCSS(
+      'color',
+      await other.evaluate((element) => getComputedStyle(element).color),
+    );
+    expect(
+      await tooltip.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        return text.getClientRects().length;
+      }),
+    ).toBeGreaterThan(1);
+    const nextTooltip = (await tooltip.boundingBox())!;
+    const panel = (await dialog.boundingBox())!;
+    expect(nextTooltip.x).toBeGreaterThan(firstTooltip.x);
+    expect(nextTooltip.x + nextTooltip.width).toBeLessThanOrEqual(
+      panel.x + panel.width,
+    );
     await dialog.getByRole('heading').tap();
     await expect(tooltip).toHaveCount(0);
 
@@ -1011,6 +1049,6 @@ test.describe('긴 왕국 이름 터치', () => {
     });
     await expect(dialog.locator('.kingdom-name-drag-label')).toHaveCount(0);
     await expect(tooltip).toHaveCount(0);
-    await expect(card).toHaveAccessibleName(`${longKingdom}, 1/2`);
+    await expect(card).toHaveAccessibleName(`${longKingdom}, 1/3`);
   });
 });

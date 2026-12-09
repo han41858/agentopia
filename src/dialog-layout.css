@@ -485,15 +485,6 @@
 
 .kingdom-name-measure[data-marquee] {
   visibility: visible;
-  animation: kingdom-name-pan var(--name-duration)
-    linear(0 var(--name-stop), 1 calc(100% - var(--name-stop))) 0.5s infinite
-    alternate;
-}
-
-@keyframes kingdom-name-pan {
-  to {
-    transform: translateX(var(--name-travel));
-  }
 }
 
 .kingdom-name-tooltip-host {
@@ -518,7 +509,9 @@
 }
 
 .kingdom-name-tooltip {
-  bottom: 8px;
+  box-sizing: border-box;
+  max-width: min(320px, 100%);
+  translate: none;
 }
 
 .kingdom-name-drag-label {

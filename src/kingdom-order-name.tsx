@@ -1,12 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 
 function middleEllipsis(name: string, fits: (candidate: string) => boolean) {
-  const characters = Array.from(
-    new Intl.Segmenter().segment(name),
-    ({ segment }) => segment,
-  );
+  const characters =
+    typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter().segment(name), ({ segment }) => segment)
+      : Array.from(name);
   let result = '…';
   let low = 2;
   let high = characters.length - 1;
@@ -41,6 +40,7 @@ export function KingdomOrderName({
   const viewport = useRef<HTMLSpanElement>(null);
   const full = useRef<HTMLSpanElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
+  const tooltipRef = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState({ text: name, overflow: 0 });
 
   useLayoutEffect(() => {
@@ -75,7 +75,60 @@ export function KingdomOrderName({
   const marquee = fit.overflow > 0 && active && mode === 'animate';
   const tooltip =
     fit.overflow > 0 && (tapped || (active && mode === 'tooltip'));
-  const duration = fit.overflow / 30 + 1;
+  useLayoutEffect(() => {
+    if (!marquee) return;
+    const travel = fit.overflow / 30;
+    const duration = 2 * travel + 2;
+    const start = 'translateX(0px)';
+    const end = `translateX(-${fit.overflow}px)`;
+    // Move on the first frame, then hold for one second at each end.
+    const animation = full.current!.animate(
+      [
+        { transform: start, offset: 0 },
+        { transform: end, offset: travel / duration },
+        { transform: end, offset: (travel + 1) / duration },
+        { transform: start, offset: (2 * travel + 1) / duration },
+        { transform: start, offset: 1 },
+      ],
+      { duration: duration * 1000, iterations: Infinity },
+    );
+    return () => animation.cancel();
+  }, [fit.overflow, marquee]);
+
+  useLayoutEffect(() => {
+    const label = tooltipRef.current;
+    const anchor = viewport.current;
+    const card = anchor?.closest<HTMLButtonElement>('.kingdom-order-card');
+    const body = tooltipHost?.closest<HTMLElement>('.dialog-body');
+    if (!label || !anchor || !card || !body || !tooltipHost) return;
+
+    function position() {
+      const host = tooltipHost!.getBoundingClientRect();
+      const target = card!.getBoundingClientRect();
+      const bounds = body!.getBoundingClientRect();
+      const width = label!.offsetWidth;
+      const height = label!.offsetHeight;
+      const center = target.left + target.width / 2 - host.left;
+      const left = Math.max(
+        0,
+        Math.min(center - width / 2, host.width - width),
+      );
+      const above = target.top - height - 6;
+      label!.style.left = `${left}px`;
+      label!.style.top = `${(above >= bounds.top ? above : target.bottom + 6) - host.top}px`;
+      label!.style.color = getComputedStyle(anchor!).color;
+    }
+
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(tooltipHost);
+    observer.observe(label);
+    body.addEventListener('scroll', position, true);
+    return () => {
+      observer.disconnect();
+      body.removeEventListener('scroll', position, true);
+    };
+  }, [name, tooltip, tooltipHost]);
   return (
     <span className="kingdom-order-name" ref={viewport} aria-hidden="true">
       <span className="kingdom-name-static">{fit.text}</span>
@@ -84,22 +137,15 @@ export function KingdomOrderName({
         ref={full}
         className="kingdom-name-measure"
         data-marquee={marquee || undefined}
-        style={
-          marquee
-            ? ({
-                '--name-travel': `-${fit.overflow}px`,
-                '--name-duration': `${duration}s`,
-                '--name-stop': `${50 / duration}%`,
-              } as CSSProperties)
-            : undefined
-        }
       >
         {name}
       </span>
       {tooltip &&
         tooltipHost &&
         createPortal(
-          <span className="kingdom-name-tooltip">{name}</span>,
+          <span className="kingdom-name-tooltip" ref={tooltipRef}>
+            {name}
+          </span>,
           tooltipHost,
         )}
     </span>
