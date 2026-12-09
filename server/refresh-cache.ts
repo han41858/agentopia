@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import type { PullLinks } from './model.ts';
@@ -9,7 +9,6 @@ const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 export const maxCacheBytes = 256 * 1024;
 const maxDecoded = 1024 * 1024;
-const signingKey = randomBytes(32);
 const lifetime = 2 * 60 * 60_000;
 type Entries = Record<string, QueryResponse>;
 type PullActivityCache = {
@@ -55,9 +54,15 @@ export async function withRefreshCache<T>(
   ticket: string,
   load: () => Promise<T>,
 ) {
+  // The key derives from the token so that any server instance accepts the
+  // ticket. Authenticated reports are never shared between credentials, so a
+  // ticket can only shape the report of the token holder who sent it.
+  const signingKey = createHmac('sha256', 'agentopia-refresh-ticket')
+    .update(token)
+    .digest();
   const sign = (payload: string) =>
     createHmac('sha256', signingKey)
-      .update(JSON.stringify(['v1', repo, token, payload]))
+      .update(JSON.stringify(['v2', repo, payload]))
       .digest();
   let previous: Entries = {};
   let previousActivity: PullActivityCache | undefined;

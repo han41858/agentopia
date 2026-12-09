@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { githubResponse } from './github.ts';
 import { measureRefresh } from './github-debug.ts';
 
-test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
+test('authenticated reports revalidate lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
   t.mock.method(Date, 'now', () => now);
   const repo = 'example/large';
@@ -165,7 +165,9 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(warm.status, 200);
   assert.deepEqual(calls.map((call) => call.path).sort(), [
     '/actions/runs',
+    '/issues',
     '/issues/comments',
+    '/pulls',
   ]);
   assert.ok(calls.every((c) => c.status === 304));
   assert.equal(warm.usage.consumed, 0);
@@ -221,7 +223,9 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   const many = await refresh();
   assert.equal(calls.filter((c) => c.path === '/pulls').length, 2);
   const unchangedMany = await refresh(many.data.refreshTicket);
-  assert.equal(calls.filter((c) => c.path === '/pulls').length, 0);
+  // The main list is revalidated every round; the open-pull supplement
+  // keeps its TTL.
+  assert.equal(calls.filter((c) => c.path === '/pulls').length, 1);
   now += 61_000;
   await refresh(unchangedMany.data.refreshTicket);
   assert.equal(calls.filter((c) => c.path === '/pulls').length, 2);
@@ -230,4 +234,97 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(revoked.status, 403);
   assert.equal(revoked.data.quests, undefined);
   assert.equal(revoked.data.refreshTicket, undefined);
+});
+
+test('responses of a busy repository still fit in the refresh ticket', async (t) => {
+  const repo = 'example/busy';
+  const base = 'https://github.com/' + repo;
+  // GitHub returns far more than the report reads. The padding stands in
+  // for those fields and cannot be compressed away.
+  let seed = 1;
+  const padding = (length: number) =>
+    Array.from({ length }, () =>
+      ((seed = (seed * 1103515245 + 12345) % 2147483648) % 36).toString(36),
+    ).join('');
+  const issues = Array.from({ length: 50 }, (_, i) => ({
+    number: i + 1,
+    title: 'Issue ' + i,
+    html_url: `${base}/issues/${i + 1}`,
+    state: 'closed',
+    comments: 1,
+    labels: [{ name: 'ai:develop', description: padding(200) }],
+    body: padding(5_000),
+  }));
+  const pulls = Array.from({ length: 49 }, (_, i) => ({
+    number: 100 + i,
+    title: 'Pull ' + i,
+    html_url: `${base}/pull/${100 + i}`,
+    state: 'closed',
+    draft: false,
+    body: 'Closes #' + (i + 1),
+    head: { ref: 'topic-' + i, sha: 'a'.repeat(40), repo: { full_name: repo } },
+    updated_at: '2026-11-01T00:00:00Z',
+    _links: padding(15_000),
+  }));
+  const runs = Array.from({ length: 100 }, (_, i) => ({
+    id: 1_000 + i,
+    run_attempt: 1,
+    name: 'CI',
+    display_title: 'Run ' + i,
+    path: '.github/workflows/ci.yml',
+    event: 'push',
+    html_url: `${base}/actions/runs/${1_000 + i}`,
+    status: 'completed',
+    conclusion: 'success',
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    head_branch: 'main',
+    head_sha: 'b'.repeat(40),
+    pull_requests: [],
+    repository: padding(12_000),
+  }));
+  const comments = Array.from({ length: 100 }, (_, i) => ({
+    issue_url: `https://api.github.com/repos/${repo}/issues/${(i % 50) + 1}`,
+    html_url: `${base}/issues/${(i % 50) + 1}#issuecomment-${i}`,
+    user: { login: 'reader' },
+    body: padding(6_000),
+    updated_at: '2026-11-01T00:00:00Z',
+  }));
+  const bodies: Record<string, unknown> = {
+    '/issues': issues,
+    '/pulls': pulls,
+    '/actions/runs': { workflow_runs: runs },
+    '/issues/comments': comments,
+  };
+  const statuses: number[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init: RequestInit) => {
+      const path = new URL(input).pathname.replace('/repos/' + repo, '');
+      if (path === '/graphql')
+        return Response.json({ data: { repository: null } });
+      const revalidated =
+        new Headers(init.headers).get('if-none-match') === '"1"';
+      statuses.push(revalidated ? 304 : 200);
+      if (revalidated) return new Response(null, { status: 304 });
+      if (!(path in bodies)) throw Error(path);
+      return Response.json(bodies[path], { headers: { etag: '"1"' } });
+    },
+  );
+  const url = new URL(
+    `https://app.test/api/github?repo=${repo}&history=cached&measure=refresh`,
+  );
+  const cold = JSON.parse(
+    (await githubResponse(url, 'GET', 'Bearer fixture', '')).body,
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(bodies)) > 2 * 1024 * 1024);
+  assert.ok(cold.refreshTicket);
+  statuses.length = 0;
+  const warm = JSON.parse(
+    (await githubResponse(url, 'POST', 'Bearer fixture', cold.refreshTicket))
+      .body,
+  );
+  assert.deepEqual(statuses, [304, 304, 304, 304]);
+  assert.deepEqual(warm.quests, cold.quests);
 });

@@ -184,12 +184,9 @@ export async function getReport(
         .sort((a, b) => b.published_at!.localeCompare(a.published_at!))[0]
         ?.tag_name,
   );
-  const listTtl = token ? 60_000 : 0;
   const current = Promise.all([
     get<Issue[]>(
       `/issues${recent}&state=all&sort=updated&direction=desc`,
-      undefined,
-      listTtl,
     ).catch((error) => {
       if (!(error instanceof GitHubError) || error.status !== 410) throw error;
       warnings.add('이슈 비활성화');
@@ -197,11 +194,7 @@ export async function getReport(
     }),
     optional(
       'PR',
-      get<Pull[]>(
-        `/pulls${recent}&state=all&sort=updated&direction=desc`,
-        undefined,
-        listTtl,
-      ),
+      get<Pull[]>(`/pulls${recent}&state=all&sort=updated&direction=desc`),
       [],
     ),
     optional(
