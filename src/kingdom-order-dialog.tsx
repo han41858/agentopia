@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Region } from '../server/model.ts';
 import { Dialog } from './dialog.tsx';
+import { KingdomOrderName } from './kingdom-order-name.tsx';
 import { kingdomTheme } from './map-markers.tsx';
 import { WorldArt } from './world-art.tsx';
 
@@ -17,6 +18,7 @@ type Gesture = {
   y: number;
   started: number;
   before: Region[];
+  nameTap: boolean;
 };
 
 function move(regions: Region[], from: number, to: number) {
@@ -44,6 +46,13 @@ export function KingdomOrderDialog({
 }) {
   const [draft, setDraft] = useState(regions);
   const [dragging, setDragging] = useState<string>();
+  const [hovered, setHovered] = useState<string>();
+  const [focused, setFocused] = useState<string>();
+  const [tapped, setTapped] = useState<string>();
+  const [tooltipHost, setTooltipHost] = useState<HTMLDivElement | null>(null);
+  const [nameMode, setNameMode] = useState<'animate' | 'tooltip' | 'hidden'>(
+    'hidden',
+  );
   const [announcement, setAnnouncement] = useState('');
   const strip = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
@@ -56,6 +65,32 @@ export function KingdomOrderDialog({
   );
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  useEffect(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const updateMode = () =>
+      setNameMode(
+        document.hidden ? 'hidden' : reduced.matches ? 'tooltip' : 'animate',
+      );
+    updateMode();
+    reduced.addEventListener('change', updateMode);
+    document.addEventListener('visibilitychange', updateMode);
+    return () => {
+      reduced.removeEventListener('change', updateMode);
+      document.removeEventListener('visibilitychange', updateMode);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!tapped) return;
+    const dismiss = () => setTapped(undefined);
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', dismiss, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', dismiss, true);
+    };
+  }, [tapped]);
 
   useLayoutEffect(() => {
     const list = strip.current;
@@ -97,6 +132,7 @@ export function KingdomOrderDialog({
     if (!active || !list) return;
     if (active.mode === 'pending' && now - active.started >= 240) {
       active.mode = 'drag';
+      setTapped(undefined);
       setDragging(active.slug);
     }
     if (active.mode === 'drag') {
@@ -146,6 +182,11 @@ export function KingdomOrderDialog({
     if (!list || !event.isPrimary || event.button !== 0 || gesture.current)
       return;
     const touch = event.pointerType === 'touch';
+    if (touch) {
+      setHovered(undefined);
+      setFocused(undefined);
+    }
+    setTapped(undefined);
     gesture.current = {
       id: event.pointerId,
       slug,
@@ -158,6 +199,10 @@ export function KingdomOrderDialog({
       y: event.clientY,
       started: performance.now(),
       before: draft,
+      nameTap:
+        touch &&
+        event.target instanceof Element &&
+        Boolean(event.target.closest('.kingdom-order-name')),
     };
     list.setPointerCapture(event.pointerId);
     if (!touch) setDragging(slug);
@@ -170,8 +215,11 @@ export function KingdomOrderDialog({
     active.x = event.clientX;
     active.y = event.clientY;
     const delta = active.x - active.startX;
-    if (active.mode === 'pending' && Math.abs(delta) >= 8)
-      active.mode = 'scroll';
+    if (active.mode === 'pending') {
+      if (Math.abs(delta) >= 8) active.mode = 'scroll';
+      if (active.mode === 'scroll' || Math.abs(active.y - active.startY) >= 8)
+        active.nameTap = false;
+    }
     if (active.mode === 'scroll')
       event.currentTarget.scrollLeft = active.scrollStart - delta;
   }
@@ -182,6 +230,29 @@ export function KingdomOrderDialog({
     gesture.current = null;
     cancelAnimationFrame(frame.current);
     setDragging(undefined);
+    if (!cancelled) {
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const card = target?.closest<HTMLButtonElement>('button[data-kingdom]');
+      if (
+        event.pointerType !== 'touch' &&
+        matchMedia('(any-hover: hover)').matches
+      )
+        setHovered(
+          card && strip.current?.contains(card)
+            ? card.dataset.kingdom
+            : undefined,
+        );
+      if (
+        active.mode === 'pending' &&
+        active.nameTap &&
+        performance.now() - active.started < 240 &&
+        target?.closest('.kingdom-order-name') &&
+        card?.dataset.kingdom === active.slug
+      )
+        setTapped(active.slug);
+    } else {
+      setHovered(undefined);
+    }
     if (cancelled && active.mode === 'drag') setDraft(active.before);
   }
 
@@ -198,6 +269,7 @@ export function KingdomOrderDialog({
         role="group"
         ref={strip}
         onPointerMove={update}
+        onScroll={() => setTapped(undefined)}
         onPointerUp={(event) => end(event)}
         onPointerCancel={(event) => end(event, true)}
         onLostPointerCapture={(event) => end(event, true)}
@@ -212,8 +284,31 @@ export function KingdomOrderDialog({
             data-dragging={dragging === region.slug || undefined}
             aria-label={`${region.name}, ${index + 1}/${draft.length}`}
             aria-keyshortcuts="ArrowLeft ArrowRight"
+            onPointerEnter={(event) => {
+              if (
+                !gesture.current &&
+                event.pointerType !== 'touch' &&
+                matchMedia('(any-hover: hover)').matches
+              )
+                setHovered(region.slug);
+            }}
+            onPointerLeave={() =>
+              setHovered((current) =>
+                current === region.slug ? undefined : current,
+              )
+            }
+            onFocus={(event) => {
+              if (event.currentTarget.matches(':focus-visible'))
+                setFocused(region.slug);
+            }}
+            onBlur={() =>
+              setFocused((current) =>
+                current === region.slug ? undefined : current,
+              )
+            }
             onPointerDown={(event) => start(event, region.slug)}
             onKeyDown={(event) => {
+              if (!gesture.current) setFocused(region.slug);
               if (
                 gesture.current ||
                 !['ArrowLeft', 'ArrowRight'].includes(event.key)
@@ -233,10 +328,23 @@ export function KingdomOrderDialog({
             }}
           >
             <WorldArt sprite="palace" size={52} />
-            <span title={region.name}>{region.name}</span>
+            <KingdomOrderName
+              name={region.name}
+              active={
+                !dragging && [hovered, focused].includes(region.slug) && !tapped
+              }
+              mode={nameMode}
+              tapped={!dragging && tapped === region.slug}
+              tooltipHost={tooltipHost}
+            />
           </button>
         ))}
       </div>
+      <div
+        ref={setTooltipHost}
+        className="kingdom-name-tooltip-host"
+        aria-hidden="true"
+      />
       {draggedRegion && (
         <div className="kingdom-order-drag-layer" aria-hidden="true">
           <div
@@ -252,7 +360,9 @@ export function KingdomOrderDialog({
             }}
           >
             <WorldArt sprite="palace" size={52} />
-            <span>{draggedRegion.name}</span>
+            <span className="kingdom-name-drag-label">
+              {draggedRegion.name}
+            </span>
           </div>
         </div>
       )}
