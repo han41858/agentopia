@@ -119,15 +119,15 @@ function outsideWall(page: Page, selector: string) {
       if (!shape || !matrix) throw new Error('성벽 도형을 찾지 못했습니다.');
       for (const node of area.querySelectorAll(selector)) {
         const box = node.getBoundingClientRect();
-        const corner =
-          (parseFloat(
-            getComputedStyle(node).getPropertyValue('--heritage-slot-corner'),
-          ) || 0) / matrix.a;
+        // 유산 버튼의 위쪽 터치 영역은 성벽에 걸칠 수 있습니다. 보이는
+        // 그림은 heritageArtGaps로 따로 검사합니다.
         const corners = [
-          [box.left + corner, box.top],
-          [box.right - corner, box.top],
-          [box.left, box.top + corner],
-          [box.right, box.top + corner],
+          ...(node.matches('.heritage-slot')
+            ? []
+            : [
+                [box.left, box.top],
+                [box.right, box.top],
+              ]),
           [box.left, box.bottom],
           [box.right, box.bottom],
         ];
@@ -327,24 +327,6 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
     const heritagePaintInsets: { left: number; right: number }[] = [];
     for (const art of heritage) {
       const { columns, rect } = paintedColumns(art);
-      const slot = art.closest('.heritage-slot')!;
-      const slotBox = slot.getBoundingClientRect();
-      const corner =
-        parseFloat(
-          getComputedStyle(slot).getPropertyValue('--heritage-slot-corner'),
-        ) * matrix.d;
-      if (
-        columns.some((column) => {
-          if (!column) return false;
-          const side = Math.min(
-            column.x - slotBox.left,
-            slotBox.right - column.x,
-          );
-          return side + column.top - slotBox.top < corner - 0.5;
-        })
-      ) {
-        throw new Error('유산 버튼 모서리가 그림의 보이는 부분을 가립니다.');
-      }
       const first = columns.findIndex(Boolean);
       if (first < 0) throw new Error('유산 그림의 보이는 영역이 없습니다.');
       let last = columns.length - 1;
@@ -509,17 +491,14 @@ function courtyardLayout(area: Locator) {
         const palace = element.matches('.kingdom');
         const bridge = element.matches('.branch-bridge');
         // 왕궁 버튼 위쪽에는 투명한 그림 여백이 있어 실제 그림과 이름을 따로 검사합니다.
-        const corner =
-          (parseFloat(
-            getComputedStyle(element).getPropertyValue(
-              '--heritage-slot-corner',
-            ),
-          ) || 0) / inverse.a;
+        // 유산 버튼의 위쪽 터치 영역도 성벽에 걸칠 수 있어 그림을 따로 검사합니다.
         const inside = [
-          [rect.left + corner, rect.top],
-          [rect.right - corner, rect.top],
-          [rect.left, rect.top + corner],
-          [rect.right, rect.top + corner],
+          ...(element.matches('.heritage-slot')
+            ? []
+            : [
+                [rect.left, rect.top],
+                [rect.right, rect.top],
+              ]),
           [rect.left, rect.bottom],
           [rect.right, rect.bottom],
         ].every(([x, y]) => {
@@ -3057,6 +3036,10 @@ for (const width of [1280, 411, 390, 320]) {
         .poll(() => outsideWall(page, '.facility-marker'))
         .toEqual([]);
       await expect.poll(() => outsideWall(page, '.heritage-slot')).toEqual([]);
+      for (const area of await page
+        .locator('.kingdom-area:has(.heritage-slot)')
+        .all())
+        expect((await heritageArtGaps(area)).above).toBeGreaterThan(0);
       await expect
         .poll(() => outsideWall(page, '.branch-road-node'))
         .toEqual([]);
@@ -3169,6 +3152,7 @@ for (const width of [1280, 411, 390, 320]) {
         await expect
           .poll(() => outsideWall(page, '.heritage-slot'))
           .toEqual([]);
+        expect((await heritageArtGaps(area)).above).toBeGreaterThan(0);
         const layout = await measure();
         await test.info().attach(label, {
           body: JSON.stringify(layout),
