@@ -434,7 +434,14 @@ function heritageArtGaps(area: Locator, expectHeritage = true) {
         plaza: verticalPaint(plaza).top - bridgeArt.bottom,
       };
     }
-    return { above, below, palaceInside, bridgeGaps, heritagePaintInsets };
+    return {
+      above,
+      aboveScreen: above * matrix.d,
+      below,
+      palaceInside,
+      bridgeGaps,
+      heritagePaintInsets,
+    };
   }, expectHeritage);
 }
 
@@ -2343,8 +2350,9 @@ for (const width of [1280, 411, 390, 320]) {
         counts = [20_001, 20_001, 100_001, 45_001];
         await load([5, 5, 5, 5]);
         const maximum = await measure();
+        await expect(area).toHaveCSS('padding-top', '37px');
         const gaps = await heritageArtGaps(area);
-        expect(gaps.above).toBeGreaterThan(0);
+        expect(gaps.aboveScreen).toBeGreaterThanOrEqual(1);
         expect(gaps.below).toBeGreaterThan(0);
         await compareHeritageSpacing(area, 4, mode, testInfo);
         const layouts = [
@@ -2642,10 +2650,10 @@ for (const width of [1280, 411, 390, 320]) {
               '.branch-roads:has(.branch-plaza) .branch-road-row:only-child > [data-road-role="road"]:only-child',
           );
           const expectedReduction = (await compact.count())
-            ? 33
+            ? 34
             : (await singleTier.count())
-              ? 28
-              : 20;
+              ? 29
+              : 21;
           expect(before.height - after.height).toBeCloseTo(
             expectedReduction,
             0,
@@ -3049,7 +3057,7 @@ for (const width of [1280, 411, 390, 320]) {
           throw new Error('왕궁이 HTML 요소가 아닙니다.');
         return node.offsetTop;
       });
-      expect(emptyPalaceOffset).toBe(25);
+      expect(emptyPalaceOffset).toBe(20);
 
       if (!touch) {
         const previousSpacing = await page.addStyleTag({
@@ -3063,8 +3071,8 @@ for (const width of [1280, 411, 390, 320]) {
         await previousSpacing.evaluate((node) => {
           node.parentNode?.removeChild(node);
         });
-        expect(previous.above - gaps.above).toBeGreaterThanOrEqual(20);
-        expect(previous.above - gaps.above).toBeLessThanOrEqual(24);
+        expect(previous.above - gaps.above).toBeGreaterThanOrEqual(21);
+        expect(previous.above - gaps.above).toBeLessThanOrEqual(25);
         expect(previous.below - gaps.below).toBeGreaterThanOrEqual(4);
         expect(previous.below - gaps.below).toBeLessThanOrEqual(8);
       }
