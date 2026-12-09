@@ -19,6 +19,9 @@ type Gesture = {
   started: number;
   before: Region[];
   nameTap: boolean;
+  dragX: number;
+  dragY: number;
+  moved: boolean;
 };
 
 function move(regions: Region[], from: number, to: number) {
@@ -132,11 +135,15 @@ export function KingdomOrderDialog({
     if (!active || !list) return;
     if (active.mode === 'pending' && now - active.started >= 240) {
       active.mode = 'drag';
+      active.dragX = active.x;
+      active.dragY = active.y;
       setTapped(undefined);
       setDragging(active.slug);
     }
-    if (active.mode === 'drag') {
-      if (dragCard.current) positionDragCard(dragCard.current, active);
+    if (active.mode === 'drag' && dragCard.current)
+      positionDragCard(dragCard.current, active);
+    // Keep the list and slots still until the pointer moves during the drag.
+    if (active.mode === 'drag' && active.moved) {
       const { left, right } = list.getBoundingClientRect();
       const edge = 36;
       const speed =
@@ -203,6 +210,9 @@ export function KingdomOrderDialog({
         touch &&
         event.target instanceof Element &&
         Boolean(event.target.closest('.kingdom-order-name')),
+      dragX: event.clientX,
+      dragY: event.clientY,
+      moved: false,
     };
     list.setPointerCapture(event.pointerId);
     if (!touch) setDragging(slug);
@@ -215,6 +225,12 @@ export function KingdomOrderDialog({
     active.x = event.clientX;
     active.y = event.clientY;
     const delta = active.x - active.startX;
+    if (
+      active.mode === 'drag' &&
+      !active.moved &&
+      Math.hypot(active.x - active.dragX, active.y - active.dragY) >= 4
+    )
+      active.moved = true;
     if (active.mode === 'pending') {
       if (Math.abs(delta) >= 8) active.mode = 'scroll';
       if (active.mode === 'scroll' || Math.abs(active.y - active.startY) >= 8)

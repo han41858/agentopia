@@ -529,8 +529,29 @@ for (const width of [411, 1280]) {
     const startY = first.y + first.height / 2;
     const endX = second.x + second.width * 0.8;
     const endY = startY + 18;
+    const strip = dialog.getByRole('group', { name: '왕국 목록' });
+    const resting = await orderStripLayout(strip);
+
+    // 가장자리를 잡고 가만히 있으면 목록과 카드가 움직이지 않습니다.
+    await page.mouse.move(first.x + 6, startY);
+    await page.mouse.down();
+    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
+    await page.waitForTimeout(300);
+    expect(await orderStripLayout(strip)).toEqual(resting);
+    await page.mouse.up();
+    await expect(cards.first()).not.toHaveAttribute('data-dragging');
+    await expect(save).toBeDisabled();
+    expect(await orderStripLayout(strip)).toEqual(resting);
+
     await page.mouse.move(startX, startY);
     await page.mouse.down();
+    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
+    await page.waitForTimeout(300);
+    expect(await orderStripLayout(strip)).toEqual(resting);
+    // 가운데 기준을 넘지 않는 이동은 재배치하지 않습니다.
+    await page.mouse.move(startX + 20, startY, { steps: 2 });
+    await page.waitForTimeout(100);
+    expect(await orderStripLayout(strip)).toEqual(resting);
     await page.mouse.move(endX, endY, { steps: 12 });
     await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
     await expect(save).toBeDisabled();
@@ -639,6 +660,30 @@ test.describe('터치 왕국 순서 조정', () => {
       touchPoints: [],
     });
     await expect.poll(scrollLeft).toBeGreaterThan(0);
+    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
+
+    // 오른쪽 가장자리 카드를 길게 누르고 가만히 있으면 목록이 움직이지 않습니다.
+    await strip.evaluate((list) => {
+      const items = list.querySelectorAll<HTMLElement>('button[data-kingdom]');
+      const last = items[items.length - 1];
+      list.scrollLeft =
+        last.offsetLeft + last.offsetWidth / 2 - list.clientWidth;
+    });
+    const edgeRest = await orderStripLayout(strip);
+    expect(edgeRest.scrollLeft).toBeGreaterThan(0);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: Math.floor(list.x + list.width - 12), y }],
+    });
+    await expect(strip.locator('[data-dragging]')).toHaveCount(1);
+    await page.waitForTimeout(400);
+    expect(await orderStripLayout(strip)).toEqual(edgeRest);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await expect(strip.locator('[data-dragging]')).toHaveCount(0);
+    expect(await orderStripLayout(strip)).toEqual(edgeRest);
     await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
 
     await strip.evaluate((element) => (element.scrollLeft = 0));
@@ -921,6 +966,24 @@ async function orderCardLayout(card: Locator) {
       nameBottom: round(name.bottom - bounds.top),
     };
   });
+}
+
+async function orderStripLayout(strip: Locator) {
+  return strip.evaluate((list) => ({
+    scrollLeft: Math.round(list.scrollLeft),
+    cards: Array.from(
+      list.querySelectorAll<HTMLElement>('button[data-kingdom]'),
+      (card) => ({
+        kingdom: card.dataset.kingdom,
+        left: Math.round(card.getBoundingClientRect().left),
+        offsetLeft: card.offsetLeft,
+        offsetWidth: card.offsetWidth,
+        reordering: card
+          .getAnimations()
+          .some((animation) => animation.id === 'kingdom-card-reorder'),
+      }),
+    ),
+  }));
 }
 
 async function expectDragName(
