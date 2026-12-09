@@ -143,7 +143,7 @@ async function phase(name, params) {
       manual_partial: 6,
     };
     assert.ok(calls <= requestLimits[name], `${name}: ${calls} requests`);
-    if (name === 'automatic') assert.ok(validated >= 3);
+    if (name === 'automatic') assert.ok(validated >= 1);
   }
   console.log(name, {
     requests: calls,

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { githubResponse } from './github.ts';
 import { measureRefresh } from './github-debug.ts';
 
-test('authenticated reports revalidate lists and refresh activity on change or expiry', async (t) => {
+test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
   t.mock.method(Date, 'now', () => now);
   const repo = 'example/large';
@@ -165,9 +165,7 @@ test('authenticated reports revalidate lists and refresh activity on change or e
   assert.equal(warm.status, 200);
   assert.deepEqual(calls.map((call) => call.path).sort(), [
     '/actions/runs',
-    '/issues',
     '/issues/comments',
-    '/pulls',
   ]);
   assert.ok(calls.every((c) => c.status === 304));
   assert.equal(warm.usage.consumed, 0);
@@ -210,7 +208,10 @@ test('authenticated reports revalidate lists and refresh activity on change or e
   await refresh(changedHead.data.refreshTicket);
   assert.equal(calls.length, 6);
   assert.equal(reviewRequests, 5);
+  const ticket = warm.data.refreshTicket;
+  const tampered = (ticket.startsWith('A') ? 'B' : 'A') + ticket.slice(1);
   for (const [ticket, token] of [
+    [tampered, 'Bearer fixture'],
     [warm.data.refreshTicket, 'Bearer different'],
     ['invalid', 'Bearer fixture'],
     ['', 'Bearer fixture'],
@@ -223,9 +224,7 @@ test('authenticated reports revalidate lists and refresh activity on change or e
   const many = await refresh();
   assert.equal(calls.filter((c) => c.path === '/pulls').length, 2);
   const unchangedMany = await refresh(many.data.refreshTicket);
-  // The main list is revalidated every round; the open-pull supplement
-  // keeps its TTL.
-  assert.equal(calls.filter((c) => c.path === '/pulls').length, 1);
+  assert.equal(calls.filter((c) => c.path === '/pulls').length, 0);
   now += 61_000;
   await refresh(unchangedMany.data.refreshTicket);
   assert.equal(calls.filter((c) => c.path === '/pulls').length, 2);
@@ -325,6 +324,6 @@ test('responses of a busy repository still fit in the refresh ticket', async (t)
     (await githubResponse(url, 'POST', 'Bearer fixture', cold.refreshTicket))
       .body,
   );
-  assert.deepEqual(statuses, [304, 304, 304, 304]);
+  assert.deepEqual(statuses, [304, 304]);
   assert.deepEqual(warm.quests, cold.quests);
 });
