@@ -530,28 +530,38 @@ for (const width of [411, 1280]) {
     const endX = second.x + second.width * 0.8;
     const endY = startY + 18;
     const strip = dialog.getByRole('group', { name: '왕국 목록' });
-    const resting = await orderStripLayout(strip);
+    const dragged = await cards.first().getAttribute('data-kingdom');
+    expect(
+      await strip.evaluate((list) => list.scrollWidth <= list.clientWidth),
+    ).toBe(true);
 
-    // 가장자리를 잡고 가만히 있으면 목록과 카드가 움직이지 않습니다.
+    // 넘치지 않는 목록의 가장자리를 잡고 가만히 있으면 목록과 카드가 움직이지 않습니다.
     await page.mouse.move(first.x + 6, startY);
+    await page.waitForTimeout(300);
+    const resting = await orderStripLayout(strip);
+    const edgeWatch = await watchOrderStrip(strip);
     await page.mouse.down();
     await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
     await page.waitForTimeout(300);
-    expect(await orderStripLayout(strip)).toEqual(resting);
+    await expectStillOrderStrip(edgeWatch, resting, dragged);
     await page.mouse.up();
     await expect(cards.first()).not.toHaveAttribute('data-dragging');
     await expect(save).toBeDisabled();
-    expect(await orderStripLayout(strip)).toEqual(resting);
+    expect((await orderStripLayout(strip)).scrollLeft).toBe(resting.scrollLeft);
 
     await page.mouse.move(startX, startY);
+    await page.waitForTimeout(300);
+    const centerRest = await orderStripLayout(strip);
+    const centerWatch = await watchOrderStrip(strip);
     await page.mouse.down();
     await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
     await page.waitForTimeout(300);
-    expect(await orderStripLayout(strip)).toEqual(resting);
+    await expectStillOrderStrip(centerWatch, centerRest, dragged);
     // 가운데 기준을 넘지 않는 이동은 재배치하지 않습니다.
+    const shortWatch = await watchOrderStrip(strip);
     await page.mouse.move(startX + 20, startY, { steps: 2 });
     await page.waitForTimeout(100);
-    expect(await orderStripLayout(strip)).toEqual(resting);
+    await expectStillOrderStrip(shortWatch, centerRest, dragged);
     await page.mouse.move(endX, endY, { steps: 12 });
     await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
     await expect(save).toBeDisabled();
@@ -626,6 +636,56 @@ for (const width of [411, 1280]) {
   });
 }
 
+test('마우스로 넘치는 목록의 가장자리 카드를 잡고 있으면 목록이 움직이지 않는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openWorld(page, [alpha, noPlaza, empty, denied, added]);
+  const tools = page.getByRole('button', { name: '상단 도구 열기' });
+  if (await tools.isVisible()) await tools.click();
+  await page.getByRole('button', { name: '왕국 순서 조정' }).click();
+  const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+  const strip = dialog.getByRole('group', { name: '왕국 목록' });
+  const cards = strip.getByRole('button');
+  await expect(cards).toHaveCount(5);
+  const scrollLeft = () => strip.evaluate((element) => element.scrollLeft);
+
+  // 마지막 카드의 가운데를 목록 오른쪽 경계에 맞추어 스크롤 여유를 남깁니다.
+  await strip.evaluate((list) => {
+    const items = list.querySelectorAll<HTMLElement>('button[data-kingdom]');
+    const last = items[items.length - 1];
+    list.scrollLeft = last.offsetLeft + last.offsetWidth / 2 - list.clientWidth;
+  });
+  const list = (await strip.boundingBox())!;
+  const last = (await cards.last().boundingBox())!;
+  const dragged = await cards.last().getAttribute('data-kingdom');
+  const x = Math.floor(list.x + list.width - 12);
+  const y = last.y + last.height / 2;
+  expect(x).toBeGreaterThan(last.x);
+
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(300);
+  const resting = await orderStripLayout(strip);
+  expect(resting.scrollLeft).toBeGreaterThan(0);
+  expect(
+    await strip.evaluate(
+      (element) => element.scrollWidth - element.clientWidth,
+    ),
+  ).toBeGreaterThan(resting.scrollLeft);
+
+  const watch = await watchOrderStrip(strip);
+  await page.mouse.down();
+  await expect(cards.last()).toHaveAttribute('data-dragging', 'true');
+  await page.waitForTimeout(300);
+  await expectStillOrderStrip(watch, resting, dragged);
+
+  // 포인터를 실제로 움직이면 기존 가로 자동 스크롤이 작동합니다.
+  await page.mouse.move(list.x + list.width - 4, y, { steps: 2 });
+  await expect.poll(scrollLeft).toBeGreaterThan(resting.scrollLeft);
+  await page.mouse.up();
+  await expect(strip.locator('[data-dragging]')).toHaveCount(0);
+});
+
 test.describe('터치 왕국 순서 조정', () => {
   test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
 
@@ -671,13 +731,15 @@ test.describe('터치 왕국 순서 조정', () => {
     });
     const edgeRest = await orderStripLayout(strip);
     expect(edgeRest.scrollLeft).toBeGreaterThan(0);
+    const edgeKingdom = await cards.last().getAttribute('data-kingdom');
+    const edgeWatch = await watchOrderStrip(strip);
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
       touchPoints: [{ x: Math.floor(list.x + list.width - 12), y }],
     });
     await expect(strip.locator('[data-dragging]')).toHaveCount(1);
     await page.waitForTimeout(400);
-    expect(await orderStripLayout(strip)).toEqual(edgeRest);
+    await expectStillOrderStrip(edgeWatch, edgeRest, edgeKingdom);
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchEnd',
       touchPoints: [],
@@ -968,22 +1030,103 @@ async function orderCardLayout(card: Locator) {
   });
 }
 
-async function orderStripLayout(strip: Locator) {
+type OrderStripLayout = {
+  scrollLeft: number;
+  cards: {
+    kingdom?: string;
+    left: number;
+    top: number;
+    offsetLeft: number;
+    offsetWidth: number;
+    reordering: boolean;
+  }[];
+};
+
+type OrderStripFrame = { dragging: boolean; layout: OrderStripLayout };
+
+async function orderStripLayout(strip: Locator): Promise<OrderStripLayout> {
   return strip.evaluate((list) => ({
     scrollLeft: Math.round(list.scrollLeft),
     cards: Array.from(
       list.querySelectorAll<HTMLElement>('button[data-kingdom]'),
-      (card) => ({
-        kingdom: card.dataset.kingdom,
-        left: Math.round(card.getBoundingClientRect().left),
-        offsetLeft: card.offsetLeft,
-        offsetWidth: card.offsetWidth,
-        reordering: card
-          .getAnimations()
-          .some((animation) => animation.id === 'kingdom-card-reorder'),
-      }),
+      (card) => {
+        const box = card.getBoundingClientRect();
+        return {
+          kingdom: card.dataset.kingdom,
+          left: Math.round(box.left),
+          top: Math.round(box.top),
+          offsetLeft: card.offsetLeft,
+          offsetWidth: card.offsetWidth,
+          reordering: card
+            .getAnimations()
+            .some((animation) => animation.id === 'kingdom-card-reorder'),
+        };
+      },
     ),
   }));
+}
+
+// Records the strip layout every animation frame until the returned stop is called.
+async function watchOrderStrip(strip: Locator) {
+  await strip.evaluate((list) => {
+    const frames: { dragging: boolean; layout: unknown }[] = [];
+    let frame = 0;
+    const record = () => {
+      frames.push({
+        dragging: list.querySelector('[data-dragging]') !== null,
+        layout: {
+          scrollLeft: Math.round(list.scrollLeft),
+          cards: Array.from(
+            list.querySelectorAll<HTMLElement>('button[data-kingdom]'),
+            (card) => {
+              const box = card.getBoundingClientRect();
+              return {
+                kingdom: card.dataset.kingdom,
+                left: Math.round(box.left),
+                top: Math.round(box.top),
+                offsetLeft: card.offsetLeft,
+                offsetWidth: card.offsetWidth,
+                reordering: card
+                  .getAnimations()
+                  .some((animation) => animation.id === 'kingdom-card-reorder'),
+              };
+            },
+          ),
+        },
+      });
+      frame = requestAnimationFrame(record);
+    };
+    record();
+    Object.assign(list, {
+      stopOrderWatch: () => {
+        cancelAnimationFrame(frame);
+        return frames;
+      },
+    });
+  });
+  return async () =>
+    (await strip.evaluate((list) =>
+      (
+        list as HTMLElement & {
+          stopOrderWatch: () => { dragging: boolean; layout: unknown }[];
+        }
+      ).stopOrderWatch(),
+    )) as OrderStripFrame[];
+}
+
+async function expectStillOrderStrip(
+  stop: () => Promise<OrderStripFrame[]>,
+  resting: OrderStripLayout,
+  dragged: string | null,
+) {
+  const others = (layout: OrderStripLayout) => ({
+    scrollLeft: layout.scrollLeft,
+    cards: layout.cards.filter(({ kingdom }) => kingdom !== dragged),
+  });
+  const frames = await stop();
+  expect(frames.filter(({ dragging }) => dragging).length).toBeGreaterThan(3);
+  for (const { layout } of frames)
+    expect(others(layout)).toEqual(others(resting));
 }
 
 async function expectDragName(

@@ -24,6 +24,13 @@ type Gesture = {
   moved: boolean;
 };
 
+function measureCardOffsets(list: HTMLElement) {
+  const cards = list.querySelectorAll<HTMLButtonElement>(
+    'button[data-kingdom]',
+  );
+  return new Map(Array.from(cards, (card) => [card, card.offsetLeft]));
+}
+
 function move(regions: Region[], from: number, to: number) {
   if (from < 0 || to < 0 || to >= regions.length || from === to) return regions;
   const next = [...regions];
@@ -98,11 +105,8 @@ export function KingdomOrderDialog({
   useLayoutEffect(() => {
     const list = strip.current;
     if (!list) return;
-    const cards = list.querySelectorAll<HTMLButtonElement>(
-      'button[data-kingdom]',
-    );
     const previous = cardOffsets.current;
-    const next = new Map(Array.from(cards, (card) => [card, card.offsetLeft]));
+    const next = measureCardOffsets(list);
     cardOffsets.current = next;
     const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const origin =
@@ -214,6 +218,9 @@ export function KingdomOrderDialog({
       dragY: event.clientY,
       moved: false,
     };
+    // Offsets recorded before the dialog was laid out are stale; refresh them
+    // so starting a drag does not animate cards from outdated slots.
+    cardOffsets.current = measureCardOffsets(list);
     list.setPointerCapture(event.pointerId);
     if (!touch) setDragging(slug);
     frame.current = requestAnimationFrame(track);
