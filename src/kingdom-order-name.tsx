@@ -102,26 +102,31 @@ export function KingdomOrderName({
     const body = tooltipHost?.closest<HTMLElement>('.dialog-body');
     if (!label || !anchor || !card || !body || !tooltipHost) return;
 
-    function position() {
-      const host = tooltipHost!.getBoundingClientRect();
-      const target = card!.getBoundingClientRect();
-      const bounds = body!.getBoundingClientRect();
-      const width = label!.offsetWidth;
-      const height = label!.offsetHeight;
+    const position = () => {
+      const host = tooltipHost.getBoundingClientRect();
+      const target = card.getBoundingClientRect();
+      const bounds = body.getBoundingClientRect();
+      const { width, height } = label.getBoundingClientRect();
       const center = target.left + target.width / 2 - host.left;
       const left = Math.max(
         0,
         Math.min(center - width / 2, host.width - width),
       );
       const above = target.top - height - 6;
-      label!.style.left = `${left}px`;
-      label!.style.top = `${(above >= bounds.top ? above : target.bottom + 6) - host.top}px`;
-      label!.style.color = getComputedStyle(anchor!).color;
-    }
+      const below = target.bottom + 6;
+      const top =
+        above >= bounds.top
+          ? above
+          : Math.max(bounds.top, Math.min(below, bounds.bottom - height));
+      label.style.left = `${left}px`;
+      label.style.top = `${top - host.top}px`;
+    };
+
+    label.style.color = getComputedStyle(anchor).color;
 
     position();
     const observer = new ResizeObserver(position);
-    observer.observe(tooltipHost);
+    observer.observe(body);
     observer.observe(label);
     body.addEventListener('scroll', position, true);
     return () => {

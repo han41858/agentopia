@@ -894,6 +894,21 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   });
 }
 
+async function expectTooltipFits(dialog: Locator) {
+  const tooltip = dialog.locator('.kingdom-name-tooltip');
+  const body = dialog.locator('.dialog-body');
+  await expect
+    .poll(async () => {
+      const label = (await tooltip.boundingBox())!;
+      const bounds = (await body.boundingBox())!;
+      return (
+        label.y >= bounds.y &&
+        label.y + label.height <= bounds.y + bounds.height + 0.1
+      );
+    })
+    .toBe(true);
+}
+
 const longKingdom = 'angular-internationalization-reference-ko';
 const otherLongKingdom =
   'angular-internationalization-reference-documentation-and-translation-guides-en';
@@ -974,6 +989,14 @@ for (const mode of ['world', 'simple'] as const) {
     await expect(dialog.locator('.kingdom-name-tooltip')).toHaveText(
       longKingdom,
     );
+    await dialog
+      .getByRole('button', { name: `${otherLongKingdom}, 3/3` })
+      .hover();
+    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveText(
+      otherLongKingdom,
+    );
+    await expectTooltipFits(dialog);
+    await dialog.getByRole('heading').hover();
     await card.evaluate((element) => {
       element.style.flexBasis = '450px';
     });
@@ -1023,6 +1046,7 @@ test.describe('긴 왕국 이름 터치', () => {
         return text.getClientRects().length;
       }),
     ).toBeGreaterThan(1);
+    await expectTooltipFits(dialog);
     const nextTooltip = (await tooltip.boundingBox())!;
     const panel = (await dialog.boundingBox())!;
     expect(nextTooltip.x).toBeGreaterThan(firstTooltip.x);
