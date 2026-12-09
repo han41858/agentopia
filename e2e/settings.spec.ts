@@ -540,6 +540,8 @@ for (const width of [411, 1280]) {
     await expect(slot.locator('svg')).toBeHidden();
     const overlay = dialog.locator('.kingdom-order-drag-card');
     await expect(overlay).toBeVisible();
+    await expect(overlay).toHaveCSS('opacity', '0.5');
+    await expect(cards.first()).toHaveCSS('opacity', '1');
     await expect
       .poll(async () => {
         const box = await overlay.boundingBox();
@@ -550,6 +552,7 @@ for (const width of [411, 1280]) {
       .toEqual([Math.round(endX - startX), Math.round(endY - startY)]);
     await page.mouse.up();
     await expect(overlay).toHaveCount(0);
+    await expect(slot).toHaveCSS('opacity', '1');
     await expect(save).toBeEnabled();
     await expect(kingdoms.first()).toHaveAccessibleName('alpha');
     expect(await savedRepositories(page)).toEqual([alpha, noPlaza]);
@@ -928,6 +931,7 @@ async function expectDragName(
   const preview = dialog.locator('.kingdom-order-drag-card');
   const name = preview.locator('.kingdom-order-name');
   const label = name.locator('.kingdom-name-static');
+  await expect(preview).toHaveCSS('opacity', '0.5');
   await expect(label).toBeVisible();
   await expect(label).toHaveText(text);
   await expect(name).toHaveCSS('white-space', 'nowrap');

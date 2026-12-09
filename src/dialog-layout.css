@@ -530,6 +530,7 @@
 .kingdom-order-drag-card {
   position: absolute;
   inset: 0 auto auto 0;
+  opacity: 0.5;
   text-align: center;
 }
 
