@@ -461,12 +461,61 @@
   pointer-events: none;
 }
 
-.kingdom-order-card span {
+.kingdom-order-name {
+  position: relative;
   display: block;
-  max-width: 100%;
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.kingdom-name-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.kingdom-order-name:has([data-marquee]) .kingdom-name-static {
+  visibility: hidden;
+}
+
+.kingdom-name-measure[data-marquee] {
+  visibility: visible;
+}
+
+.kingdom-name-tooltip-host {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.kingdom-name-tooltip,
+.kingdom-name-drag-label {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(320px, 85vw);
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.kingdom-name-tooltip {
+  box-sizing: border-box;
+  max-width: min(320px, 100%);
+  translate: none;
+}
+
+.kingdom-name-drag-label {
+  top: 100%;
 }
 
 .kingdom-order-card[data-dragging] {
@@ -477,7 +526,8 @@
   background: transparent;
 }
 
-.kingdom-order-card[data-dragging] > * {
+.kingdom-order-card[data-dragging] > *,
+.kingdom-order-card[data-dragging] .kingdom-name-measure {
   visibility: hidden;
 }
 

@@ -893,3 +893,186 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.mouse.up();
   });
 }
+
+async function expectTooltipFits(dialog: Locator) {
+  const tooltip = dialog.locator('.kingdom-name-tooltip');
+  const body = dialog.locator('.dialog-body');
+  await expect
+    .poll(async () => {
+      const label = (await tooltip.boundingBox())!;
+      const bounds = (await body.boundingBox())!;
+      return (
+        label.y >= bounds.y &&
+        label.y + label.height <= bounds.y + bounds.height + 0.1
+      );
+    })
+    .toBe(true);
+}
+
+const longKingdom = 'angular-internationalization-reference-ko';
+const otherLongKingdom =
+  'angular-internationalization-reference-documentation-and-translation-guides-en';
+
+for (const mode of ['world', 'simple'] as const) {
+  test(`긴 왕국 이름은 실제 너비에 맞춰 앞뒤를 표시한다 (${mode})`, async ({
+    page,
+  }) => {
+    await openWorld(
+      page,
+      [alpha, `owner/${longKingdom}`, `owner/${otherLongKingdom}`],
+      mode,
+    );
+    await page.getByRole('button', { name: '왕국 순서 조정' }).click();
+    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    const card = dialog.getByRole('button', { name: `${longKingdom}, 2/3` });
+    const name = card.locator('.kingdom-name-static');
+    const marquee = card.locator('[data-marquee]');
+    await expect(dialog.locator('.kingdom-name-static').first()).toHaveText(
+      'alpha',
+    );
+    await expect(name).toHaveText(/^ang.*….*ko$/);
+    await expect(dialog.locator('.kingdom-name-static').last()).toHaveText(
+      /^ang.*….*en$/,
+    );
+
+    await card.hover();
+    await expect(marquee).toHaveText(longKingdom);
+    expect(
+      await marquee.evaluate((element) => {
+        const effect = element.getAnimations()[0].effect as KeyframeEffect;
+        const frames = effect.getKeyframes();
+        return (
+          effect.getTiming().delay === 0 &&
+          frames[0].transform !== frames[1].transform
+        );
+      }),
+    ).toBe(true);
+    await expect(card.locator('[title]')).toHaveCount(0);
+    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
+    await expect
+      .poll(() =>
+        marquee.evaluate((element) => getComputedStyle(element).transform),
+      )
+      .not.toBe('none');
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(marquee).toHaveCount(0);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, 'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(marquee).toHaveCount(1);
+
+    await page.mouse.down();
+    await expect(marquee).toHaveCount(0);
+    await expect(dialog.locator('.kingdom-name-drag-label')).toHaveText(
+      longKingdom,
+    );
+    await page.mouse.up();
+    await expect(marquee).toHaveCount(1);
+
+    await dialog.getByRole('heading').hover();
+    await expect(marquee).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'alpha, 1/3' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(card).toBeFocused();
+    await expect(marquee).toHaveCount(1);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(marquee).toHaveCount(0);
+    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveText(
+      longKingdom,
+    );
+    await dialog
+      .getByRole('button', { name: `${otherLongKingdom}, 3/3` })
+      .hover();
+    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveText(
+      otherLongKingdom,
+    );
+    await expectTooltipFits(dialog);
+    await dialog.getByRole('heading').hover();
+    await card.evaluate((element) => {
+      element.style.flexBasis = '450px';
+    });
+    await expect(name).toHaveText(longKingdom);
+    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
+}
+
+test.describe('긴 왕국 이름 터치', () => {
+  test.use({ viewport: { width: 411, height: 800 }, hasTouch: true });
+
+  test('이름을 짧게 탭하면 전체 이름을 표시하고 길게 누르면 드래그한다', async ({
+    page,
+    context,
+  }) => {
+    await openWorld(page, [
+      `owner/${longKingdom}`,
+      alpha,
+      `owner/${otherLongKingdom}`,
+    ]);
+    await page.getByRole('button', { name: '상단 도구 열기' }).tap();
+    await page.getByRole('button', { name: '왕국 순서 조정' }).tap();
+    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    const card = dialog.getByRole('button', { name: `${longKingdom}, 1/3` });
+    const name = card.locator('.kingdom-order-name');
+    const tooltip = dialog.locator('.kingdom-name-tooltip');
+    await name.tap();
+    await expect(tooltip).toHaveText(longKingdom);
+    await expect(dialog.locator('[data-marquee]')).toHaveCount(0);
+    await expect(name).toHaveCSS('white-space', 'nowrap');
+    const other = dialog.getByRole('button', {
+      name: `${otherLongKingdom}, 3/3`,
+    });
+    const firstTooltip = (await tooltip.boundingBox())!;
+    await other.locator('.kingdom-order-name').tap();
+    await expect(tooltip).toHaveText(otherLongKingdom);
+    await expect(tooltip).toHaveCSS(
+      'color',
+      await other.evaluate((element) => getComputedStyle(element).color),
+    );
+    expect(
+      await tooltip.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        return text.getClientRects().length;
+      }),
+    ).toBeGreaterThan(1);
+    await expectTooltipFits(dialog);
+    const nextTooltip = (await tooltip.boundingBox())!;
+    const panel = (await dialog.boundingBox())!;
+    expect(nextTooltip.x).toBeGreaterThan(firstTooltip.x);
+    expect(nextTooltip.x + nextTooltip.width).toBeLessThanOrEqual(
+      panel.x + panel.width,
+    );
+    await dialog.getByRole('heading').tap();
+    await expect(tooltip).toHaveCount(0);
+
+    await name.tap();
+    const box = (await name.boundingBox())!;
+    const touch = await context.newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+    });
+    await expect(dialog.locator('.kingdom-name-drag-label')).toHaveText(
+      longKingdom,
+    );
+    await expect(tooltip).toHaveCount(0);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchCancel',
+      touchPoints: [],
+    });
+    await expect(dialog.locator('.kingdom-name-drag-label')).toHaveCount(0);
+    await expect(tooltip).toHaveCount(0);
+    await expect(card).toHaveAccessibleName(`${longKingdom}, 1/3`);
+  });
+});
