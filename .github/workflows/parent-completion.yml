@@ -28,6 +28,7 @@ jobs:
         github.event.action == 'reopened' ||
         contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: parent-issue-completion
       queue: max
