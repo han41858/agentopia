@@ -276,3 +276,64 @@ test('an unsupported record leaves only the workflow run on display', () => {
   );
   assert.equal(quest([stopped, broken, current], [later]).stage, 'reviewing');
 });
+
+test('development in a revision phase is read as a revision', () => {
+  const status = (phase?: string) =>
+    readState(
+      comment({ common: { ...common, status: 'developing', phase } }),
+      region,
+    )?.status;
+  assert.equal(status('revision'), 'revising');
+  assert.equal(status('ci_repair'), 'revising');
+  assert.equal(status('development'), 'developing');
+  assert.equal(status(), 'developing');
+  assert.equal(
+    readState(
+      comment({
+        common: { ...common, status: 'reviewing', phase: 'revision' },
+      }),
+      region,
+    )?.status,
+    'reviewing',
+  );
+});
+
+test('records written by the engine pass as the shared format', async () => {
+  // The engine is plain JavaScript outside the typed sources.
+  const engine = new URL(
+    '../.github/scripts/ai-development/journal.mjs',
+    import.meta.url,
+  ).href;
+  const { commonState, commonStatuses, commonPhases } = await import(engine);
+  const phases = [undefined, ...Object.keys(commonPhases), 'Codex 개발'];
+  let checked = 0;
+  for (const status of Object.keys(commonStatuses))
+    for (const phase of phases)
+      for (const pending of [undefined, 'update', 'commit']) {
+        const written = commonState(
+          {
+            issue: 436,
+            runId: 48489884390,
+            attempt: 1,
+            status,
+            phase,
+            head,
+            base,
+            pullNumber: 437,
+            developer: 'codex',
+            reviewer: 'claude',
+            reason: '사유',
+            recovery: { pending },
+          },
+          stamp,
+        );
+        assert.ok(written, `${status} ${phase}`);
+        const reading = classifyState(
+          comment({ status, phase, common: written }),
+          region,
+        );
+        assert.equal(reading?.kind, 'common', `${status} ${phase} ${pending}`);
+        checked += 1;
+      }
+  assert.ok(checked > 0);
+});

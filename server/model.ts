@@ -411,11 +411,16 @@ function readCommonState(common: unknown): AutomationState | undefined {
     if (Object.hasOwn(fields, name) && !valid(fields[name])) return;
   const state = fields as AutomationState & { reasonCode?: string };
   if (reasonCodeStatuses.includes(state.status) && !state.reasonCode) return;
+  // An engine that records a revision as a phase of development is shown
+  // like one that records it as a status of its own.
+  const revision =
+    state.status === 'developing' &&
+    (state.phase === 'revision' || state.phase === 'ci_repair');
   return {
     issue: state.issue,
     runId: state.runId,
     attempt: state.attempt,
-    status: state.status,
+    status: revision ? 'revising' : state.status,
     pullNumber: state.pullNumber,
     base: state.base,
     head: state.head,
