@@ -268,6 +268,8 @@ export type Comment = {
 };
 export type Release = Source & { stage: 'complete'; sha?: string; at?: string };
 type AutomationState = {
+  // Set when the record was read from the shared format.
+  common?: true;
   issue: number;
   runId: number;
   attempt?: number;
@@ -416,11 +418,22 @@ function readCommonState(common: unknown): AutomationState | undefined {
   const revision =
     state.status === 'developing' &&
     (state.phase === 'revision' || state.phase === 'ci_repair');
+  // Waiting for a person to check the preview keeps its own display.
+  const preview =
+    state.status === 'needs_human' && state.reasonCode === 'awaiting_preview';
+  const status = revision
+    ? 'revising'
+    : preview
+      ? 'awaiting_preview'
+      : state.status;
   return {
+    common: true,
     issue: state.issue,
     runId: state.runId,
     attempt: state.attempt,
-    status: revision ? 'revising' : state.status,
+    status,
+    // The recorded head is the one the review in progress is reading.
+    reviewInProgress: status === 'reviewing' ? state.head : undefined,
     pullNumber: state.pullNumber,
     base: state.base,
     head: state.head,
@@ -968,6 +981,15 @@ function pullRecoveryBadge(
     )
   )
     return { kind: 'checking', ...counts };
+  // The shared format names the repair as a phase and carries no counts.
+  if (state.common)
+    return run &&
+      stateMatchesRun(state, run) &&
+      run.status === 'in_progress' &&
+      ci.conclusion === 'failure' &&
+      (state.status === 'repairing_ci' || state.phase === 'ci_repair')
+      ? { kind: 'repairing' }
+      : undefined;
   if (
     !run ||
     !stateMatchesRun(state, run) ||

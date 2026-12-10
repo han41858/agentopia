@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   classifyState,
+  makeForges,
   makeQuests,
   readState,
   repositoryRegion,
 } from './model.ts';
-import type { Comment, Issue, Run } from './model.ts';
+import type { Comment, Issue, Pull, Run } from './model.ts';
 
 const region = repositoryRegion('han41858/agentopia');
 const head = '65296a4071ba2096842b5f13a2793fe0a28725e9';
@@ -118,6 +119,8 @@ test('a valid common object is read on its own', () => {
   assert.deepEqual(reading, {
     kind: 'common',
     state: {
+      common: true,
+      reviewInProgress: head,
       issue: 436,
       runId: 48489884390,
       attempt: 2,
@@ -336,4 +339,103 @@ test('records written by the engine pass as the shared format', async () => {
         checked += 1;
       }
   assert.ok(checked > 0);
+});
+
+test('a preview wait recorded as a reason code keeps the preview status', () => {
+  const status = (reasonCode: string) =>
+    readState(
+      comment({ common: { ...common, status: 'needs_human', reasonCode } }),
+      region,
+    )?.status;
+  assert.equal(status('awaiting_preview'), 'awaiting_preview');
+  assert.equal(status('action_required'), 'needs_human');
+});
+
+test('only a review in progress names the head under review', () => {
+  const reviewing = (status: string) =>
+    readState(comment({ common: { ...common, status, head } }), region)
+      ?.reviewInProgress;
+  assert.equal(reviewing('reviewing'), head);
+  assert.equal(reviewing('developing'), undefined);
+  assert.equal(
+    readState(comment({ common: { ...common, status: 'reviewing' } }), region)
+      ?.reviewInProgress,
+    undefined,
+  );
+});
+
+test('a CI repair phase shows the repair on the PR while its run is active', () => {
+  const pull: Pull = {
+    number: 437,
+    state: 'open',
+    title: 'Issue implementation',
+    html_url: 'https://github.com/han41858/agentopia/pull/437',
+    draft: true,
+    body: '',
+    head: {
+      ref: 'ai/issue-436-codex',
+      sha: head,
+      repo: { full_name: 'han41858/agentopia' },
+    },
+    updated_at: stamp,
+  };
+  const failed = run(900, {
+    path: '.github/workflows/ci.yml',
+    name: 'CI',
+    display_title: 'CI',
+    event: 'pull_request',
+    head_branch: pull.head.ref,
+    pull_requests: [{ number: pull.number }],
+    conclusion: 'failure',
+  });
+  function badge(fields: Record<string, unknown>, workflow: Partial<Run> = {}) {
+    const runs = [
+      run(600, { status: 'in_progress', conclusion: null, ...workflow }),
+      failed,
+    ];
+    const record = comment({
+      common: {
+        ...common,
+        runId: 600,
+        attempt: 1,
+        pullNumber: pull.number,
+        head,
+        developer: 'codex',
+        ...fields,
+      },
+    });
+    const quests = makeQuests(
+      region,
+      [issue],
+      [pull],
+      runs,
+      [record],
+      new Map(),
+      [],
+    );
+    return makeForges(region, [pull], runs, new Map(), quests)[0].recoveryBadge;
+  }
+  const repairing = { kind: 'repairing' };
+  assert.deepEqual(
+    badge({ status: 'revising', phase: 'ci_repair' }),
+    repairing,
+  );
+  assert.deepEqual(
+    badge({ status: 'developing', phase: 'ci_repair' }),
+    repairing,
+  );
+  assert.deepEqual(badge({ status: 'repairing_ci' }), repairing);
+  assert.equal(badge({ status: 'developing', phase: 'revision' }), undefined);
+  assert.equal(
+    badge({ status: 'revising', phase: 'ci_repair', head: base }),
+    undefined,
+  );
+  // A finished run no longer repairs anything, whatever the record says.
+  assert.notEqual(
+    badge(
+      { status: 'revising', phase: 'ci_repair' },
+      { status: 'completed', conclusion: 'success' },
+    )?.kind,
+    'repairing',
+  );
 });
