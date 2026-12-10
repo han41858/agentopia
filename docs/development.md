@@ -139,6 +139,57 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 - 월드·간단 모드에서 `pending`·`waiting`은 노란 일시정지, `preview`는 돋보기, `stopped`·`failed`는 물음표로 표시합니다. 조회 실패·데이터 부족을 위한 `unverified`는 점선 원이며, 마지막 확인 시각은 상세에 표시합니다. 배지는 정적으로 표시하고, `stageLabel`이 있으면 툴팁·마커 접근성 이름·상세 창에서 기존 기본 문구 대신 사용합니다. `repairing`·`checking`은 실행 중 상태이며 기존 활성 표시를 유지합니다. 이슈의 단계 전환 공백에도 일시정지 배지를 표시합니다(#344).
 - 물음표는 최신 유효 체크포인트의 `needs_human`, 복구 예약이 없는 최종 `failed` 체크포인트 또는 후속 실행이 확인되지 않은 자동 개발 실패, GitHub Actions의 명시적 조치 요청 또는 `ai:stop` 유지 상태를 표시합니다. 현재 작업이 취소 또는 시간 초과로 종료되거나 진행 체크포인트만 남은 채 종료되면 물음표를 표시합니다. 이전 취소 및 CI 실패는 상세 이력에 남습니다. 같은 작업에서 후속 예약이나 실행이 확인되면 현재 상태를 표시하고, PR의 복구 기록과 CI는 현재 HEAD에 연결된 경우에 사용합니다.
 
+### 상태 기록 공통 필드
+
+진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/63a5a06d42b09bc5eecb6714b5a52820983c2ecf/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
+
+- 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. 내부 상태에 이슈 번호, 실행 ID, 시도 번호가 없거나 아래 표에 없는 상태이면 `common`을 기록하지 않으며, 그 기록은 구형으로 남습니다.
+- `runId`와 `attempt`는 내부 상태와 같이 이 상태를 소유한 개발 실행입니다. 완료·동기화 단계가 상태를 갱신해도 바뀌지 않습니다.
+- `updatedAt`은 기록 시각입니다. 내부 상태가 바뀌지 않은 재기록은 이전 시각을 유지합니다.
+- `pullNumber`, `base`, `head`, `developer`, `reviewer`, `reason`은 내부 상태에 유효한 값이 있을 때만 기록합니다. 내부 상태가 단계별 모델 이름을 남기지 않으므로 `model`은 기록하지 않습니다.
+- `resumable`은 `needs_human`과 `failed`에서 `true`로 기록합니다. 이슈 종료로 끝난 `stopped`에는 기록하지 않습니다.
+
+`common.status`는 내부 상태 이름을 그대로 쓰고, 종료 기록 두 가지만 권장 상태 `stopped`로 바꿉니다.
+
+| 내부 `status`                   | `common.status` | 권장 상태와의 대응                                                     |
+| ------------------------------- | --------------- | ---------------------------------------------------------------------- |
+| `developing`                    | `developing`    | 같음                                                                   |
+| `reviewing`                     | `reviewing`     | 같음                                                                   |
+| `revising`                      | `revising`      | 고유 상태. 리뷰 지적 또는 CI 실패 보완이며 `phase`로 구분              |
+| `recovering`                    | `recovering`    | 고유 상태. 중단된 실행의 재개와 기준 변경 복구                         |
+| `waiting_ci`                    | `waiting_ci`    | 같음. 리뷰 전 CI 대기                                                  |
+| `ready`                         | `ready`         | 고유 상태. 현재 HEAD의 리뷰 승인 뒤 CI 대기로, `waiting_ci`와 구분     |
+| `needs_human`                   | `needs_human`   | 같음. `ai:stop`에 의한 중단도 사유 코드 `stop_requested`로 여기에 기록 |
+| `failed`                        | `failed`        | 같음                                                                   |
+| `merged`                        | `merged`        | 머지와 이슈 종료를 모두 확인한 뒤 기록하므로 권장 `completed`에 해당   |
+| `reopened`                      | `reopened`      | 고유 상태. 완료 이슈가 다시 열림                                       |
+| `closed_unplanned`·`superseded` | `stopped`       | 이슈를 계획 없음으로 닫아 끝난 작업                                    |
+
+`common.phase`는 내부 `phase`의 표시 문구를 단계 코드로 바꿔 기록합니다. 대응하는 코드가 없는 문구이면 생략합니다.
+
+| 내부 `phase`                                          | `common.phase` | 조건                                                           |
+| ----------------------------------------------------- | -------------- | -------------------------------------------------------------- |
+| `실행 준비`                                           | `preflight`    | 기준 갱신·충돌 해소가 예약된 상태이면 `base_refresh`           |
+| `Codex 개발`·`Claude 개발`                            | `development`  | `revising`이면 `revision`, 현재 HEAD의 CI 수정이면 `ci_repair` |
+| `PR 포맷 수정`                                        | `ci_repair`    |                                                                |
+| `개발 변경 적용`                                      | `validation`   | 브랜치·커밋·PR 게시가 예약된 상태이면 `publication`            |
+| `리뷰 전 CI`                                          | `ci`           |                                                                |
+| `PR 커밋 확인`·`Codex 리뷰`·`Claude 리뷰`·`리뷰 게시` | `review`       | `ready`이면 내부 문구와 관계없이 `ci`                          |
+| `완료 확인`·`완료`                                    | `completion`   | `reopened`와 `stopped`에는 `phase`를 기록하지 않음             |
+
+`common.reasonCode`는 `needs_human`, `failed`, `stopped`에 기록합니다. 내부 `failureCode`가 영문 소문자 코드이면 그 값을 쓰고, 없으면 아래 기본값을 씁니다.
+
+| `reasonCode`                 | 의미                                          |
+| ---------------------------- | --------------------------------------------- |
+| `human_review_required`      | 사람 확인 필요(`needs_human`의 기본값)        |
+| `unconfirmed_operation`      | 예약한 작업의 결과를 확인하지 못함            |
+| `stop_requested`             | `ai:stop` 라벨에 의한 중단                    |
+| `ci_repair_limit`            | 완료 단계의 CI 자동 수정 한도 도달            |
+| `pre_review_ci_repair_limit` | 리뷰 전 CI 자동 수정 한도 도달                |
+| `execution_failed`           | 실행 실패(`failed`의 기본값)                  |
+| `closed_unplanned`           | 이슈를 계획 없음으로 종료                     |
+| `superseded`                 | 요구사항 변경으로 종료하고 후속 이슈를 지정함 |
+
 ### 자동 개발 실행 한도
 
 개발·리뷰는 각각 대화당 최대 15턴이며 이슈당 모델 대화는 누적 20회입니다. 수동 재개도 같은 한도를 사용하며, 소진하면 담당자가 기존 PR을 이어서 처리합니다. 기존 체크포인트는 이 필드가 처음 기록되는 시점부터 누적합니다. 개발의 `in_progress`는 같은 대화에서 이어가고 최종 편집안만 게시합니다. `needs_human` 사유가 `progress` 같은 중간 점검 문구뿐이면 설명만 한 번 요청합니다.
