@@ -4,6 +4,7 @@ import { indexPulls } from './pull-index.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
 import { preferredPalaceBranches } from './branch-roads.ts';
 import type { BranchInventory } from './branch-roads.ts';
+import { branchCi } from './palace-health.ts';
 import { observeGitHub } from './github-query.ts';
 import {
   makeForges,
@@ -598,6 +599,7 @@ export async function getReport(
           ]
         : [],
     ),
+    branchCi: branchCi(runs),
     releases,
     tags: tags.map(({ name, committedAt }) => ({ name, committedAt })),
     tagsPartial: tagResult?.partial,

@@ -16,9 +16,12 @@
 
 월드 모드의 왕궁과 유산은 왕국 배경색과 같은 색상(hue) 계열로 일부를 칠해 왕국을 구분합니다. 왕궁은 중앙과 양쪽 탑 지붕, 기록 보관소와 현자의 서고는 지붕에 왕국색을 씁니다. 기록 보관소 명판의 두 줄 문양, 영웅의 전당 메달, 완공 기념비 꼭대기 장식에도 왕국색을 쓰며, 뒤의 면과 구분되도록 명도를 조정합니다. 기록 보관소의 문은 갈색, 현자의 서고 창문은 하늘색으로 고정합니다. 외곽선, 벽체, 석재, 깃발과 나머지 장식은 원본 색을 유지합니다. 같은 왕국의 유산 상세 화면도 같은 색을 쓰고, 왕국 밖의 머리글 왕궁과 원본 파일은 기본색으로 표시됩니다. 원본 SVG에서 왕국색을 받는 도형에는 `kingdom-roof`, `kingdom-roof-shadow`, `kingdom-roof-highlight`, `kingdom-accent`, `kingdom-accent-shadow` 클래스가 붙어 있고, 같은 이름의 CSS 변수가 없으면 원래 색으로 그려집니다. 간단 모드는 기존 등급별 유산 아이콘을 사용합니다.
 
+왕궁 균열은 왕궁 그림을 바꾸지 않고 같은 위치와 크기로 그 위에 겹치는 투명 배경 그림입니다. 벽면 안에서만 갈라지며 지붕, 문, 깃발과 왕국색은 가리지 않습니다. 금이 끝으로 갈수록 가늘어지도록 선마다 굵기를 달리하므로, 다른 SVG와 달리 `vector-effect: non-scaling-stroke`를 쓰지 않고 표시 크기에 따라 굵기가 함께 변합니다. 간단 모드는 왕궁 기호와 같은 선 색의 균열 기호를 겹칩니다.
+
 | 미리보기                                                    | 이름        | 표시 기준                       | 원본                                                                     |
 | ----------------------------------------------------------- | ----------- | ------------------------------- | ------------------------------------------------------------------------ |
 | ![왕궁](../assets/kingdom/palace.svg)                       | 왕궁        | 저장소의 중심                   | [palace.svg](../assets/kingdom/palace.svg)                               |
+| ![왕궁 균열](../assets/kingdom/palace-crack.svg)            | 왕궁 균열   | 왕궁 브랜치의 마지막 CI 실패    | [palace-crack.svg](../assets/kingdom/palace-crack.svg)                   |
 | ![광장](../assets/kingdom/plaza.svg)                        | 개발 광장   | 개발 활동의 중심                | [plaza.svg](../assets/kingdom/plaza.svg)                                 |
 | ![해자와 다리](../assets/kingdom/moat-bridge.svg)           | 해자와 다리 | 왕궁과 개발 광장 사이           | [moat-bridge.svg](../assets/kingdom/moat-bridge.svg)                     |
 | ![완공 기념비](../assets/kingdom/legacy-monument.svg)       | 완공 기념비 | 머지된 PR                       | [legacy-monument.svg](../assets/kingdom/legacy-monument.svg)             |

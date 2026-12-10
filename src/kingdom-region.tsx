@@ -15,6 +15,7 @@ import {
 import type { InspectionSource, MapEntry } from './map-markers.tsx';
 import { objectSizes } from './object-sizes.ts';
 import { requestHeritage } from './request.ts';
+import { palaceCiFailures } from '../server/palace-health.ts';
 import { reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
 import { WorldArt } from './world-art.tsx';
@@ -56,6 +57,7 @@ export const KingdomRegion = memo(function KingdomRegion({
 }) {
   const report = snapshot?.report;
   const forges = reportForges(report);
+  const cracked = palaceCiFailures(report).length > 0;
   const related = new Set(
     localFocus?.kind === 'pull'
       ? forges.find(({ number }) => number === localFocus.number)?.issues
@@ -96,6 +98,7 @@ export const KingdomRegion = memo(function KingdomRegion({
         <button
           className="kingdom"
           data-road-palace=""
+          data-ci={cracked ? 'failure' : undefined}
           title={placement?.palace ? `왕궁 · ${placement.palace}` : undefined}
           onClick={() => select(region)}
         >
@@ -104,6 +107,13 @@ export const KingdomRegion = memo(function KingdomRegion({
             size={objectSizes.palace}
             className="kingdom-crest"
           />
+          {cracked && (
+            <WorldArt
+              sprite="palaceCrack"
+              size={objectSizes.palace}
+              className="palace-crack"
+            />
+          )}
           <span className="kingdom-label">
             <strong>{region.name}</strong>
           </span>

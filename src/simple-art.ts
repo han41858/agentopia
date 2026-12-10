@@ -32,11 +32,41 @@ const simpleHub = symbol(palaceBody, palaceViewBox);
 export function themedSimplePalace(accent: string) {
   return kingdomSymbol(palaceBody, palaceViewBox, accent);
 }
+// A crack laid over the palace symbol. It is drawn in the symbol's own line
+// color and thins toward the tips.
+const palaceCrackLines: [points: string, width: number][] = [
+  ['30.5,7 31,12 28.6,14.2 29,20 26.2,22.4 26.4,26.5', 3.8],
+  ['26.4,26.5 24.4,28.4 24.6,31.5', 2.66],
+  ['24.6,31.5 23.4,33.6', 1.71],
+  ['29,20 32.6,21.6 33,24.6', 2.66],
+  ['33,24.6 34.8,26', 1.71],
+  ['28.6,14.2 24.6,15 23.8,17.6', 2.66],
+  ['23.8,17.6 21,18.4 20.4,20.6', 1.71],
+  ['26.2,22.4 22.6,23 21.8,25.2', 1.9],
+  ['7,31.5 11.6,32.2 13,30.4 17,30.8', 3.23],
+  ['17,30.8 18.6,32.6 21,32.4', 2.09],
+  ['13,30.4 13.4,27.4', 1.9],
+  ['11.6,32.2 12.4,35.6 11.6,37.6', 1.9],
+];
+const palaceCrackBody =
+  '<g fill="none" stroke-linecap="round">' +
+  palaceCrackLines
+    .map(
+      ([points, width]) =>
+        `<polyline points="${points}" stroke-width="${width}"/>`,
+    )
+    .join('') +
+  '</g>';
+
+export function themedSimplePalaceCrack(accent: string) {
+  return kingdomSymbol(palaceCrackBody, palaceViewBox, accent);
+}
 export const simpleFacility = symbol(
   '<rect x="6" y="6" width="36" height="36" rx="3"/>',
 );
 export const simpleSprites = {
   palace: simpleHub,
+  palaceCrack: symbol(palaceCrackBody, palaceViewBox),
   plaza: symbol(
     '<rect x="28" y="16" width="40" height="40" rx="3"/>',
     '0 0 96 72',

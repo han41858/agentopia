@@ -1,4 +1,5 @@
 import { withPublishedRelease } from '../server/model.ts';
+import { retainBranchCi } from '../server/palace-health.ts';
 import type {
   Adventurer,
   PullQuest,
@@ -281,6 +282,13 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
     branchPulls: missingPulls
       ? (oldReport.branchPulls ?? report.branchPulls)
       : retainEqualBranchData(oldReport.branchPulls, report.branchPulls),
+    branchCi: warnings.has('Actions')
+      ? oldReport.branchCi
+      : retainEqualBranchData(
+          oldReport.branchCi,
+          report.branchCi &&
+            retainBranchCi(report.branchCi, oldReport.branchCi),
+        ),
     tags: warnings.has('태그') ? (oldReport.tags ?? report.tags) : report.tags,
     tagsPartial: warnings.has('태그')
       ? oldReport.tagsPartial

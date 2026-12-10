@@ -1620,3 +1620,106 @@ test.describe('왕국 테마', () => {
     await expect(kingdom.locator('.heritage-slot svg')).toHaveCount(0);
   });
 });
+
+test.describe('왕궁 브랜치 CI 실패', () => {
+  const failedRun = {
+    title: 'CI',
+    url: `https://github.com/${alpha}/actions/runs/77`,
+    status: 'failure',
+    startedAt: '2026-11-22T02:00:00Z',
+    workflow: '.github/workflows/ci.yml',
+  };
+
+  test('마지막 CI가 실패한 왕궁에만 균열을 겹치고 성공하면 걷어낸다', async ({
+    page,
+  }) => {
+    await mockGitHub(page);
+    let failing = true;
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const report =
+        params.get('repo') === alpha &&
+        !['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+          (key) => params.has(key),
+        );
+      if (!report) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        json: {
+          ...alphaReport,
+          branchCi: [
+            // 왕궁(main)이 아닌 브랜치의 실패는 왕궁에 나타나지 않습니다.
+            { branch: 'dev', failures: [failedRun], pending: [] },
+            ...(failing
+              ? [{ branch: 'main', failures: [failedRun], pending: [] }]
+              : []),
+          ],
+        },
+      });
+    });
+    await seedSettings(page, [alpha, noPlaza]);
+    await page.goto('/');
+    await settled(page);
+
+    const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+    const palace = kingdom.getByTitle('왕궁 · main');
+    const crack = kingdom.locator('[data-sprite="palaceCrack"]');
+    await expect(palace).toHaveAttribute('data-ci', 'failure');
+    await expect(crack).toHaveCount(1);
+    await expect(
+      page
+        .getByRole('region', { name: 'noplaza', exact: true })
+        .locator('[data-sprite="palaceCrack"]'),
+    ).toHaveCount(0);
+
+    // 균열은 왕궁 그림과 같은 자리에 같은 크기로 겹칩니다.
+    const art = kingdom.locator('svg[data-sprite="palace"]');
+    expect(await crack.boundingBox()).toEqual(await art.boundingBox());
+    expect((await art.boundingBox())?.width).toBe(96);
+
+    // 균열이 클릭을 가로채지 않고, 팝업에서 원인 실행을 확인할 수 있습니다.
+    await crack.click({ force: true });
+    const dialog = page.getByRole('dialog', { name: alpha });
+    const failures = dialog.getByRole('region', {
+      name: '왕궁 브랜치 CI 실패',
+    });
+    await expect(failures.getByRole('link', { name: 'CI' })).toHaveAttribute(
+      'href',
+      failedRun.url,
+    );
+    await expect(failures.locator('.workflow-run-status')).toHaveText(
+      'failure',
+    );
+    await expect(failures.locator('time')).toHaveAttribute(
+      'datetime',
+      failedRun.startedAt,
+    );
+    await expect(
+      dialog.getByRole('heading', { name: '배포 기록 (KST)', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    const simpleMode = page.getByRole('button', { name: '간단 모드' });
+    if (!(await simpleMode.isVisible())) {
+      await page.locator('.header-bookmark').click();
+    }
+    await simpleMode.click();
+    await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+      'data-display-mode',
+      'simple',
+    );
+    await expect(crack).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+    expect(await crack.boundingBox()).toEqual(
+      await kingdom.locator('img[data-sprite="palace"]').boundingBox(),
+    );
+
+    failing = false;
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await settled(page);
+    await expect(crack).toHaveCount(0);
+    await expect(palace).not.toHaveAttribute('data-ci');
+  });
+});

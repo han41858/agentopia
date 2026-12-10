@@ -9,6 +9,7 @@ import type {
   Region,
 } from '../server/model.ts';
 import { stages } from '../server/model.ts';
+import { palaceCiFailures } from '../server/palace-health.ts';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind, isCurrentFacility } from './facility-kind.ts';
 import { heritageBuildings } from './heritage-arc.tsx';
@@ -44,15 +45,17 @@ const workflowRunTime = new Intl.DateTimeFormat('ko-KR', {
 function WorkflowRuns({
   runs,
   evidenceUrl,
+  heading = 'GitHub Actions',
 }: {
   runs: WorkflowRunRecord[];
   evidenceUrl?: string;
+  heading?: string;
 }) {
   if (!runs.length) return null;
 
   return (
-    <section className="workflow-runs" aria-label="GitHub Actions">
-      <h4>GitHub Actions</h4>
+    <section className="workflow-runs" aria-label={heading}>
+      <h4>{heading}</h4>
       <ul
         className="workflow-runs-list"
         aria-label="GitHub Actions 실행 목록"
@@ -512,6 +515,7 @@ export function RegionDetail({
   );
   const warnings =
     report?.warnings.filter((label) => releaseWarnings.has(label)) ?? [];
+  const ciFailures = palaceCiFailures(report);
   if (confirmRemoval) {
     return (
       <Dialog
@@ -560,6 +564,7 @@ export function RegionDetail({
           일부 기록을 확인하지 못했습니다 · {warnings.join(', ')}
         </p>
       )}
+      <WorkflowRuns runs={ciFailures} heading="왕궁 브랜치 CI 실패" />
       {!report && !snapshot?.error && <p>배포 기록을 조회하고 있습니다.</p>}
       {report && !history.length && !warnings.length && !snapshot?.error && (
         <p>배포 기록이 없습니다.</p>
