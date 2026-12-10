@@ -1,4 +1,6 @@
 import importlib.util
+import json
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -93,3 +95,41 @@ class PreviewTest(unittest.TestCase):
             self.assertIn("PR #10 · `vercel-preview` 환경의 `VERCEL_TOKEN` 누락",
                           summary.read_text(encoding="utf-8"))
             gh.assert_called_once_with(f"repos/{REPO}/pulls/10")
+
+    def test_identifiers_come_from_the_settings_file(self):
+        stored = json.loads(preview.SETTINGS.read_text(encoding="utf-8"))
+        self.assertEqual(preview.settings(), stored)
+        deployment = {"url": "example.vercel.app"}
+        with patch.object(preview, "vercel", side_effect=[{"deployments": []}, deployment]) as api:
+            preview.preview(self.pull)
+        self.assertEqual(api.call_args_list[0].args[1]["projectId"], stored["projectId"])
+        self.assertEqual(api.call_args_list[1].args[2]["project"], stored["projectId"])
+        with patch.dict(preview.os.environ, {"VERCEL_TOKEN": "token"}), patch.object(
+            preview, "urlopen", side_effect=RuntimeError("stop")
+        ) as opened, self.assertRaises(RuntimeError):
+            preview.vercel("v6/deployments", {})
+        self.assertIn("teamId=" + stored["teamId"], opened.call_args.args[0].full_url)
+
+    def test_missing_identifier_is_an_error(self):
+        for content in ['{"projectId": "prj_1"}', '{"projectId": "prj_1", "teamId": ""}', "[]"]:
+            with TemporaryDirectory() as tmp:
+                file = Path(tmp) / "vercel-project.json"
+                file.write_text(content, encoding="utf-8")
+                preview.settings.cache_clear()
+                try:
+                    with patch.object(preview, "SETTINGS", file), self.assertRaises(RuntimeError):
+                        preview.main()
+                finally:
+                    preview.settings.cache_clear()
+
+    def test_identifiers_are_not_repeated_in_scripts(self):
+        root = Path(__file__).resolve().parents[2]
+        stored = json.loads(preview.SETTINGS.read_text(encoding="utf-8"))
+        for file in Path(__file__).parent.rglob("*"):
+            if file.suffix in {".py", ".mjs", ".sh"}:
+                text = file.read_text(encoding="utf-8")
+                self.assertIsNone(re.search(r"\b(?:prj|team)_[A-Za-z0-9]{12,}", text), file.name)
+        # A job condition cannot read a file, so the release workflow repeats the project.
+        release = (root / ".github/workflows/production-release.yml").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"client_payload\.project\.id == '([^']+)'", release),
+                         [stored["projectId"]])
