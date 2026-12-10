@@ -83,6 +83,7 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 - 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. `status`가 `needs_human`·`failed`·`stopped`·`ci_failed`이면 `reasonCode`도 있어야 합니다.
 - `common.issue`가 댓글이 달린 이슈와 다르거나 `common.status`가 아래 표에 없는 값이면 미지원으로 처리합니다.
 - 미지원 기록이 있으면 같은 이슈에서 그보다 먼저 수정된 기록은 현재 상태로 쓰지 않습니다. 그 뒤에 수정된 읽을 수 있는 기록은 다시 사용합니다.
+- `common.status`가 `developing`이고 `common.phase`가 `revision` 또는 `ci_repair`이면 보완 단계로 표시합니다. 보완을 별도 상태로 기록하는 저장소와 개발의 한 단계로 기록하는 저장소를 같게 보여 주기 위함입니다.
 - 신형 기록의 `status`는 다음과 같이 표시 단계에 대응합니다. 기존 프로젝트 상태(`revising`, `recovering`, `awaiting_preview`, `ready`, `merging`, `reopened`)는 두 형식 모두에서 기존 대응을 유지합니다.
 
 | `common.status`                   | 표시 단계 |
