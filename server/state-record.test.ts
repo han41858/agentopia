@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  classifyState,
+  makeQuests,
+  readState,
+  repositoryRegion,
+} from './model.ts';
+import type { Comment, Issue, Run } from './model.ts';
+
+const region = repositoryRegion('han41858/agentopia');
+const head = '65296a4071ba2096842b5f13a2793fe0a28725e9';
+const base = '7ebefb4c8b26c726ed90fd67ab083010ce03ce89';
+const stamp = '2026-12-10T11:00:00Z';
+
+function comment(
+  record: unknown,
+  overrides: Partial<Comment> = {},
+  number = 436,
+): Comment {
+  const marker = Buffer.from(JSON.stringify(record)).toString('base64');
+  return {
+    body: `<!-- agentopia-ai-state:${marker} -->`,
+    user: { login: 'github-actions[bot]' },
+    issue_url: `https://api.github.com/repos/han41858/agentopia/issues/${number}`,
+    html_url: `https://github.com/han41858/agentopia/issues/${number}#issuecomment-1`,
+    updated_at: stamp,
+    ...overrides,
+  };
+}
+
+// Shaped like a record the engine wrote before the shared format: an internal
+// schema version and a Korean phase at the top level.
+const legacy = {
+  issue: 436,
+  runId: 48489884390,
+  attempt: 1,
+  recovery: { restarts: 0, updates: 0, head },
+  developer: 'codex',
+  reviewer: 'claude',
+  base,
+  head,
+  status: 'merged',
+  pullNumber: 437,
+  reviews: [{ head, result: { status: 'pass' } }],
+  schemaVersion: 1,
+  phase: '완료',
+  reason: '이슈 #436 해결 완료',
+};
+
+const common = {
+  version: 1,
+  issue: 436,
+  status: 'reviewing',
+  runId: 48489884390,
+  attempt: 2,
+  updatedAt: stamp,
+};
+
+test('a record without common keeps its legacy reading', () => {
+  const reading = classifyState(comment(legacy), region);
+  assert.equal(reading?.kind, 'legacy');
+  assert.deepEqual(readState(comment(legacy), region), legacy);
+
+  for (const record of [
+    // An internal version does not declare the shared format.
+    { ...legacy, version: 3, runId: undefined, attempt: undefined, run: 9 },
+    { ...legacy, version: 1, phase: '리뷰 전 CI', status: 'waiting_ci' },
+    { ...legacy, version: 'internal' },
+  ])
+    assert.equal(classifyState(comment(record), region)?.kind, 'legacy');
+
+  const aliased = readState(
+    comment({ issue: 436, status: 'ready', run: '77', attempt: 1, pr: 437 }),
+    region,
+  );
+  assert.equal(aliased?.runId, 77);
+  assert.equal(aliased?.pullNumber, 437);
+
+  // Statuses of the shared format are not accepted from a legacy record.
+  assert.equal(
+    classifyState(comment({ ...legacy, status: 'completed' }), region),
+    undefined,
+  );
+  assert.equal(
+    classifyState(comment({ ...legacy, issue: 1 }), region),
+    undefined,
+  );
+});
+
+test('a valid common object is read on its own', () => {
+  const full = {
+    ...common,
+    pullNumber: 437,
+    base,
+    head,
+    phase: 'review',
+    developer: 'codex',
+    reviewer: 'claude',
+    model: 'reviewer-model',
+    reason: '리뷰 중',
+  };
+  const reading = classifyState(
+    comment({
+      common: full,
+      // Fields outside common neither fill in nor replace shared fields.
+      issue: 1,
+      status: 'failed',
+      runId: 5,
+      attempt: 9,
+      head: 'f'.repeat(40),
+      recovery: { pending: 'commit' },
+      reviews: [{ head }],
+      detail: '내부 상세',
+    }),
+    region,
+  );
+  assert.deepEqual(reading, {
+    kind: 'common',
+    state: {
+      issue: 436,
+      runId: 48489884390,
+      attempt: 2,
+      status: 'reviewing',
+      pullNumber: 437,
+      base,
+      head,
+      phase: 'review',
+      developer: 'codex',
+      reviewer: 'claude',
+      reason: '리뷰 중',
+    },
+  });
+
+  assert.equal(classifyState(comment({ common }), region)?.kind, 'common');
+  for (const [status, extras] of [
+    ['waiting_dependency', {}],
+    ['waiting_merge', {}],
+    ['repairing_ci', {}],
+    ['recovering_base', {}],
+    ['completed', {}],
+    ['awaiting_preview', {}],
+    ['ci_failed', { reasonCode: 'required_check_failed' }],
+    ['stopped', { reasonCode: 'stop_label', resumable: true }],
+    ['needs_human', { reasonCode: 'budget_exhausted', resumable: false }],
+  ] as const)
+    assert.equal(
+      classifyState(
+        comment({ common: { ...common, status, ...extras } }),
+        region,
+      )?.kind,
+      'common',
+      status,
+    );
+});
+
+test('a common object that breaks the format is unsupported', () => {
+  const cases: [string, unknown][] = [
+    ['not an object', 'v1'],
+    ['null', null],
+    ['array', [common]],
+    ['missing version', { ...common, version: undefined }],
+    ['unknown version', { ...common, version: 2 }],
+    ['text version', { ...common, version: '1' }],
+    ['missing issue', { ...common, issue: undefined }],
+    ['missing status', { ...common, status: undefined }],
+    ['missing runId', { ...common, runId: undefined }],
+    ['missing attempt', { ...common, attempt: undefined }],
+    ['missing updatedAt', { ...common, updatedAt: undefined }],
+    ['text attempt', { ...common, attempt: '1' }],
+    ['zero attempt', { ...common, attempt: 0 }],
+    ['text runId', { ...common, runId: '48489884390' }],
+    ['Korean status', { ...common, status: '리뷰 중' }],
+    ['upper-case status', { ...common, status: 'Reviewing' }],
+    ['unknown status', { ...common, status: 'pondering' }],
+    ['local time', { ...common, updatedAt: '2026-12-10T20:00:00+09:00' }],
+    ['date only', { ...common, updatedAt: '2026-12-10' }],
+    ['impossible time', { ...common, updatedAt: '2026-13-40T11:00:00Z' }],
+    ['null pullNumber', { ...common, pullNumber: null }],
+    ['short head', { ...common, head: head.slice(0, 7) }],
+    ['empty base', { ...common, base: '' }],
+    ['Korean phase', { ...common, phase: '리뷰 전 CI' }],
+    ['unknown developer', { ...common, developer: 'gemini' }],
+    ['text resumable', { ...common, resumable: 'yes' }],
+    ['numeric reason', { ...common, reason: 1 }],
+    ['reason code missing', { ...common, status: 'needs_human' }],
+    ['another issue', { ...common, issue: 1 }],
+  ];
+  for (const [name, value] of cases) {
+    // A valid legacy record beside it must not bring the old reading back.
+    const record = comment({ ...legacy, common: value });
+    assert.deepEqual(
+      classifyState(record, region),
+      { kind: 'unsupported', issue: 436 },
+      name,
+    );
+    assert.equal(readState(record, region), undefined, name);
+  }
+});
+
+test('markers from other authors or repositories are not classified', () => {
+  assert.equal(
+    classifyState(comment({ common }, { user: { login: 'guest' } }), region),
+    undefined,
+  );
+  assert.equal(
+    classifyState(comment({ common }), repositoryRegion('han41858/videx')),
+    undefined,
+  );
+});
+
+const issue: Issue = {
+  number: 436,
+  state: 'open',
+  title: 'Issue 436',
+  html_url: 'https://github.com/han41858/agentopia/issues/436',
+  labels: [],
+};
+
+function run(id: number, overrides: Partial<Run> = {}): Run {
+  return {
+    id,
+    run_attempt: 1,
+    path: '.github/workflows/ai-development.yml',
+    name: 'AI 자동 개발',
+    display_title: 'AI 자동 개발 · 이슈 #436',
+    status: 'completed',
+    conclusion: 'success',
+    html_url: `https://github.com/han41858/agentopia/actions/runs/${id}`,
+    head_sha: head,
+    head_branch: 'main',
+    event: 'issues',
+    created_at: stamp,
+    updated_at: stamp,
+    pull_requests: [],
+    ...overrides,
+  };
+}
+
+function quest(comments: Comment[], runs: Run[]) {
+  return makeQuests(region, [issue], [], runs, comments, new Map(), [])[0];
+}
+
+test('an unsupported record leaves only the workflow run on display', () => {
+  const stopped = comment({
+    issue: 436,
+    runId: 500,
+    attempt: 1,
+    status: 'needs_human',
+    reason: '사람 확인 필요',
+  });
+  const later = run(600, { status: 'in_progress', conclusion: null });
+  assert.equal(quest([stopped], [run(500)]).stage, 'attention');
+
+  // The broken record was written after the stop, so the stop is not current.
+  const broken = comment(
+    { common: { ...common, attempt: '1' } },
+    { updated_at: '2026-12-10T12:00:00Z' },
+  );
+  const hidden = quest([stopped, broken], [run(500)]);
+  assert.equal(hidden.stage, 'returned');
+  assert.equal(hidden.reason, undefined);
+
+  // A readable record written after the broken one is used again.
+  const current = comment(
+    {
+      common: {
+        ...common,
+        status: 'reviewing',
+        runId: 600,
+        attempt: 1,
+        reviewer: 'claude',
+      },
+    },
+    { updated_at: '2026-12-10T13:00:00Z' },
+  );
+  assert.equal(quest([stopped, broken, current], [later]).stage, 'reviewing');
+});
