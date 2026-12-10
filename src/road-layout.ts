@@ -16,10 +16,14 @@ export type Path = {
   guide?: boolean;
   d: string;
 };
+type FacilityRoute = { path: Path; start: Point; end: Point };
+type Crossing = Position & { keys: [string, string] };
+
 export type Layout = {
   width: number;
   height: number;
   paths: Path[];
+  crossings: Crossing[];
   artwork: {
     sprite: WorldSprite;
     x: number;
@@ -54,6 +58,49 @@ function curvePath([start, first, second, end]: Curve) {
 
 function roadPath(start: Point, destination: Point) {
   return curvePath(roadCurve(start, destination));
+}
+
+// A shared bend band gives sibling roads the same horizontal progress at
+// every Y. Different attachment heights are handled by vertical extensions.
+function alignFacilityRow(routes: FacilityRoute[], crossings: Crossing[]) {
+  if (routes.length < 2) return;
+  const top = Math.max(...routes.map(({ start }) => start.bottom));
+  const bottom = Math.min(...routes.map(({ end }) => end.top));
+  if (top >= bottom) return;
+
+  const middle = (top + bottom) / 2;
+  for (const { path, start, end } of routes) {
+    path.d = [
+      `M${start.x} ${start.bottom}`,
+      ...(start.bottom === top ? [] : [`V${top}`]),
+      `C${start.x} ${middle} ${end.x} ${middle} ${end.x} ${bottom}`,
+      ...(end.top === bottom ? [] : [`V${end.top}`]),
+    ].join(' ');
+  }
+
+  for (const [index, left] of routes.entries()) {
+    for (const right of routes.slice(index + 1)) {
+      const startGap = left.start.x - right.start.x;
+      const endGap = left.end.x - right.end.x;
+      // A shared endpoint is a real junction, not a crossing.
+      if (startGap * endGap >= 0) continue;
+      const progress = startGap / (startGap - endGap);
+      // Invert the cubic's x progress (smoothstep) to locate the crossing.
+      let low = 0;
+      let high = 1;
+      for (let step = 0; step < 16; step++) {
+        const t = (low + high) / 2;
+        if (t * t * (3 - 2 * t) < progress) low = t;
+        else high = t;
+      }
+      const t = (low + high) / 2;
+      crossings.push({
+        x: left.start.x + (left.end.x - left.start.x) * progress,
+        y: top + (bottom - top) * ((3 * t * (1 - t)) / 2 + t ** 3),
+        keys: [left.path.key, right.path.key],
+      });
+    }
+  }
 }
 
 // Reads marker positions inside one kingdom and returns the road geometry.
@@ -120,6 +167,8 @@ export function measureRoadLayout(
     }),
   );
   const paths: Path[] = [];
+  const crossings: Crossing[] = [];
+  const facilityFans = new Map<string, FacilityRoute[]>();
   const hub = plaza ?? palace;
   for (const road of palaceRoad ? [palaceRoad, ...visible] : visible) {
     const start = nodes.get(road.name);
@@ -146,14 +195,36 @@ export function measureRoadLayout(
     }
     for (const pull of road.pulls) {
       const endpoint = !pull.merged && facilities.get(pull.number);
-      if (endpoint)
-        paths.push({
-          key: `pr-${pull.number}`,
-          from: road.name,
-          pull: pull.number,
-          d: roadPath(start, endpoint),
-        });
+      if (!endpoint) continue;
+      const path: Path = {
+        key: `pr-${pull.number}`,
+        from: road.name,
+        pull: pull.number,
+        d: roadPath(start, endpoint),
+      };
+      paths.push(path);
+      if (start.bottom >= endpoint.top) continue;
+      const fan = (parent ? road.parent : undefined) ?? road.name;
+      const routes = facilityFans.get(fan) ?? [];
+      routes.push({ path, start, end: endpoint });
+      facilityFans.set(fan, routes);
     }
+  }
+  for (const routes of facilityFans.values()) {
+    routes.sort((a, b) => a.end.top - b.end.top || a.end.x - b.end.x);
+    let row: FacilityRoute[] = [];
+    let rowBottom = Infinity;
+    for (const route of routes) {
+      // Do not funnel wrapped cards through the row above them.
+      if (route.end.top >= rowBottom) {
+        alignFacilityRow(row, crossings);
+        row = [];
+        rowBottom = Infinity;
+      }
+      row.push(route);
+      rowBottom = Math.min(rowBottom, route.end.bottom);
+    }
+    alignFacilityRow(row, crossings);
   }
   const issues = new Map(
     [...area.querySelectorAll<HTMLElement>('[data-road-issue]')].map((node) => {
@@ -218,6 +289,7 @@ export function measureRoadLayout(
     width: bounds.width,
     height: bounds.height,
     paths,
+    crossings,
     artwork: [
       ...area.querySelectorAll<HTMLImageElement>(
         '.branch-bridge, [data-road-role="plaza"] img, .facility-core img',

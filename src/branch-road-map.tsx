@@ -277,7 +277,21 @@ export function BranchRoadMap({
     });
   const highlightedConnections = paths.filter(({ overlay }) => overlay);
   const dimOthers = highlightedConnections.length > 0;
-  if (dimOthers) paths.sort((a, b) => Number(a.selected) - Number(b.selected));
+  if (dimOthers || layout?.crossings.length) {
+    paths.sort((a, b) => Number(a.selected) - Number(b.selected));
+  }
+  const crossingGaps = new Map<number, Layout['crossings']>();
+  if (layout?.crossings.length) {
+    const paintOrder = new Map(paths.map(({ path }, i) => [path.key, i]));
+    for (const crossing of layout.crossings) {
+      const [first, second] = crossing.keys.map((key) => paintOrder.get(key));
+      if (first === undefined || second === undefined) continue;
+      const under = Math.min(first, second);
+      const gaps = crossingGaps.get(under) ?? [];
+      gaps.push(crossing);
+      crossingGaps.set(under, gaps);
+    }
+  }
 
   function roadButton(road: BranchRoad) {
     const lane = placement.lanes.get(road.name);
@@ -367,12 +381,37 @@ export function BranchRoadMap({
                   />
                 ))}
               </mask>
+              {[...crossingGaps].map(([index, gaps]) => (
+                <mask
+                  key={index}
+                  id={`${mask}-crossing-${index}`}
+                  maskUnits="userSpaceOnUse"
+                  x="0"
+                  y="0"
+                  width={layout.width}
+                  height={layout.height}
+                >
+                  <rect
+                    width={layout.width}
+                    height={layout.height}
+                    fill="white"
+                  />
+                  {gaps.map(({ x, y }, i) => (
+                    <circle key={i} cx={x} cy={y} r={5} fill="black" />
+                  ))}
+                </mask>
+              ))}
             </defs>
             <g mask={`url(#${mask})`}>
-              {paths.map(({ path, selected, connection, overlay }) => (
+              {paths.map(({ path, selected, connection, overlay }, index) => (
                 <path
                   key={path.key}
                   d={path.d}
+                  mask={
+                    crossingGaps.has(index)
+                      ? `url(#${mask}-crossing-${index})`
+                      : undefined
+                  }
                   strokeDasharray={path.guide ? '2 5' : undefined}
                   data-road-key={path.key}
                   data-pr-issue={connection ? true : undefined}

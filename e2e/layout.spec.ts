@@ -2784,6 +2784,7 @@ for (const width of [1280, 411, 390, 320]) {
       if (!member) throw new Error('배치 테스트에 사용할 참여자가 없습니다.');
       const party = Array.from({ length: 5 }, () => member);
       let crowded = 2;
+      let fork = false;
       await page.route('**/api/github?**', async (route) => {
         const params = new URL(route.request().url()).searchParams;
         if (
@@ -2826,15 +2827,41 @@ for (const width of [1280, 411, 390, 320]) {
           json: {
             ...alphaReport,
             quests,
-            forges: [forge],
+            forges: fork
+              ? [128, 129].map((number) => ({
+                  ...forge,
+                  number,
+                  title: `분기 테스트 PR ${number}`,
+                  url: `https://github.com/${alpha}/pull/${number}`,
+                  issues: [],
+                }))
+              : [forge],
             branchInventory: {
               defaultBranch: 'develop',
-              names: ['main', 'develop', 'topic'],
+              names: [
+                'main',
+                'develop',
+                'topic',
+                ...(fork ? ['alternate'] : []),
+              ],
               partial: false,
             },
-            branchPulls: [
-              { number: 99, base: 'develop', head: 'topic', merged: false },
-            ],
+            branchPulls: fork
+              ? [
+                  {
+                    number: 128,
+                    base: 'develop',
+                    head: 'topic',
+                    merged: false,
+                  },
+                  {
+                    number: 129,
+                    base: 'develop',
+                    head: 'alternate',
+                    merged: false,
+                  },
+                ]
+              : [{ number: 99, base: 'develop', head: 'topic', merged: false }],
           },
         });
       });
@@ -2893,6 +2920,102 @@ for (const width of [1280, 411, 390, 320]) {
 
       for (const mode of ['world', 'simple']) {
         if (mode === 'simple') await switchToSimple(page, touch);
+        fork = true;
+        await page.reload();
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        const road = (key: string) =>
+          kingdom.locator(`[data-road-key="${key}"]`);
+        await expect(road('pr-128')).toBeAttached();
+        await expect(road('pr-129')).toBeAttached();
+        const geometry = await kingdom.evaluate((node) => {
+          function bounds({ left, top, bottom, width, height }: DOMRect) {
+            return { left, top, bottom, width, height };
+          }
+          function read(number: number, head: string) {
+            const path = node.querySelector<SVGPathElement>(
+              `[data-road-key="pr-${number}"]`,
+            )!;
+            const branch = node
+              .querySelector(`[data-road-node="${head}"] .branch-junction`)!
+              .getBoundingClientRect();
+            const card = node.querySelector(`[data-road-pr="${number}"]`)!;
+            const box = card.getBoundingClientRect();
+            const art = card
+              .querySelector('.facility-sprite')!
+              .getBoundingClientRect();
+            const matrix = path.getScreenCTM()!;
+            const length = path.getTotalLength();
+            function point(at: number) {
+              const { x, y } = path
+                .getPointAtLength(at)
+                .matrixTransform(matrix);
+              return { x, y };
+            }
+            function xAt(y: number) {
+              let low = 0;
+              let high = length;
+              for (let i = 0; i < 16; i++) {
+                const mid = (low + high) / 2;
+                if (point(mid).y < y) low = mid;
+                else high = mid;
+              }
+              return point((low + high) / 2).x;
+            }
+            return {
+              start: point(0),
+              end: point(length),
+              branch: bounds(branch),
+              card: bounds(box),
+              art: bounds(art),
+              xAt,
+            };
+          }
+          const { xAt: leftX, ...left } = read(128, 'topic');
+          const { xAt: rightX, ...right } = read(129, 'alternate');
+          const top = Math.max(left.start.y, right.start.y);
+          const bottom = Math.min(left.end.y, right.end.y);
+          const samples = Array.from({ length: 33 }, (_, i) => {
+            const y = top + ((bottom - top) * i) / 32;
+            return { y, left: leftX(y), right: rightX(y) };
+          });
+          return { left, right, top, bottom, samples, width: innerWidth };
+        });
+        await testInfo.attach(`${mode} 광장 PR 분기 좌표`, {
+          body: JSON.stringify(geometry, null, 2),
+          contentType: 'application/json',
+        });
+        const { left, right, top, bottom, samples } = geometry;
+        expect(left.card.left).toBeLessThan(right.card.left);
+        expect(left.card.top).toBeLessThan(right.card.bottom);
+        expect(right.card.top).toBeLessThan(left.card.bottom);
+        expect(bottom).toBeGreaterThan(top);
+        for (const { left: x1, right: x2 } of samples) {
+          expect(x1).toBeLessThan(x2);
+        }
+        for (const { branch, card, art, start, end } of [left, right]) {
+          expect(
+            Math.abs(start.x - branch.left - branch.width / 2),
+          ).toBeLessThan(1);
+          expect(Math.abs(start.y - branch.bottom)).toBeLessThan(1);
+          expect(Math.abs(end.x - card.left - card.width / 2)).toBeLessThan(1);
+          expect(Math.abs(end.y - art.top - art.height / 2)).toBeLessThan(1);
+        }
+        const leftBranch = kingdom.getByRole('button', {
+          name: '브랜치 topic',
+        });
+        if (touch) await leftBranch.focus();
+        else await leftBranch.hover();
+        await expect(road('topic')).toHaveAttribute('data-active', 'true');
+        await expect(road('pr-128')).toHaveAttribute('data-active', 'true');
+        await expect(road('pr-129')).toHaveAttribute('data-active', 'false');
+
+        fork = false;
+        await page.reload();
+        await settled(page);
         await expect(branch).toHaveCount(1);
         await expect(facility).toHaveCount(1);
         const current = await measureRoad();
