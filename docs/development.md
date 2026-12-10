@@ -45,6 +45,8 @@ Vercel Git 연동은 `main`에 머지할 때마다 해당 커밋을 프로덕션
 
 작업 브랜치의 라벨 배포는 Actions에서 Vercel API를 호출합니다. **Settings → Environments → vercel-preview**에서 배포를 허용할 브랜치로 `main`을 지정하고 Agentopia에 배포할 수 있는 팀 토큰을 환경 시크릿 `VERCEL_TOKEN`으로 등록합니다. 같은 토큰을 저장소 시크릿에도 등록했다면 환경으로 이전한 뒤 저장소에서 제거합니다. PR 이벤트는 권한이 없는 요청 워크플로만 실행합니다. 요청이 성공하면 기본 브랜치의 배포 워크플로가 GitHub API로 열린 PR, 현재 라벨과 커밋을 확인한 뒤 Vercel에 빌드를 요청합니다. 이슈의 프리뷰 라벨은 기본 브랜치의 배포 워크플로를 직접 실행합니다. PR 검사 목록의 **Vercel Preview URL → Details**에서 해당 커밋의 프리뷰를 열 수 있습니다. 이 검사의 성공은 URL 발급을 의미합니다. 빌드 완료 여부는 Vercel에서 확인합니다. 시크릿을 읽지 못하면 배포 실행 요약에 환경 이름과 시크릿 이름을 표시합니다.
 
+Vercel의 프로젝트·팀 식별자는 [`.github/vercel-project.json`](../.github/vercel-project.json) 한 곳에서 관리하며, 프리뷰 배포 스크립트는 이 파일에서 값을 읽습니다. 값이 없거나 비어 있으면 기본값으로 대체하지 않고 실행을 실패로 끝냅니다. Job 조건은 파일을 읽을 수 없으므로 [릴리스 워크플로](../.github/workflows/production-release.yml)의 조건에는 프로젝트 식별자를 한 번 더 적고, 두 값의 일치를 테스트로 검사합니다.
+
 저장소의 [main 룰셋](../.github/rulesets/main.json)을 적용하면 `main` 대상 PR은 CI의 **테스트 및 빌드**와 **UI 테스트**를 통과해야 머지할 수 있습니다. 작업 및 PR 작성 규칙은 [개발 지침](../AGENTS.md)을 따릅니다.
 
 ## 프로덕션 릴리스 기록
@@ -62,6 +64,23 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 3. 이미 누락된 태그를 복구할 때는 Vercel에서 프로덕션 도메인이 연결된 성공 배포의 **전체 Git SHA**를 확인합니다. GitHub의 Tags에서 해당 태그가 없는지 확인한 뒤 그 SHA에 `prod-<전체 SHA>` 태그를 생성합니다. 이 복구는 Git 태그만 만들며, 자동 릴리스 발행 여부는 다음 프로덕션 성공 이벤트의 실행 기록에서 확인합니다. 릴리스가 없는 태그는 자동으로 정리되지 않으므로 다음 릴리스가 발행되면 직접 삭제합니다.
 
 개발 작업이 실패할 때 해당 실행·시도의 실패 체크포인트가 없으면, 이슈에 실패 단계와 Actions 링크를 남깁니다. 이 댓글은 재개용 체크포인트를 만들거나 변경하지 않습니다. GitHub API 오류는 확인된 HTTP 상태와 공개 가능한 정형 메시지만 기록합니다. 이슈 조회·댓글 작성 자체가 실패하면 Actions에서 기록 단계의 오류를 확인합니다.
+
+## 식별자로 쓰는 이름
+
+아래 이름은 한글이어도 다른 워크플로, Ruleset, 스크립트, 관측 코드가 참조하는 식별자입니다. 표현을 다듬을 목적으로 바꾸지 않으며, 바꿀 때는 참조하는 곳과 이 목록을 같은 PR에서 함께 갱신합니다. [`test_identifier_names.py`](../.github/scripts/test_identifier_names.py)가 이 목록과 정하는 곳·참조하는 곳의 일치를 검사합니다.
+
+| 종류              | 이름                                  | 정하는 곳                                      | 참조하는 곳                                                                                                   |
+| ----------------- | ------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| workflow_run 대상 | `Vercel 프리뷰 요청`                  | `.github/workflows/vercel-preview-request.yml` | `.github/workflows/vercel-preview.yml`                                                                        |
+| workflow_run 대상 | `Vercel preview request`              | 없음(이전 이름)                                | `.github/workflows/vercel-preview.yml`                                                                        |
+| 필수 검사         | `테스트 및 빌드`                      | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
+| 필수 검사         | `UI 테스트`                           | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
+| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>`         | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                                                     |
+| 실행 제목         | `AI 개발 머지 및 종료 · 이슈 #<번호>` | `.github/workflows/ai-completion.yml`          | `server/model.ts`                                                                                             |
+
+- workflow_run 대상은 대상 워크플로의 `name`입니다. 이전 이름은 진행 중인 실행을 받기 위해 병기한 것으로, 제거할 때 이 목록에서도 지웁니다.
+- 필수 검사는 CI Job의 `name`이며 Ruleset의 필수 상태 검사와 같아야 합니다.
+- 실행 제목은 워크플로의 `run-name`입니다. 코드는 `이슈 #<번호>` 부분에서 이슈 번호를 읽으므로 이 부분만 고정하고, 앞의 표현은 워크플로가 정합니다.
 
 ## 자동 개발 이슈 작성 기준
 

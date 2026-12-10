@@ -3,12 +3,24 @@ import json
 import os
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-PROJECT = "prj_37j31S7uKMYN4GZuhHrVJoqAkqy0"
-TEAM = "team_sICp2j4Kxd3OzORQ2RYEhdzl"
+# The Vercel project and team identifiers are kept in this one file.
+SETTINGS = Path(__file__).resolve().parents[1] / "vercel-project.json"
+
+
+@lru_cache(maxsize=None)
+def settings():
+    values = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    for name in ("projectId", "teamId"):
+        value = values.get(name) if isinstance(values, dict) else None
+        if not isinstance(value, str) or not value.strip():
+            # A missing identifier is an error. No default is substituted.
+            raise RuntimeError(f"Missing {name} in .github/{SETTINGS.name}.")
+    return values
 
 
 def github(*args):
@@ -62,7 +74,7 @@ def vercel(path, params, body=None):
         raise MissingVercelToken(
             "Missing VERCEL_TOKEN in the GitHub Actions vercel-preview environment."
         )
-    url = "https://api.vercel.com/" + path + "?" + urlencode({"teamId": TEAM, **params})
+    url = "https://api.vercel.com/" + path + "?" + urlencode({"teamId": settings()["teamId"], **params})
     request = Request(url, data=json.dumps(body).encode() if body else None,
                       headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
     with urlopen(request, timeout=30) as response:
@@ -71,14 +83,15 @@ def vercel(path, params, body=None):
 
 def preview(pull):
     head = pull["head"]
+    project = settings()["projectId"]
     key = f"{pull['number']}-{head['sha']}"
-    existing = vercel("v6/deployments", {"projectId": PROJECT, "meta-agentopiaPreview": key,
+    existing = vercel("v6/deployments", {"projectId": project, "meta-agentopiaPreview": key,
                                          "state": "QUEUED,INITIALIZING,BUILDING,READY", "limit": 1})
     if existing["deployments"]:
         deployment = existing["deployments"][0]
     else:
         deployment = vercel("v13/deployments", {}, {
-            "name": "agentopia", "project": PROJECT,
+            "name": "agentopia", "project": project,
             "gitSource": {"type": "github", "repoId": head["repo"]["id"],
                           "ref": head["ref"], "sha": head["sha"]},
             "meta": {"agentopiaPreview": key},
@@ -108,6 +121,7 @@ def requested_pulls(repo, event):
 
 
 def main():
+    settings()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = event["repository"]["full_name"]
     numbers = requested_pulls(repo, event)
