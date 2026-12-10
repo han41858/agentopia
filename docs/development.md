@@ -55,7 +55,7 @@ Vercel의 프로젝트·팀 식별자는 [`.github/vercel-project.json`](../.git
 
 GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하나를 유지합니다. 새 릴리스 발행에 성공한 뒤 이전 자동 릴리스 항목과 그 태그를 함께 삭제합니다. 최신 여부는 발행이 끝난 시각이 아니라 워크플로 실행 번호로 판정합니다. 더 최신 실행의 릴리스가 이미 있으면 뒤늦게 끝난 실행은 태그와 릴리스를 만들지 않고 최신 릴리스와 태그를 그대로 둡니다. 정리 대상은 `github-actions[bot]`이 발행하고 실행 번호 표식이 있는 `prod-<전체 커밋 SHA>` 릴리스와 그 태그입니다. 프리뷰·실패 이벤트, 수동 릴리스, 릴리스가 없는 태그는 정리 대상에서 제외됩니다. 이전 프로덕션 배포의 커밋은 Vercel의 배포 기록에서 확인합니다.
 
-워크플로의 표시 이름과 실행 제목은 한국어 중심으로 표시합니다. 파일명과 작업 ID, Ruleset의 필수 상태 검사 `Vercel`, 프리뷰 링크 확인용 상태 이름 `Vercel Preview URL`은 그대로 사용합니다. 프리뷰 배포는 이름 변경 전후의 요청 워크플로를 모두 받으며 기존 저장소·커밋 및 라벨 조건을 적용합니다.
+워크플로의 표시 이름과 실행 제목은 한국어 중심으로 표시합니다. 파일명과 작업 ID, Ruleset의 필수 상태 검사 `Vercel`, 프리뷰 링크 확인용 상태 이름 `Vercel Preview URL`은 그대로 사용합니다. 프리뷰 배포는 현재 이름의 요청 워크플로만 받으며 저장소·커밋 및 라벨 조건을 적용합니다.
 
 ### 배포는 성공했는데 태그가 없을 때
 
@@ -72,7 +72,6 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 | 종류              | 이름                                  | 정하는 곳                                      | 참조하는 곳                                                                                                   |
 | ----------------- | ------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | workflow_run 대상 | `Vercel 프리뷰 요청`                  | `.github/workflows/vercel-preview-request.yml` | `.github/workflows/vercel-preview.yml`                                                                        |
-| workflow_run 대상 | `Vercel preview request`              | 없음(이전 이름)                                | `.github/workflows/vercel-preview.yml`                                                                        |
 | 필수 검사         | `테스트 및 빌드`                      | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
 | 필수 검사         | `UI 테스트`                           | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
 | 실행 제목         | `AI 자동 개발 · 이슈 #<번호>`         | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                                                     |
