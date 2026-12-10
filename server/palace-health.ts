@@ -1,5 +1,6 @@
 import { branchCenters } from './branch-roads.ts';
 import type { Report, Run, WorkflowRunRecord } from './model.ts';
+import { isCheckRun } from './pull-index.ts';
 
 export type BranchCiFailure = WorkflowRunRecord & { workflow: string };
 // The push CI of one branch. `failures` lists the workflows whose latest
@@ -15,30 +16,41 @@ const decisive = new Set(['success', 'failure']);
 
 // Runs on the branch itself are told apart from issue, deployment, and
 // schedule runs by the trigger event. Those also report the branch name.
+// A push workflow counts as CI only when the same workflow file is also seen
+// checking a PR, so a deployment that runs on push does not crack the palace.
 export function branchCi(runs: readonly Run[]): BranchCi[] {
+  const checksPulls = new Set(
+    runs
+      .filter((run) => run.event === 'pull_request' && isCheckRun(run))
+      .map((run) => run.path.split('@')[0]),
+  );
   const branches = new Map<string, BranchCi>();
   const settled = new Set<string>();
   const latestFirst = [...runs].sort((a, b) => b.id - a.id);
   for (const run of latestFirst) {
-    if (run.event !== 'push' || !run.head_branch) continue;
+    if (run.event !== 'push' || !run.head_branch || !isCheckRun(run)) continue;
     const workflow = run.path.split('@')[0];
+    if (!checksPulls.has(workflow)) continue;
     const key = JSON.stringify([run.head_branch, workflow]);
     if (settled.has(key)) continue;
-    const completed = run.status === 'completed';
-    if (completed && !decisive.has(run.conclusion ?? '')) continue;
-    // A first attempt in progress leaves the earlier result standing. The
-    // list holds only the latest attempt of a run, so a re-run in progress
-    // hides the result it replaces.
-    if (!completed && run.run_attempt <= 1) continue;
+    const result =
+      run.status === 'completed' && decisive.has(run.conclusion ?? '')
+        ? run.conclusion
+        : undefined;
+    // A first attempt without a result leaves the earlier run standing. The
+    // list holds only the latest attempt of a run, so a later attempt
+    // without a result hides the one it replaced, whether it is still
+    // running or ended cancelled or timed out.
+    if (!result && run.run_attempt <= 1) continue;
     settled.add(key);
-    if (completed && run.conclusion === 'success') continue;
+    if (result === 'success') continue;
     const entry = branches.get(run.head_branch) ?? {
       branch: run.head_branch,
       failures: [],
       pending: [],
     };
     branches.set(run.head_branch, entry);
-    if (completed)
+    if (result)
       entry.failures.push({
         title: run.name,
         url: run.html_url,
@@ -51,7 +63,7 @@ export function branchCi(runs: readonly Run[]): BranchCi[] {
   return [...branches.values()];
 }
 
-// A re-run in progress keeps the failure it replaces until it finishes.
+// A re-run without a result keeps the failure seen before it.
 export function retainBranchCi(
   current: readonly BranchCi[] = [],
   previous: readonly BranchCi[] = [],
