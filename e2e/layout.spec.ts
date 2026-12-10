@@ -2785,6 +2785,17 @@ for (const width of [1280, 411, 390, 320]) {
       const party = Array.from({ length: 5 }, () => member);
       let crowded = 2;
       let fork = false;
+      const reversedForkKey = 'e2e-reversed-plaza-fork';
+      await page.addInitScript((key) => {
+        if (sessionStorage.getItem(key) !== 'true') return;
+        // Production ranks both the junctions and cards together. Reverse only
+        // the visual card slots to exercise a crossing without changing edges.
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(
+          '.kingdom-workshops > [data-road-pr="129"] { order: -1; }',
+        );
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      }, reversedForkKey);
       await page.route('**/api/github?**', async (route) => {
         const params = new URL(route.request().url()).searchParams;
         if (
@@ -2931,59 +2942,61 @@ for (const width of [1280, 411, 390, 320]) {
           kingdom.locator(`[data-road-key="${key}"]`);
         await expect(road('pr-128')).toBeAttached();
         await expect(road('pr-129')).toBeAttached();
-        const geometry = await kingdom.evaluate((node) => {
-          function bounds({ left, top, bottom, width, height }: DOMRect) {
-            return { left, top, bottom, width, height };
-          }
-          function read(number: number, head: string) {
-            const path = node.querySelector<SVGPathElement>(
-              `[data-road-key="pr-${number}"]`,
-            )!;
-            const branch = node
-              .querySelector(`[data-road-node="${head}"] .branch-junction`)!
-              .getBoundingClientRect();
-            const card = node.querySelector(`[data-road-pr="${number}"]`)!;
-            const box = card.getBoundingClientRect();
-            const art = card
-              .querySelector('.facility-sprite')!
-              .getBoundingClientRect();
-            const matrix = path.getScreenCTM()!;
-            const length = path.getTotalLength();
-            function point(at: number) {
-              const { x, y } = path
-                .getPointAtLength(at)
-                .matrixTransform(matrix);
-              return { x, y };
+        const measureFork = () =>
+          kingdom.evaluate((node) => {
+            function bounds({ left, top, bottom, width, height }: DOMRect) {
+              return { left, top, bottom, width, height };
             }
-            function xAt(y: number) {
-              let low = 0;
-              let high = length;
-              for (let i = 0; i < 16; i++) {
-                const mid = (low + high) / 2;
-                if (point(mid).y < y) low = mid;
-                else high = mid;
+            function read(number: number, head: string) {
+              const path = node.querySelector<SVGPathElement>(
+                `[data-road-key="pr-${number}"]`,
+              )!;
+              const branch = node
+                .querySelector(`[data-road-node="${head}"] .branch-junction`)!
+                .getBoundingClientRect();
+              const card = node.querySelector(`[data-road-pr="${number}"]`)!;
+              const box = card.getBoundingClientRect();
+              const art = card
+                .querySelector('.facility-sprite')!
+                .getBoundingClientRect();
+              const matrix = path.getScreenCTM()!;
+              const length = path.getTotalLength();
+              function point(at: number) {
+                const { x, y } = path
+                  .getPointAtLength(at)
+                  .matrixTransform(matrix);
+                return { x, y };
               }
-              return point((low + high) / 2).x;
+              function xAt(y: number) {
+                let low = 0;
+                let high = length;
+                for (let i = 0; i < 16; i++) {
+                  const mid = (low + high) / 2;
+                  if (point(mid).y < y) low = mid;
+                  else high = mid;
+                }
+                return point((low + high) / 2).x;
+              }
+              return {
+                start: point(0),
+                end: point(length),
+                branch: bounds(branch),
+                card: bounds(box),
+                art: bounds(art),
+                xAt,
+              };
             }
-            return {
-              start: point(0),
-              end: point(length),
-              branch: bounds(branch),
-              card: bounds(box),
-              art: bounds(art),
-              xAt,
-            };
-          }
-          const { xAt: leftX, ...left } = read(128, 'topic');
-          const { xAt: rightX, ...right } = read(129, 'alternate');
-          const top = Math.max(left.start.y, right.start.y);
-          const bottom = Math.min(left.end.y, right.end.y);
-          const samples = Array.from({ length: 33 }, (_, i) => {
-            const y = top + ((bottom - top) * i) / 32;
-            return { y, left: leftX(y), right: rightX(y) };
+            const { xAt: leftX, ...left } = read(128, 'topic');
+            const { xAt: rightX, ...right } = read(129, 'alternate');
+            const top = Math.max(left.start.y, right.start.y);
+            const bottom = Math.min(left.end.y, right.end.y);
+            const samples = Array.from({ length: 33 }, (_, i) => {
+              const y = top + ((bottom - top) * i) / 32;
+              return { y, left: leftX(y), right: rightX(y) };
+            });
+            return { left, right, top, bottom, samples, width: innerWidth };
           });
-          return { left, right, top, bottom, samples, width: innerWidth };
-        });
+        const geometry = await measureFork();
         await testInfo.attach(`${mode} 광장 PR 분기 좌표`, {
           body: JSON.stringify(geometry, null, 2),
           contentType: 'application/json',
@@ -3013,6 +3026,80 @@ for (const width of [1280, 411, 390, 320]) {
         await expect(road('pr-128')).toHaveAttribute('data-active', 'true');
         await expect(road('pr-129')).toHaveAttribute('data-active', 'false');
 
+        if (!touch) await page.mouse.move(0, 0);
+        await page.evaluate(
+          (key) => sessionStorage.setItem(key, 'true'),
+          reversedForkKey,
+        );
+        await page.reload();
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        const crossingPaths = kingdom.locator(
+          '.branch-road-lines :is([data-road-key="pr-128"], [data-road-key="pr-129"])',
+        );
+        const crossingState = () =>
+          crossingPaths.evaluateAll((paths) =>
+            paths.map((path) => {
+              const mask = path.getAttribute('mask');
+              const id = mask?.match(/^url\(#(.+)\)$/)?.[1];
+              const gap = id
+                ? document
+                    .getElementById(id)
+                    ?.querySelector('circle[fill="black"]')
+                : undefined;
+              return {
+                key: path.getAttribute('data-road-key'),
+                d: path.getAttribute('d'),
+                active: path.getAttribute('data-active'),
+                masked: mask !== null,
+                hasGap: Number(gap?.getAttribute('r')) > 0,
+              };
+            }),
+          );
+        await expect.poll(crossingState).toEqual([
+          expect.objectContaining({
+            active: 'false',
+            masked: true,
+            hasGap: true,
+          }),
+          expect.objectContaining({
+            active: 'false',
+            masked: false,
+            hasGap: false,
+          }),
+        ]);
+        const [under, over] = await crossingState();
+        const reversed = await measureFork();
+        expect(reversed.right.card.left).toBeLessThan(reversed.left.card.left);
+        expect(reversed.left.card.top).toBeLessThan(reversed.right.card.bottom);
+        expect(reversed.right.card.top).toBeLessThan(reversed.left.card.bottom);
+        expect(reversed.bottom).toBeGreaterThan(reversed.top);
+        const first = reversed.samples[0];
+        const last = reversed.samples[reversed.samples.length - 1];
+        expect(first.left).toBeLessThan(first.right);
+        expect(last.left).toBeGreaterThan(last.right);
+        await testInfo.attach(`${mode} 광장 PR 교차 좌표`, {
+          body: JSON.stringify(reversed, null, 2),
+          contentType: 'application/json',
+        });
+
+        const underBranch = kingdom.getByRole('button', {
+          name: under.key === 'pr-128' ? '브랜치 topic' : '브랜치 alternate',
+        });
+        if (touch) await underBranch.focus();
+        else await underBranch.hover();
+        await expect.poll(crossingState).toEqual([
+          { ...over, active: 'false', masked: true, hasGap: true },
+          { ...under, active: 'true', masked: false, hasGap: false },
+        ]);
+
+        await page.evaluate(
+          (key) => sessionStorage.removeItem(key),
+          reversedForkKey,
+        );
         fork = false;
         await page.reload();
         await settled(page);
