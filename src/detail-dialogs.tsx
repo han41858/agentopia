@@ -9,7 +9,7 @@ import type {
   Region,
 } from '../server/model.ts';
 import { stages } from '../server/model.ts';
-import { palaceCiFailures } from '../server/palace-health.ts';
+import { palaceWorkflowFailures } from '../server/palace-health.ts';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind, isCurrentFacility } from './facility-kind.ts';
 import { heritageBuildings } from './heritage-arc.tsx';
@@ -515,7 +515,7 @@ export function RegionDetail({
   );
   const warnings =
     report?.warnings.filter((label) => releaseWarnings.has(label)) ?? [];
-  const ciFailures = palaceCiFailures(report);
+  const workflowFailures = palaceWorkflowFailures(report);
   if (confirmRemoval) {
     return (
       <Dialog
@@ -564,7 +564,10 @@ export function RegionDetail({
           일부 기록을 확인하지 못했습니다 · {warnings.join(', ')}
         </p>
       )}
-      <WorkflowRuns runs={ciFailures} heading="왕궁 브랜치 CI 실패" />
+      <WorkflowRuns
+        runs={workflowFailures}
+        heading="왕궁 브랜치 워크플로 실패"
+      />
       {!report && !snapshot?.error && <p>배포 기록을 조회하고 있습니다.</p>}
       {report && !history.length && !warnings.length && !snapshot?.error && (
         <p>배포 기록이 없습니다.</p>

@@ -1621,7 +1621,7 @@ test.describe('왕국 테마', () => {
   });
 });
 
-test.describe('왕궁 브랜치 CI 실패', () => {
+test.describe('왕궁 브랜치 워크플로 실패', () => {
   const failedRun = {
     title: 'CI',
     url: `https://github.com/${alpha}/actions/runs/77`,
@@ -1630,7 +1630,7 @@ test.describe('왕궁 브랜치 CI 실패', () => {
     workflow: '.github/workflows/ci.yml',
   };
 
-  test('마지막 CI가 실패한 왕궁에만 균열을 겹치고 성공하면 걷어낸다', async ({
+  test('마지막 워크플로가 실패한 왕궁에만 균열을 겹치고 성공하면 걷어낸다', async ({
     page,
   }) => {
     await mockGitHub(page);
@@ -1649,7 +1649,7 @@ test.describe('왕궁 브랜치 CI 실패', () => {
       await route.fulfill({
         json: {
           ...alphaReport,
-          branchCi: [
+          branchWorkflows: [
             // 왕궁(main)이 아닌 브랜치의 실패는 왕궁에 나타나지 않습니다.
             { branch: 'dev', failures: [failedRun], pending: [] },
             ...(failing
@@ -1666,7 +1666,7 @@ test.describe('왕궁 브랜치 CI 실패', () => {
     const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
     const palace = kingdom.getByTitle('왕궁 · main');
     const crack = kingdom.locator('[data-sprite="palaceCrack"]');
-    await expect(palace).toHaveAttribute('data-ci', 'failure');
+    await expect(palace).toHaveAttribute('data-health', 'failure');
     await expect(crack).toHaveCount(1);
     await expect(
       page
@@ -1683,7 +1683,7 @@ test.describe('왕궁 브랜치 CI 실패', () => {
     await crack.click({ force: true });
     const dialog = page.getByRole('dialog', { name: alpha });
     const failures = dialog.getByRole('region', {
-      name: '왕궁 브랜치 CI 실패',
+      name: '왕궁 브랜치 워크플로 실패',
     });
     await expect(failures.getByRole('link', { name: 'CI' })).toHaveAttribute(
       'href',
@@ -1720,6 +1720,6 @@ test.describe('왕궁 브랜치 CI 실패', () => {
     await page.getByRole('button', { name: '새로 고침' }).click();
     await settled(page);
     await expect(crack).toHaveCount(0);
-    await expect(palace).not.toHaveAttribute('data-ci');
+    await expect(palace).not.toHaveAttribute('data-health');
   });
 });

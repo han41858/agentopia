@@ -42,19 +42,6 @@ export function linkedPullIssues(
   return [...numbers];
 }
 
-// A run that checks a change: started by a PR or a push, from a repository
-// workflow other than the AI automation.
-export function isCheckRun(run: Run) {
-  const workflow = run.path.split('@')[0];
-  return (
-    (run.event === 'pull_request' || run.event === 'push') &&
-    workflow.startsWith('.github/workflows/') &&
-    !/^\.github\/workflows\/ai-(?:development|completion)(?:[-.]|$)/.test(
-      workflow,
-    )
-  );
-}
-
 const checkPriority: Partial<Record<Stage, number>> = {
   developing: 5,
   failed: 4,
@@ -130,7 +117,16 @@ export function indexPulls(
       const entry = byNumber.get(pull.number)!;
       const current = run.head_sha === pull.head.sha;
       if (current) entry.relatedRuns.push(run);
-      if (isCheckRun(run)) entry.ciHistory.push(run);
+      const workflow = run.path.split('@')[0];
+      if (
+        (run.event === 'pull_request' || run.event === 'push') &&
+        workflow.startsWith('.github/workflows/') &&
+        !/^\.github\/workflows\/ai-(?:development|completion)(?:[-.]|$)/.test(
+          workflow,
+        )
+      ) {
+        entry.ciHistory.push(run);
+      }
     }
   }
   for (const pull of pulls) {

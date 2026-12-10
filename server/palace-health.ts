@@ -1,36 +1,30 @@
 import { branchCenters } from './branch-roads.ts';
 import type { Report, Run, WorkflowRunRecord } from './model.ts';
-import { isCheckRun } from './pull-index.ts';
 
-export type BranchCiFailure = WorkflowRunRecord & { workflow: string };
-// The push CI of one branch. `failures` lists the workflows whose latest
+export type BranchWorkflowFailure = WorkflowRunRecord & { workflow: string };
+// The workflows of one branch. `failures` lists the workflows whose latest
 // decisive result is a failure. `pending` lists the workflows whose result
 // cannot be read from this response because a re-run hides it.
-export type BranchCi = {
+export type BranchWorkflows = {
   branch: string;
-  failures: BranchCiFailure[];
+  failures: BranchWorkflowFailure[];
   pending: string[];
 };
 
 const decisive = new Set(['success', 'failure']);
 
-// Runs on the branch itself are told apart from issue, deployment, and
-// schedule runs by the trigger event. Those also report the branch name.
-// A push workflow counts as CI only when the same workflow file is also seen
-// checking a PR, so a deployment that runs on push does not crack the palace.
-export function branchCi(runs: readonly Run[]): BranchCi[] {
-  const checksPulls = new Set(
-    runs
-      .filter((run) => run.event === 'pull_request' && isCheckRun(run))
-      .map((run) => run.path.split('@')[0]),
-  );
-  const branches = new Map<string, BranchCi>();
+// Every workflow that runs on the branch counts, whatever starts it: push CI,
+// deployments, issue automation, schedules. Runs that check a PR belong to
+// the PR and are left out.
+const pullEvents = new Set(['pull_request', 'pull_request_target']);
+
+export function branchWorkflows(runs: readonly Run[]): BranchWorkflows[] {
+  const branches = new Map<string, BranchWorkflows>();
   const settled = new Set<string>();
   const latestFirst = [...runs].sort((a, b) => b.id - a.id);
   for (const run of latestFirst) {
-    if (run.event !== 'push' || !run.head_branch || !isCheckRun(run)) continue;
+    if (!run.head_branch || pullEvents.has(run.event)) continue;
     const workflow = run.path.split('@')[0];
-    if (!checksPulls.has(workflow)) continue;
     const key = JSON.stringify([run.head_branch, workflow]);
     if (settled.has(key)) continue;
     const result =
@@ -64,10 +58,10 @@ export function branchCi(runs: readonly Run[]): BranchCi[] {
 }
 
 // A re-run without a result keeps the failure seen before it.
-export function retainBranchCi(
-  current: readonly BranchCi[] = [],
-  previous: readonly BranchCi[] = [],
-): BranchCi[] {
+export function retainBranchWorkflows(
+  current: readonly BranchWorkflows[] = [],
+  previous: readonly BranchWorkflows[] = [],
+): BranchWorkflows[] {
   const prior = new Map(previous.map((entry) => [entry.branch, entry]));
   return current.flatMap((entry) => {
     const waiting = new Set(entry.pending);
@@ -82,12 +76,13 @@ export function retainBranchCi(
   });
 }
 
-export function palaceCiFailures(
-  report?: Pick<Report, 'branchCi' | 'branchInventory'>,
-): BranchCiFailure[] {
+export function palaceWorkflowFailures(
+  report?: Pick<Report, 'branchWorkflows' | 'branchInventory'>,
+): BranchWorkflowFailure[] {
   if (!report?.branchInventory) return [];
   const { palace } = branchCenters(report.branchInventory);
   return (
-    report.branchCi?.find(({ branch }) => branch === palace)?.failures ?? []
+    report.branchWorkflows?.find(({ branch }) => branch === palace)?.failures ??
+    []
   );
 }

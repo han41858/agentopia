@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { reportSnapshot } from '../src/snapshot.ts';
 import type { Report, Run } from './model.ts';
 import {
-  branchCi as judge,
-  palaceCiFailures,
-  retainBranchCi,
+  branchWorkflows,
+  palaceWorkflowFailures,
+  retainBranchWorkflows,
 } from './palace-health.ts';
 
 const ci = '.github/workflows/ci.yml';
@@ -32,15 +32,6 @@ function run(id: number, fields: Partial<Run> = {}): Run {
   };
 }
 
-// Both workflows are also seen checking a PR, which marks them as CI.
-const pullChecks = [ci, lint].map((path, index) =>
-  run(-1 - index, { path, event: 'pull_request', head_branch: 'feature' }),
-);
-
-function branchCi(runs: Run[]) {
-  return judge([...pullChecks, ...runs]);
-}
-
 function report(fields: Partial<Report> = {}): Report {
   return {
     quests: [],
@@ -54,15 +45,15 @@ function report(fields: Partial<Report> = {}): Report {
 
 function failedWorkflows(runs: Run[], branch = 'main') {
   return (
-    branchCi(runs)
+    branchWorkflows(runs)
       .find((entry) => entry.branch === branch)
       ?.failures.map(({ workflow }) => workflow) ?? []
   );
 }
 
-test('the latest push CI failure cracks the branch and a later success restores it', () => {
+test('the latest failure of a workflow cracks the branch and a later success restores it', () => {
   const failed = run(2, { conclusion: 'failure' });
-  assert.deepEqual(branchCi([run(1), failed]), [
+  assert.deepEqual(branchWorkflows([run(1), failed]), [
     {
       branch: 'main',
       failures: [
@@ -77,8 +68,8 @@ test('the latest push CI failure cracks the branch and a later success restores 
       pending: [],
     },
   ]);
-  assert.deepEqual(branchCi([run(1), failed, run(3)]), []);
-  assert.deepEqual(branchCi([]), []);
+  assert.deepEqual(branchWorkflows([run(1), failed, run(3)]), []);
+  assert.deepEqual(branchWorkflows([]), []);
 });
 
 test('each workflow keeps its own latest result', () => {
@@ -95,7 +86,7 @@ test('each workflow keeps its own latest result', () => {
 
 test('undecided runs neither crack the branch nor clear a failure', () => {
   for (const conclusion of ['cancelled', 'timed_out', 'skipped', 'neutral']) {
-    assert.deepEqual(branchCi([run(1), run(2, { conclusion })]), []);
+    assert.deepEqual(branchWorkflows([run(1), run(2, { conclusion })]), []);
     assert.deepEqual(
       failedWorkflows([
         run(1, { conclusion: 'failure' }),
@@ -106,7 +97,7 @@ test('undecided runs neither crack the branch nor clear a failure', () => {
   }
   for (const status of ['queued', 'in_progress']) {
     const active = run(2, { status, conclusion: null });
-    assert.deepEqual(branchCi([run(1), active]), []);
+    assert.deepEqual(branchWorkflows([run(1), active]), []);
     assert.deepEqual(
       failedWorkflows([run(1, { conclusion: 'failure' }), active]),
       [ci],
@@ -114,68 +105,73 @@ test('undecided runs neither crack the branch nor clear a failure', () => {
   }
 });
 
-test('runs outside the branch push CI are ignored', () => {
+test('any workflow on the branch counts, whatever starts it', () => {
+  const deploy = '.github/workflows/production-release.yml';
+  const events = [
+    'push',
+    'repository_dispatch',
+    'workflow_run',
+    'issues',
+    'schedule',
+    'workflow_dispatch',
+  ];
+  for (const event of events) {
+    const failedDeploy = run(2, { path: deploy, event, conclusion: 'failure' });
+    assert.deepEqual(failedWorkflows([run(1), failedDeploy]), [deploy]);
+    // The same workflow succeeding again clears it. Another one does not.
+    assert.deepEqual(failedWorkflows([failedDeploy, run(3)]), [deploy]);
+    assert.deepEqual(
+      branchWorkflows([failedDeploy, run(3, { path: deploy, event })]),
+      [],
+    );
+  }
+});
+
+test('PR checks and other branches do not crack the palace', () => {
   const failure = { conclusion: 'failure' };
   assert.deepEqual(
-    branchCi([
+    branchWorkflows([
       run(1, { ...failure, event: 'pull_request', head_branch: 'feature' }),
-      run(2, { ...failure, event: 'issues' }),
-      run(3, { ...failure, event: 'workflow_run' }),
-      run(4, { ...failure, event: 'repository_dispatch' }),
-      run(5, { ...failure, event: 'schedule' }),
-      run(6, { ...failure, event: 'workflow_dispatch' }),
+      run(2, { ...failure, event: 'pull_request' }),
+      run(3, { ...failure, event: 'pull_request_target' }),
     ]),
     [],
   );
-  const runs = [run(7, { ...failure, head_branch: 'feature' })];
+  const runs = [run(4, { ...failure, head_branch: 'feature' })];
   assert.deepEqual(failedWorkflows(runs, 'feature'), [ci]);
-  assert.deepEqual(palaceCiFailures(report({ branchCi: branchCi(runs) })), []);
-});
-
-test('a push workflow counts only with evidence that it is CI', () => {
-  const deploy = '.github/workflows/production-release.yml';
-  const failedDeploy = run(2, {
-    path: deploy,
-    name: '프로덕션 릴리스',
-    conclusion: 'failure',
-  });
-  assert.deepEqual(branchCi([run(1), failedDeploy]), []);
-  // The same file checking a PR is what marks a workflow as CI.
-  assert.deepEqual(judge([run(1, { conclusion: 'failure' })]), []);
   assert.deepEqual(
-    judge([
-      run(1, { conclusion: 'failure' }),
-      run(2, { event: 'pull_request', head_branch: 'feature' }),
-    ])[0].failures.map(({ workflow }) => workflow),
-    [ci],
-  );
-  const automation = '.github/workflows/ai-development.yml';
-  assert.deepEqual(
-    judge([
-      run(1, { path: automation, conclusion: 'failure' }),
-      run(2, { path: automation, event: 'pull_request' }),
-    ]),
+    palaceWorkflowFailures(report({ branchWorkflows: branchWorkflows(runs) })),
     [],
   );
 });
 
 test('a re-run that ends without a result keeps the failure it replaced', () => {
-  const failed = branchCi([run(1), run(2, { conclusion: 'failure' })]);
+  const failed = branchWorkflows([run(1), run(2, { conclusion: 'failure' })]);
   for (const conclusion of ['cancelled', 'timed_out', 'skipped']) {
-    const rerun = branchCi([run(1), run(2, { conclusion, run_attempt: 2 })]);
+    const rerun = branchWorkflows([
+      run(1),
+      run(2, { conclusion, run_attempt: 2 }),
+    ]);
     assert.deepEqual(rerun, [{ branch: 'main', failures: [], pending: [ci] }]);
     assert.deepEqual(
-      retainBranchCi(rerun, failed)[0].failures.map(({ workflow }) => workflow),
+      retainBranchWorkflows(rerun, failed)[0].failures.map(
+        ({ workflow }) => workflow,
+      ),
       [ci],
     );
     // The state survives later refreshes until a decisive result arrives.
     assert.equal(
-      retainBranchCi(rerun, retainBranchCi(rerun, failed))[0].failures.length,
+      retainBranchWorkflows(rerun, retainBranchWorkflows(rerun, failed))[0]
+        .failures.length,
       1,
     );
     assert.deepEqual(
-      retainBranchCi(
-        branchCi([run(1), run(2, { conclusion, run_attempt: 2 }), run(3)]),
+      retainBranchWorkflows(
+        branchWorkflows([
+          run(1),
+          run(2, { conclusion, run_attempt: 2 }),
+          run(3),
+        ]),
         failed,
       ),
       [],
@@ -184,38 +180,46 @@ test('a re-run that ends without a result keeps the failure it replaced', () => 
 });
 
 test('a re-run in progress keeps the failure seen before it', () => {
-  const failed = branchCi([run(1), run(2, { conclusion: 'failure' })]);
-  const rerun = branchCi([
+  const failed = branchWorkflows([run(1), run(2, { conclusion: 'failure' })]);
+  const rerun = branchWorkflows([
     run(1),
     run(2, { status: 'in_progress', conclusion: null, run_attempt: 2 }),
   ]);
   assert.deepEqual(rerun, [{ branch: 'main', failures: [], pending: [ci] }]);
   assert.deepEqual(
-    retainBranchCi(rerun, failed)[0].failures.map(({ workflow }) => workflow),
+    retainBranchWorkflows(rerun, failed)[0].failures.map(
+      ({ workflow }) => workflow,
+    ),
     [ci],
   );
   // Without an earlier observation the hidden result is not taken as a failure.
-  assert.deepEqual(retainBranchCi(rerun)[0].failures, []);
-  assert.deepEqual(retainBranchCi(rerun, branchCi([run(1)]))[0].failures, []);
+  assert.deepEqual(retainBranchWorkflows(rerun)[0].failures, []);
   assert.deepEqual(
-    retainBranchCi(branchCi([run(1), run(2, { run_attempt: 2 })]), failed),
+    retainBranchWorkflows(rerun, branchWorkflows([run(1)]))[0].failures,
+    [],
+  );
+  assert.deepEqual(
+    retainBranchWorkflows(
+      branchWorkflows([run(1), run(2, { run_attempt: 2 })]),
+      failed,
+    ),
     [],
   );
 });
 
 test('the palace reads its own branch and keeps the last state when Actions cannot be read', () => {
   const failed = report({
-    branchCi: branchCi([run(1, { conclusion: 'failure' })]),
+    branchWorkflows: branchWorkflows([run(1, { conclusion: 'failure' })]),
   });
-  assert.equal(palaceCiFailures(failed).length, 1);
+  assert.equal(palaceWorkflowFailures(failed).length, 1);
   assert.deepEqual(
-    palaceCiFailures({ ...failed, branchInventory: undefined }),
+    palaceWorkflowFailures({ ...failed, branchInventory: undefined }),
     [],
   );
   assert.deepEqual(
-    palaceCiFailures(
+    palaceWorkflowFailures(
       report({
-        branchCi: failed.branchCi,
+        branchWorkflows: failed.branchWorkflows,
         branchInventory: {
           defaultBranch: 'dev',
           names: ['dev', 'master'],
@@ -228,10 +232,10 @@ test('the palace reads its own branch and keeps the last state when Actions cann
 
   const previous = reportSnapshot(failed);
   const unread = reportSnapshot(
-    report({ branchCi: [], warnings: ['Actions'] }),
+    report({ branchWorkflows: [], warnings: ['Actions'] }),
     previous,
   );
-  assert.equal(palaceCiFailures(unread.report).length, 1);
-  const recovered = reportSnapshot(report({ branchCi: [] }), unread);
-  assert.deepEqual(palaceCiFailures(recovered.report), []);
+  assert.equal(palaceWorkflowFailures(unread.report).length, 1);
+  const recovered = reportSnapshot(report({ branchWorkflows: [] }), unread);
+  assert.deepEqual(palaceWorkflowFailures(recovered.report), []);
 });

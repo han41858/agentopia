@@ -21,7 +21,7 @@
 | 미리보기                                                    | 이름        | 표시 기준                       | 원본                                                                     |
 | ----------------------------------------------------------- | ----------- | ------------------------------- | ------------------------------------------------------------------------ |
 | ![왕궁](../assets/kingdom/palace.svg)                       | 왕궁        | 저장소의 중심                   | [palace.svg](../assets/kingdom/palace.svg)                               |
-| ![왕궁 균열](../assets/kingdom/palace-crack.svg)            | 왕궁 균열   | 왕궁 브랜치의 마지막 CI 실패    | [palace-crack.svg](../assets/kingdom/palace-crack.svg)                   |
+| ![왕궁 균열](../assets/kingdom/palace-crack.svg)            | 왕궁 균열   | 왕궁 브랜치의 워크플로 실패     | [palace-crack.svg](../assets/kingdom/palace-crack.svg)                   |
 | ![광장](../assets/kingdom/plaza.svg)                        | 개발 광장   | 개발 활동의 중심                | [plaza.svg](../assets/kingdom/plaza.svg)                                 |
 | ![해자와 다리](../assets/kingdom/moat-bridge.svg)           | 해자와 다리 | 왕궁과 개발 광장 사이           | [moat-bridge.svg](../assets/kingdom/moat-bridge.svg)                     |
 | ![완공 기념비](../assets/kingdom/legacy-monument.svg)       | 완공 기념비 | 머지된 PR                       | [legacy-monument.svg](../assets/kingdom/legacy-monument.svg)             |
