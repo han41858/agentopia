@@ -4,7 +4,7 @@ from automation_report import gate_skipped, report_snapshot
 
 
 def run(identifier, issue, conclusion="success"):
-    return {"id": identifier, "display_title": f"AI 자동 개발 · 이슈 #{issue}",
+    return {"id": identifier, "display_title": f"AI development for Issue #{issue}",
             "conclusion": conclusion, "status": "completed", "run_attempt": 1}
 
 

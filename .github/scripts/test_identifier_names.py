@@ -101,8 +101,7 @@ class IdentifierNamesTest(unittest.TestCase):
                 self.assertEqual(report.RUN_TITLE.fullmatch(title)[1], "123")
             if "server/model.ts" in users:
                 prefix = re.escape(name.removesuffix(" #<번호>"))
-                # The title is the whole pattern, with no other accepted form.
-                self.assertRegex(read("server/model.ts"), r"/\^" + prefix + r" #\(")
+                self.assertRegex(read("server/model.ts"), prefix + r"\) #\(")
 
 
 if __name__ == "__main__":

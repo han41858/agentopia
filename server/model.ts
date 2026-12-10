@@ -314,16 +314,20 @@ function completionWorkflow(run: Run) {
 }
 
 function completionIssue(run: Run) {
-  const match = /^AI 개발 머지 및 종료 · 이슈 #([1-9]\d*)$/.exec(
-    run.display_title,
-  );
+  const match =
+    /^(?:AI completion for Issue|AI 개발 머지 및 종료 · 이슈) #([1-9]\d*)$/.exec(
+      run.display_title,
+    );
   return match ? Number(match[1]) : undefined;
 }
 
 export function runIssue(run: Run) {
   if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
   // Completion and sync runs do not assign a developer or reviewer.
-  const match = /^AI 자동 개발 · 이슈 #(\d+)$/.exec(run.display_title);
+  const match =
+    /^(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #(\d+)$/.exec(
+      run.display_title,
+    );
   return match ? Number(match[1]) : undefined;
 }
 

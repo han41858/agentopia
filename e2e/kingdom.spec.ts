@@ -63,7 +63,7 @@ function moneyFlowProgressReport() {
     run_attempt: 1,
     path: '.github/workflows/ai-development.yml',
     name: 'AI development',
-    display_title: `AI 자동 개발 · 이슈 #${number}`,
+    display_title: `AI development for Issue #${number}`,
     status: 'in_progress',
     conclusion: null,
     html_url: `${url}/actions/runs/${run}`,
