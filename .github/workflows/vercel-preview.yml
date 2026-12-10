@@ -25,6 +25,7 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository)
     environment: vercel-preview
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     concurrency:
       group: agentopia-labeled-vercel-previews
       queue: max

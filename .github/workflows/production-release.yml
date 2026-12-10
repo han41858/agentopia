@@ -17,6 +17,7 @@ jobs:
       github.event.client_payload.environment == 'production' &&
       github.event.client_payload.git.ref == 'main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     concurrency:
       group: agentopia-production-release
       queue: max

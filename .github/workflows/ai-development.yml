@@ -148,6 +148,7 @@ jobs:
     needs: complete
     if: failure() && needs.complete.result == 'failure'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     concurrency:
       group: ai-development-issue-${{ github.event.issue.number || inputs.issue }}
       queue: max
@@ -180,6 +181,7 @@ jobs:
       !cancelled() && needs.develop.outputs.sequence_parent != '' &&
       needs.complete.result != 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: write
     steps:
