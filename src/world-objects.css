@@ -88,7 +88,16 @@
   color: var(--accent);
   text-align: center;
 }
+/* The crack shares the palace's grid cell, so it follows the same box. */
+.kingdom-crest,
+.palace-crack {
+  grid-area: 1 / 1;
+}
+.palace-crack {
+  pointer-events: none;
+}
 .kingdom-label {
+  grid-row: 2;
   /* Use the palace sprite's transparent foot without shrinking the button. */
   position: relative;
   inset-block-start: -8px;

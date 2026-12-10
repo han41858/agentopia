@@ -1,6 +1,7 @@
 import { indexPulls, pullIssue } from './pull-index.ts';
 export { linkedPullIssues, pullIssue } from './pull-index.ts';
 import type { BranchInventory, BranchPull } from './branch-roads.ts';
+import type { BranchWorkflows } from './palace-health.ts';
 import { summarizeActivity } from './activity.ts';
 import type { ActivityProfile, PullActivity } from './activity.ts';
 
@@ -203,6 +204,7 @@ export type Report = {
   forges?: PullQuest[];
   branchInventory?: BranchInventory & { private?: boolean };
   branchPulls?: BranchPull[];
+  branchWorkflows?: BranchWorkflows[];
   tags?: { name: string; committedAt?: string }[];
   tagsPartial?: boolean;
   releases: Release[];
