@@ -348,7 +348,125 @@ export function pullActor(login?: string, type?: string): Agent | undefined {
   }
 }
 
-export function readState(comment: Comment, region: Region) {
+// Statuses of the shared record format that this map can place on a stage.
+// Project statuses in automationStages stay valid in both formats.
+const commonStages: Record<string, Stage> = {
+  ...automationStages,
+  waiting_dependency: 'queued',
+  waiting_merge: 'merging',
+  ci_failed: 'ci',
+  repairing_ci: 'revising',
+  recovering_base: 'revising',
+  stopped: 'attention',
+  completed: 'complete',
+};
+
+const commonVersion = 1;
+const code = /^[a-z]+(?:_[a-z]+)*$/;
+const commit = /^[a-f0-9]{40}$/;
+const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+const commonRequired: Record<string, (value: unknown) => boolean> = {
+  version: (value) => value === commonVersion,
+  issue: positiveInteger,
+  status: (value) => typeof value === 'string' && code.test(value),
+  runId: positiveInteger,
+  attempt: positiveInteger,
+  updatedAt: (value) =>
+    typeof value === 'string' &&
+    utcTime.test(value) &&
+    Number.isFinite(Date.parse(value)),
+};
+
+const commonOptional: Record<string, (value: unknown) => boolean> = {
+  pullNumber: positiveInteger,
+  base: (value) => typeof value === 'string' && commit.test(value),
+  head: (value) => typeof value === 'string' && commit.test(value),
+  phase: (value) => typeof value === 'string' && code.test(value),
+  developer: (value) => value === 'codex' || value === 'claude',
+  reviewer: (value) => value === 'codex' || value === 'claude',
+  model: (value) => typeof value === 'string',
+  reasonCode: (value) => typeof value === 'string' && code.test(value),
+  reason: (value) => typeof value === 'string',
+  resumable: (value) => typeof value === 'boolean',
+};
+
+const reasonCodeStatuses = ['needs_human', 'failed', 'stopped', 'ci_failed'];
+
+// A record in the shared format is read from `common` alone. Fields outside
+// it never fill in or correct a shared field.
+function readCommonState(common: unknown): AutomationState | undefined {
+  if (typeof common !== 'object' || common === null || Array.isArray(common))
+    return;
+  const fields = common as Record<string, unknown>;
+  for (const [name, valid] of Object.entries(commonRequired))
+    if (!Object.hasOwn(fields, name) || !valid(fields[name])) return;
+  for (const [name, valid] of Object.entries(commonOptional))
+    if (Object.hasOwn(fields, name) && !valid(fields[name])) return;
+  const state = fields as AutomationState & { reasonCode?: string };
+  if (reasonCodeStatuses.includes(state.status) && !state.reasonCode) return;
+  return {
+    issue: state.issue,
+    runId: state.runId,
+    attempt: state.attempt,
+    status: state.status,
+    pullNumber: state.pullNumber,
+    base: state.base,
+    head: state.head,
+    phase: state.phase,
+    developer: state.developer,
+    reviewer: state.reviewer,
+    reason: state.reason,
+  };
+}
+
+function readLegacyState(
+  record: Record<string, unknown>,
+): AutomationState | undefined {
+  const {
+    run: alias,
+    pr,
+    pull,
+    ...state
+  } = record as AutomationState & {
+    run?: unknown;
+    pr?: unknown;
+    pull?: unknown;
+  };
+  const run =
+    typeof alias === 'string' && String(Number(alias)) === alias
+      ? Number(alias)
+      : alias;
+  const runId = state.runId === undefined ? run : state.runId;
+  const pullNumber = state.pullNumber ?? pr ?? pull;
+  if (
+    positiveInteger(runId) &&
+    (alias === undefined || run === runId) &&
+    (state.attempt === undefined || positiveInteger(state.attempt)) &&
+    typeof state.status === 'string' &&
+    Object.hasOwn(automationStages, state.status)
+  )
+    return {
+      ...state,
+      runId,
+      pullNumber: positiveInteger(pullNumber) ? pullNumber : undefined,
+    };
+}
+
+export type StateReading =
+  | { kind: 'common' | 'legacy'; state: AutomationState }
+  // The record declares the shared format but cannot be read as one. It is
+  // not read as a legacy record either; only its workflow run is shown.
+  | { kind: 'unsupported'; issue: number };
+
+export function classifyState(
+  comment: Comment,
+  region: Region,
+): StateReading | undefined {
   if (comment.user?.login !== 'github-actions[bot]') return;
   const prefix = `<!-- ${region.slug.split('/')[1]}-ai-state:`;
   const offset = comment.body?.lastIndexOf(prefix) ?? -1;
@@ -357,45 +475,30 @@ export function readState(comment: Comment, region: Region) {
     .slice(offset + prefix.length)
     .match(/^([a-zA-Z0-9+/=]+) -->\s*$/);
   if (!marker) return;
+  const issue = Number(comment.issue_url.split('/').pop());
+  let record: unknown;
   try {
-    const {
-      run: alias,
-      pr,
-      pull,
-      ...state
-    } = JSON.parse(
-      Buffer.from(marker[1], 'base64').toString('utf8'),
-    ) as AutomationState & { run?: unknown; pr?: unknown; pull?: unknown };
-    const run =
-      typeof alias === 'string' && String(Number(alias)) === alias
-        ? Number(alias)
-        : alias;
-    const runId = state.runId === undefined ? run : state.runId;
-    const pullNumber = state.pullNumber ?? pr ?? pull;
-    if (
-      typeof runId === 'number' &&
-      Number.isSafeInteger(runId) &&
-      runId > 0 &&
-      (alias === undefined || run === runId) &&
-      (state.attempt === undefined ||
-        (Number.isSafeInteger(state.attempt) && state.attempt > 0)) &&
-      state.issue === Number(comment.issue_url.split('/').pop()) &&
-      typeof state.status === 'string' &&
-      Object.hasOwn(automationStages, state.status)
-    )
-      return {
-        ...state,
-        runId,
-        pullNumber:
-          typeof pullNumber === 'number' &&
-          Number.isSafeInteger(pullNumber) &&
-          pullNumber > 0
-            ? pullNumber
-            : undefined,
-      };
+    record = JSON.parse(Buffer.from(marker[1], 'base64').toString('utf8'));
   } catch {
     return;
   }
+  if (typeof record !== 'object' || record === null || Array.isArray(record))
+    return;
+  if (Object.hasOwn(record, 'common')) {
+    const state = readCommonState((record as { common: unknown }).common);
+    return state &&
+      state.issue === issue &&
+      Object.hasOwn(commonStages, state.status)
+      ? { kind: 'common', state }
+      : { kind: 'unsupported', issue };
+  }
+  const state = readLegacyState(record as Record<string, unknown>);
+  if (state && state.issue === issue) return { kind: 'legacy', state };
+}
+
+export function readState(comment: Comment, region: Region) {
+  const reading = classifyState(comment, region);
+  return reading && reading.kind !== 'unsupported' ? reading.state : undefined;
 }
 
 type StateRecord = { state: AutomationState; comment: Comment };
@@ -615,9 +718,27 @@ export function selectIssueAutomation(
       previewFollowUps.set(run.id, run);
     }
   }
+  // An unsupported record hides the records written before it on the same
+  // issue, so that an older record is not shown as the current state.
+  const unsupported = new Map<number, number>();
+  for (const comment of comments) {
+    const reading = classifyState(comment, region);
+    if (reading?.kind !== 'unsupported') continue;
+    const updated = Date.parse(comment.updated_at);
+    unsupported.set(
+      reading.issue,
+      Math.max(
+        unsupported.get(reading.issue) ?? -Infinity,
+        Number.isNaN(updated) ? Infinity : updated,
+      ),
+    );
+  }
   for (const comment of comments) {
     const state = readState(comment, region);
     if (!state) continue;
+    const hidden = unsupported.get(state.issue);
+    if (hidden !== undefined && !(Date.parse(comment.updated_at) > hidden))
+      continue;
     const entry = forIssue(state.issue);
     entry.records.push({ state, comment });
     // This follow-up has no issue number in its run title. The bot checkpoint
@@ -1287,7 +1408,7 @@ export function makeQuests(
           : previousDeveloper);
     const reviewer =
       assignedReviewer ?? (pull && pullLinks.get(pull.number)?.reviewer);
-    let stage: Stage = state ? automationStages[state.status] : 'idle';
+    let stage: Stage = state ? commonStages[state.status] : 'idle';
     const automationStatus: Quest['automationStatus'] =
       state && record
         ? {
