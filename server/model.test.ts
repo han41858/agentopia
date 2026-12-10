@@ -39,7 +39,7 @@ const run = (number: number, overrides: Partial<Run> = {}): Run => ({
   run_attempt: 1,
   path: '.github/workflows/ai-development.yml',
   name: 'AI development',
-  display_title: `AI development for Issue #${number}`,
+  display_title: `AI 자동 개발 · 이슈 #${number}`,
   status: 'in_progress',
   conclusion: null,
   html_url: `https://github.com/han41858/commit-trail/actions/runs/${number + 100}`,
@@ -651,7 +651,7 @@ test('automation stage display matrix keeps issue and current PR feedback visibl
   const completion = run(2, {
     id: 700,
     path: '.github/workflows/ai-completion.yml',
-    display_title: 'AI completion for Issue #2',
+    display_title: 'AI 개발 머지 및 종료 · 이슈 #2',
     event: 'workflow_dispatch',
   });
   const failedCI = { ...ci, conclusion: 'failure' };
@@ -1043,18 +1043,19 @@ test('a failed completion job preserves approval only for the same attempt and P
   assert.equal(stage('in_progress', null, sha, 2), 'failed');
 });
 
-test('localized Agentopia runs and historical English titles preserve issue association', () => {
+test('only the localized run title preserves issue association', () => {
+  const development = run(2, { display_title: 'AI 자동 개발 · 이슈 #2' });
+  assert.equal(runIssue(development), 2);
+  assert.equal(
+    runIssue({ ...development, path: '.github/workflows/other.yml' }),
+    undefined,
+  );
   for (const display_title of [
-    'AI 자동 개발 · 이슈 #2',
     'AI development for Issue #2',
     'AI development · refresh · Issue #2',
+    'AI completion for Issue #2',
   ]) {
-    const development = run(2, { display_title });
-    assert.equal(runIssue(development), 2);
-    assert.equal(
-      runIssue({ ...development, path: '.github/workflows/other.yml' }),
-      undefined,
-    );
+    assert.equal(runIssue(run(2, { display_title })), undefined);
   }
 });
 
@@ -1066,7 +1067,7 @@ test('completion runs and transition badges follow the current work PR', () => {
     id: 200,
     path: '.github/workflows/ai-completion.yml',
     name: 'AI completion',
-    display_title: 'AI completion for Issue #2',
+    display_title: 'AI 개발 머지 및 종료 · 이슈 #2',
     event: 'workflow_dispatch',
   });
   const observe = (runs: Run[], current = pull) => {
@@ -2855,7 +2856,7 @@ test('Money Flow execution sections assign roles only to their linked attempt', 
   const developmentRun = {
     ...current,
     id: id + 1,
-    display_title: 'AI development for Issue #193',
+    display_title: 'AI 자동 개발 · 이슈 #193',
   };
   const observedPull = {
     ...pull,
@@ -3076,7 +3077,7 @@ test('Money Flow keeps Codex on a linked PR after development gives way to a rev
   };
   const active = run(issueNumber, {
     id: 46852916299,
-    display_title: 'AI development · refresh · Issue #198',
+    display_title: 'AI 자동 개발 · 이슈 #198',
     event: 'workflow_dispatch',
   });
   const marker = comment(

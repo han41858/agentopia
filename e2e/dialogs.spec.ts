@@ -1720,7 +1720,7 @@ test.describe('상세 창', () => {
       run_attempt: 1,
       path: '.github/workflows/ai-development.yml',
       name: 'AI development',
-      display_title: 'AI development for Issue #78',
+      display_title: 'AI 자동 개발 · 이슈 #78',
       status: 'completed',
       conclusion: 'failure',
       html_url: `https://github.com/${alpha}/actions/runs/${id}`,

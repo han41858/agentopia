@@ -11,7 +11,7 @@ from issue_journal import GitHubError, OUTCOMES, REPO, checkpoint, event_counts,
 
 
 RUN_TITLE = re.compile(
-    r"(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #([1-9]\d*)"
+    r"AI 자동 개발 · 이슈 #([1-9]\d*)"
 )
 
 

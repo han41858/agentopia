@@ -3,7 +3,7 @@ run-name: Vercel 프리뷰 배포
 
 on:
   workflow_run:
-    workflows: [Vercel 프리뷰 요청, Vercel preview request]
+    workflows: [Vercel 프리뷰 요청]
     types: [completed]
   issues:
     types: [labeled]
