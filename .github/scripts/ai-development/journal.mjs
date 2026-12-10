@@ -97,6 +97,126 @@ function omittedLine({ from, to, counts }) {
   return `생략된 ${range}: ${text} <!-- omitted:${from}-${to}:${data} -->\n`;
 }
 
+// Shared record format read by observers. See "상태 기록 공통 필드" in docs/development.md.
+const commonVersion = 1;
+// Internal statuses keep their names; the two closures have no stage of their own.
+export const commonStatuses = {
+  developing: 'developing',
+  reviewing: 'reviewing',
+  revising: 'revising',
+  recovering: 'recovering',
+  waiting_ci: 'waiting_ci',
+  ready: 'ready',
+  failed: 'failed',
+  needs_human: 'needs_human',
+  merged: 'merged',
+  reopened: 'reopened',
+  closed_unplanned: 'stopped',
+  superseded: 'stopped',
+};
+// The internal phase is display text. Agent names are removed before the lookup.
+export const commonPhases = {
+  '실행 준비': 'preflight',
+  개발: 'development',
+  'PR 포맷 수정': 'ci_repair',
+  '개발 변경 적용': 'validation',
+  '리뷰 전 CI': 'ci',
+  'PR 커밋 확인': 'review',
+  리뷰: 'review',
+  '리뷰 게시': 'review',
+  '완료 확인': 'completion',
+  완료: 'completion',
+};
+const defaultReasonCodes = {
+  needs_human: 'human_review_required',
+  failed: 'execution_failed',
+  closed_unplanned: 'closed_unplanned',
+  superseded: 'superseded',
+};
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const isCode = (value) =>
+  typeof value === 'string' && /^[a-z]+(?:_[a-z]+)*$/.test(value);
+const isCommit = (value) =>
+  typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+const isUtcTime = (value) =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) &&
+  Number.isFinite(Date.parse(value));
+
+function commonPhase(state) {
+  if (state.status === 'reopened' || commonStatuses[state.status] === 'stopped')
+    return;
+  // An approved head waits for its required CI whichever step recorded it.
+  if (state.status === 'ready') return 'ci';
+  const recovery = state.recovery ?? {};
+  const text = String(state.phase ?? '').replace(/^(?:Codex|Claude) /, '');
+  const phase = Object.hasOwn(commonPhases, text)
+    ? commonPhases[text]
+    : undefined;
+  if (
+    phase === 'preflight' &&
+    ['update', 'conflict'].includes(recovery.pending)
+  )
+    return 'base_refresh';
+  if (
+    phase === 'validation' &&
+    ['branch', 'commit', 'pull'].includes(recovery.pending)
+  )
+    return 'publication';
+  if (phase === 'development') {
+    const repair = recovery.ciRepair;
+    if (
+      repair &&
+      repair.runId === state.runId &&
+      repair.sourceHead === state.head
+    )
+      return 'ci_repair';
+    if (state.status === 'revising') return 'revision';
+  }
+  return phase;
+}
+
+// Builds the shared fields from the internal state without changing it.
+// A state that cannot fill every required field gets no shared record.
+export function commonState(state, at) {
+  const status = Object.hasOwn(commonStatuses, state.status)
+    ? commonStatuses[state.status]
+    : undefined;
+  if (
+    !status ||
+    !positive(state.issue) ||
+    !positive(state.runId) ||
+    !positive(state.attempt) ||
+    !isUtcTime(at)
+  )
+    return;
+  const common = {
+    version: commonVersion,
+    issue: state.issue,
+    status,
+    runId: state.runId,
+    attempt: state.attempt,
+    updatedAt: at,
+  };
+  if (positive(state.pullNumber)) common.pullNumber = state.pullNumber;
+  if (isCommit(state.base)) common.base = state.base;
+  if (isCommit(state.head)) common.head = state.head;
+  const phase = commonPhase(state);
+  if (phase) common.phase = phase;
+  for (const role of ['developer', 'reviewer'])
+    if (['codex', 'claude'].includes(state[role])) common[role] = state[role];
+  if (['needs_human', 'failed', 'stopped'].includes(status)) {
+    common.reasonCode =
+      status !== 'stopped' && isCode(state.failureCode)
+        ? state.failureCode
+        : defaultReasonCodes[state.status];
+    if (status !== 'stopped') common.resumable = true;
+  }
+  if (typeof state.reason === 'string' && state.reason)
+    common.reason = state.reason;
+  return common;
+}
+
 function plain(value) {
   return String(value ?? '')
     .replace(/\s+/g, ' ')
@@ -205,7 +325,17 @@ export function progressBody({
       ? ` · [개발 실행 시도](${root}/actions/runs/${state.runId}/attempts/${state.attempt})`
       : '';
   const header = `**${ordinal}차 실행 · ${progressLabels[state.status] || '실행 준비'}**${target}${execution}\n\n${plain(state.reason)}`;
-  const encoded = Buffer.from(JSON.stringify(state)).toString('base64');
+  // The shared record is rebuilt on every write and never copied from an older checkpoint.
+  const { common: _carried, ...internal } = state;
+  const { common: recorded, ...recordedInternal } = previous || {};
+  // A rewrite of an unchanged state keeps its time, so a redelivered event leaves the comment as it is.
+  const unchanged =
+    recorded?.updatedAt &&
+    JSON.stringify(recordedInternal) === JSON.stringify(internal);
+  const common = commonState(internal, unchanged ? recorded.updatedAt : at);
+  const encoded = Buffer.from(
+    JSON.stringify(common ? { ...internal, common } : internal),
+  ).toString('base64');
   const footer = `\n\n<!-- agentopia-ai-state:${encoded} -->`;
   const budget =
     maxCommentLength - header.length - divider.length - footer.length;

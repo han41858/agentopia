@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { progressBody as render } from './journal.mjs';
+import {
+  commonPhases,
+  commonState,
+  commonStatuses,
+  progressBody as render,
+  progressLabels,
+} from './journal.mjs';
 
 const progressBody = (input) =>
   render({ repository: 'example/kingdom', ...input });
@@ -77,7 +83,9 @@ test('one comment retains a failed run through review, merge, close and late CI 
     /^\*\*2차 실행 · 완료[^]*1차 실행[^]*이전 시도 기록[^]*### 2차 실행/,
   );
   const data = late.match(/<!-- agentopia-ai-state:(\S+) -->$/)[1];
-  assert.deepEqual(JSON.parse(Buffer.from(data, 'base64')), done);
+  const { common, ...internal } = JSON.parse(Buffer.from(data, 'base64'));
+  assert.deepEqual(internal, done);
+  assert.equal(common.status, 'merged');
 });
 
 test('long histories preserve current checkpoint, stable ordinals and repository links', () => {
@@ -292,4 +300,288 @@ test('progress header links to the current run attempt without altering history'
   assert.match(header, /개발 실행 시도.*runs\/12\/attempts\/2/);
   assert.doesNotMatch(header, /attempts\/1/);
   assert.match(history, /attempts\/1/);
+});
+
+const recorded = (body) =>
+  JSON.parse(
+    Buffer.from(
+      body.match(/<!-- agentopia-ai-state:(\S+) -->$/)[1],
+      'base64',
+    ).toString(),
+  );
+const at = '2026-12-10T11:00:00.000Z';
+const head = 'a'.repeat(40);
+const base = 'b'.repeat(40);
+
+// The conditions of a record in the shared format ("신형") from the shared field specification.
+function assertSharedFormat(common, issue) {
+  const positive = (value) => Number.isSafeInteger(value) && value > 0;
+  const code = (value) =>
+    typeof value === 'string' && /^[a-z]+(?:_[a-z]+)*$/.test(value);
+  const commit = (value) =>
+    typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+  const required = {
+    version: (value) => value === 1,
+    issue: (value) => value === issue,
+    status: code,
+    runId: positive,
+    attempt: positive,
+    updatedAt: (value) =>
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value),
+  };
+  const optional = {
+    pullNumber: positive,
+    base: commit,
+    head: commit,
+    phase: code,
+    developer: (value) => ['codex', 'claude'].includes(value),
+    reviewer: (value) => ['codex', 'claude'].includes(value),
+    model: (value) => typeof value === 'string',
+    reasonCode: code,
+    reason: (value) => typeof value === 'string',
+    resumable: (value) => typeof value === 'boolean',
+  };
+  for (const [name, valid] of Object.entries(required))
+    assert.ok(valid(common[name]), `required ${name}`);
+  for (const [name, value] of Object.entries(common)) {
+    if (Object.hasOwn(required, name)) continue;
+    assert.ok(Object.hasOwn(optional, name), `unknown ${name}`);
+    assert.ok(optional[name](value), `optional ${name}`);
+  }
+  if (['needs_human', 'failed', 'stopped', 'ci_failed'].includes(common.status))
+    assert.ok(code(common.reasonCode), 'reasonCode');
+}
+
+test('a new record carries the shared fields beside the unchanged internal state', () => {
+  const state = {
+    issue: 438,
+    runId: 9876543210,
+    attempt: 2,
+    schemaVersion: 1,
+    phase: 'Codex 리뷰',
+    status: 'reviewing',
+    reason: '리뷰 중',
+    pullNumber: 439,
+    base,
+    head,
+    developer: 'claude',
+    reviewer: 'codex',
+    recovery: { restarts: 0, updates: 0, head, pull: null, pending: 'review' },
+    reviews: [{ head, result: { status: 'pass' } }],
+  };
+  const { common, ...internal } = recorded(
+    progressBody({ state, at, event: { key: 'review', text: state.reason } }),
+  );
+  assert.deepEqual(internal, state);
+  assert.deepEqual(common, {
+    version: 1,
+    issue: 438,
+    status: 'reviewing',
+    runId: 9876543210,
+    attempt: 2,
+    updatedAt: at,
+    pullNumber: 439,
+    base,
+    head,
+    phase: 'review',
+    developer: 'claude',
+    reviewer: 'codex',
+    reason: '리뷰 중',
+  });
+  assertSharedFormat(common, 438);
+});
+
+test('every status the journal labels yields a valid shared record', () => {
+  assert.deepEqual(
+    Object.keys(commonStatuses).sort(),
+    Object.keys(progressLabels).sort(),
+  );
+  for (const status of Object.keys(progressLabels))
+    for (const phase of [
+      undefined,
+      ...Object.keys(commonPhases),
+      '모르는 단계',
+    ]) {
+      const common = commonState(
+        { issue: 7, runId: 70, attempt: 1, status, phase, pullNumber: null },
+        at,
+      );
+      assertSharedFormat(common, 7);
+      assert.ok(!Object.hasOwn(common, 'pullNumber'));
+      assert.ok(!Object.hasOwn(common, 'model'));
+    }
+});
+
+test('internal phases map to the documented phase codes', () => {
+  const phase = (state) =>
+    commonState({ issue: 7, runId: 70, attempt: 1, head, ...state }, at).phase;
+  assert.equal(
+    phase({ status: 'developing', phase: '실행 준비' }),
+    'preflight',
+  );
+  assert.equal(
+    phase({
+      status: 'recovering',
+      phase: '실행 준비',
+      recovery: { pending: 'update' },
+    }),
+    'base_refresh',
+  );
+  assert.equal(
+    phase({ status: 'developing', phase: 'Claude 개발' }),
+    'development',
+  );
+  assert.equal(phase({ status: 'revising', phase: 'Codex 개발' }), 'revision');
+  assert.equal(
+    phase({
+      status: 'revising',
+      phase: 'Codex 개발',
+      recovery: { ciRepair: { runId: 70, sourceHead: head } },
+    }),
+    'ci_repair',
+  );
+  assert.equal(
+    phase({
+      status: 'revising',
+      phase: 'Codex 개발',
+      recovery: { ciRepair: { runId: 69, sourceHead: head } },
+    }),
+    'revision',
+  );
+  assert.equal(
+    phase({ status: 'revising', phase: 'PR 포맷 수정' }),
+    'ci_repair',
+  );
+  assert.equal(
+    phase({ status: 'developing', phase: '개발 변경 적용' }),
+    'validation',
+  );
+  assert.equal(
+    phase({
+      status: 'developing',
+      phase: '개발 변경 적용',
+      recovery: { pending: 'commit' },
+    }),
+    'publication',
+  );
+  assert.equal(phase({ status: 'waiting_ci', phase: '리뷰 전 CI' }), 'ci');
+  assert.equal(phase({ status: 'reviewing', phase: 'Claude 리뷰' }), 'review');
+  assert.equal(phase({ status: 'ready', phase: '리뷰 게시' }), 'ci');
+  assert.equal(
+    phase({ status: 'needs_human', phase: '완료 확인' }),
+    'completion',
+  );
+  assert.equal(phase({ status: 'merged', phase: '완료' }), 'completion');
+  assert.equal(phase({ status: 'reopened', phase: '재오픈' }), undefined);
+  assert.equal(phase({ status: 'superseded', phase: '완료 확인' }), undefined);
+  assert.equal(
+    phase({ status: 'developing', phase: '모르는 단계' }),
+    undefined,
+  );
+});
+
+test('stopped and failed records carry a reason code', () => {
+  const common = (state) =>
+    commonState({ issue: 7, runId: 70, attempt: 1, ...state }, at);
+  assert.deepEqual(
+    common({
+      status: 'needs_human',
+      failureCode: 'stop_requested',
+      reason: 'ai:stop 라벨로 작업을 중단했습니다.',
+    }),
+    {
+      version: 1,
+      issue: 7,
+      status: 'needs_human',
+      runId: 70,
+      attempt: 1,
+      updatedAt: at,
+      reasonCode: 'stop_requested',
+      resumable: true,
+      reason: 'ai:stop 라벨로 작업을 중단했습니다.',
+    },
+  );
+  assert.equal(
+    common({ status: 'needs_human' }).reasonCode,
+    'human_review_required',
+  );
+  assert.equal(
+    common({ status: 'failed', failureCode: 'Not A Code' }).reasonCode,
+    'execution_failed',
+  );
+  const closed = common({ status: 'closed_unplanned', failureCode: 'old' });
+  assert.equal(closed.status, 'stopped');
+  assert.equal(closed.reasonCode, 'closed_unplanned');
+  assert.ok(!Object.hasOwn(closed, 'resumable'));
+  assert.equal(common({ status: 'superseded' }).reasonCode, 'superseded');
+  assert.ok(!Object.hasOwn(common({ status: 'merged' }), 'reasonCode'));
+});
+
+test('a state without the required fields stays a record of the older format', () => {
+  for (const state of [
+    { issue: 7, runId: 70, status: 'developing' },
+    { issue: 7, runId: '70', attempt: 1, status: 'developing' },
+    { issue: 7, runId: 70, attempt: 1, status: '검증 완료' },
+    { issue: 7, runId: 70, attempt: 1 },
+    { runId: 70, attempt: 1, status: 'developing' },
+  ]) {
+    assert.equal(commonState(state, at), undefined);
+    const data = recorded(
+      progressBody({ state: { ...state, common: { version: 1 } }, at }),
+    );
+    assert.ok(!Object.hasOwn(data, 'common'));
+  }
+  assert.equal(
+    commonState({ issue: 7, runId: 70, attempt: 1, status: 'ready' }, 'now'),
+    undefined,
+  );
+});
+
+test('the shared record is rebuilt from the current state and keeps its time when nothing changed', () => {
+  const first = {
+    issue: 7,
+    runId: 70,
+    attempt: 1,
+    status: 'ready',
+    phase: '리뷰 게시',
+    reason: '리뷰 통과',
+    pullNumber: 8,
+    head,
+  };
+  const event = { key: 'ready', text: first.reason };
+  const body = progressBody({ state: first, at, event });
+  // The Python journal passes the stored checkpoint back with its shared record.
+  const stored = recorded(body);
+  const later = '2026-12-10T12:00:00.000Z';
+  assert.equal(progressBody({ body, state: stored, at: later, event }), body);
+  const merged = {
+    ...stored,
+    status: 'merged',
+    phase: '완료',
+    reason: '이슈 #7 해결 완료',
+  };
+  const { common, ...internal } = recorded(
+    progressBody({
+      body,
+      state: merged,
+      eventState: stored,
+      at: later,
+      event: { key: 'closed', text: merged.reason },
+    }),
+  );
+  const { common: carried, ...expected } = merged;
+  assert.deepEqual(internal, expected);
+  assert.equal(carried.status, 'ready');
+  assert.deepEqual(common, {
+    version: 1,
+    issue: 7,
+    status: 'merged',
+    runId: 70,
+    attempt: 1,
+    updatedAt: later,
+    pullNumber: 8,
+    head,
+    phase: 'completion',
+    reason: '이슈 #7 해결 완료',
+  });
 });
