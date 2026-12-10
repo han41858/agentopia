@@ -641,6 +641,76 @@ for (const width of [411, 1280]) {
   });
 }
 
+for (const grab of [-24, 24]) {
+  const side = grab < 0 ? '왼쪽' : '오른쪽';
+  test(`카드 ${side}을 잡아도 미리보기 중앙선으로 양방향 재배치를 판정한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await openWorld(page, [alpha, noPlaza, empty, denied, added]);
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    if (await tools.isVisible()) await tools.click();
+    await page.getByRole('button', { name: '왕국 순서 조정' }).click();
+    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    const strip = dialog.getByRole('group', { name: '왕국 목록' });
+    const cards = strip.getByRole('button');
+    const preview = dialog.locator('.kingdom-order-drag-card');
+    await expect(cards).toHaveCount(5);
+    await strip.evaluate((list) => (list.scrollLeft = 50));
+    const resting = await orderStripLayout(strip);
+    expect(resting.scrollLeft).toBeGreaterThan(0);
+    const [leftCenter, rightCenter] = await strip.evaluate((list) => {
+      const origin =
+        list.getBoundingClientRect().left + list.clientLeft - list.scrollLeft;
+      return Array.from(
+        list.querySelectorAll<HTMLButtonElement>('button[data-kingdom]'),
+        (card) => origin + card.offsetLeft + card.offsetWidth / 2,
+      ).slice(1, 3);
+    });
+    const source = (await cards.nth(1).boundingBox())!;
+    const y = source.y + source.height / 2;
+    const initial = resting.cards.map(({ kingdom }) => kingdom);
+    const swapped = [initial[0], initial[2], initial[1], ...initial.slice(3)];
+
+    async function holdAt(center: number, expectedOrder: typeof initial) {
+      await page.mouse.move(center + grab, y);
+      await expect
+        .poll(async () => {
+          const box = await preview.boundingBox();
+          return box ? Math.abs(box.x + box.width / 2 - center) : Infinity;
+        })
+        .toBeLessThanOrEqual(1);
+      await expect
+        .poll(async () =>
+          (await orderStripLayout(strip)).cards.map(({ kingdom }) => kingdom),
+        )
+        .toEqual(expectedOrder);
+      const stop = await watchOrderStrip(strip);
+      await page.waitForTimeout(220);
+      const frames = await stop();
+      expect(frames.length).toBeGreaterThan(3);
+      for (const { layout } of frames) {
+        expect(layout.scrollLeft).toBe(resting.scrollLeft);
+        expect(layout.cards.map(({ kingdom }) => kingdom)).toEqual(
+          expectedOrder,
+        );
+      }
+    }
+
+    await page.mouse.move(leftCenter + grab, y);
+    await page.mouse.down();
+    await expect(cards.nth(1)).toHaveAttribute('data-dragging', 'true');
+    await holdAt(rightCenter - 3, initial);
+    await holdAt(rightCenter + 3, swapped);
+    // 같은 카드를 놓지 않고 방향을 바꿔 반대쪽 슬롯 중앙선도 확인합니다.
+    await holdAt(leftCenter + 3, swapped);
+    await holdAt(leftCenter - 3, initial);
+    await page.mouse.up();
+    await expect(preview).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: '저장' })).toBeDisabled();
+  });
+}
+
 test('마우스로 넘치는 목록의 가장자리 카드를 잡고 있으면 목록이 움직이지 않는다', async ({
   page,
 }) => {

@@ -22,6 +22,7 @@ type Gesture = {
   dragX: number;
   dragY: number;
   moved: boolean;
+  lastCenter: number;
 };
 
 function measureCardOffsets(list: HTMLElement) {
@@ -159,23 +160,32 @@ export function KingdomOrderDialog({
       const cards = Array.from(
         list.querySelectorAll<HTMLButtonElement>('button[data-kingdom]'),
       );
-      // Insertion follows the layout slots while other cards animate over them.
+      // Compare in list coordinates so scrolling counts as movement, but
+      // the visual translations of the animated cards do not.
       const origin = left + list.clientLeft - list.scrollLeft;
+      const center =
+        active.cardBox.left +
+        active.cardBox.width / 2 +
+        (active.x - active.startX) -
+        origin;
+      const direction = Math.sign(center - active.lastCenter);
+      active.lastCenter = center;
       const from = cards.findIndex(
         (card) => card.getAttribute('data-kingdom') === active.slug,
       );
-      if (from !== -1) {
-        const to = cards.reduce((position, card, index) => {
-          if (index === from) return position;
-          return (
-            position +
-            Number(active.x >= origin + card.offsetLeft + card.offsetWidth / 2)
-          );
-        }, 0);
-        const current = cards[from];
-        const start = origin + current.offsetLeft;
-        // Do not jump across the card being moved while the pointer is over it.
-        if (active.x < start || active.x > start + current.offsetWidth)
+      if (from !== -1 && direction !== 0) {
+        let to = from;
+        for (
+          let next = from + direction;
+          next >= 0 && next < cards.length;
+          next += direction
+        ) {
+          const card = cards[next];
+          const midpoint = card.offsetLeft + card.offsetWidth / 2;
+          if (direction * (center - midpoint) <= 0) break;
+          to = next;
+        }
+        if (to !== from)
           setDraft((prior) =>
             move(
               prior,
@@ -198,13 +208,16 @@ export function KingdomOrderDialog({
       setFocused(undefined);
     }
     setTapped(undefined);
+    const cardBox = event.currentTarget.getBoundingClientRect();
+    const origin =
+      list.getBoundingClientRect().left + list.clientLeft - list.scrollLeft;
     gesture.current = {
       id: event.pointerId,
       slug,
       mode: touch ? 'pending' : 'drag',
       startX: event.clientX,
       startY: event.clientY,
-      cardBox: event.currentTarget.getBoundingClientRect(),
+      cardBox,
       scrollStart: list.scrollLeft,
       x: event.clientX,
       y: event.clientY,
@@ -217,6 +230,7 @@ export function KingdomOrderDialog({
       dragX: event.clientX,
       dragY: event.clientY,
       moved: false,
+      lastCenter: cardBox.left + cardBox.width / 2 - origin,
     };
     // Offsets recorded before the dialog was laid out are stale; refresh them
     // so starting a drag does not animate cards from outdated slots.
