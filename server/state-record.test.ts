@@ -71,13 +71,14 @@ test('a record without common keeps its legacy reading', () => {
   ])
     assert.equal(classifyState(comment(record), region)?.kind, 'legacy');
 
-  // Only runId and pullNumber name the run and the PR.
-  assert.equal(
+  // Only runId and pullNumber name the run and the PR. A record for this
+  // issue that names them otherwise is not read.
+  assert.deepEqual(
     classifyState(
       comment({ issue: 436, status: 'ready', run: '77', attempt: 1, pr: 437 }),
       region,
     ),
-    undefined,
+    { kind: 'unsupported', issue: 436 },
   );
   assert.equal(
     readState(comment({ ...legacy, pullNumber: undefined, pr: 437 }), region)
@@ -86,9 +87,9 @@ test('a record without common keeps its legacy reading', () => {
   );
 
   // Statuses of the shared format are not accepted from a legacy record.
-  assert.equal(
+  assert.deepEqual(
     classifyState(comment({ ...legacy, status: 'completed' }), region),
-    undefined,
+    { kind: 'unsupported', issue: 436 },
   );
   assert.equal(
     classifyState(comment({ ...legacy, issue: 1 }), region),
@@ -270,6 +271,15 @@ test('an unsupported record leaves only the workflow run on display', () => {
   const hidden = quest([stopped, broken], [run(500)]);
   assert.equal(hidden.stage, 'returned');
   assert.equal(hidden.reason, undefined);
+
+  // A later record without a run number hides the stop in the same way.
+  const unreadable = comment(
+    { issue: 436, run: 600, attempt: 1, status: 'ready' },
+    { updated_at: '2026-12-10T12:00:00Z' },
+  );
+  const replaced = quest([stopped, unreadable], [run(600), run(500)]);
+  assert.notEqual(replaced.stage, 'attention');
+  assert.equal(replaced.reason, undefined);
 
   // A readable record written after the broken one is used again.
   const current = comment(

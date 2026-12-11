@@ -464,8 +464,9 @@ function readLegacyState(
 
 export type StateReading =
   | { kind: 'common' | 'legacy'; state: AutomationState }
-  // The record declares the shared format but cannot be read as one. It is
-  // not read as a legacy record either; only its workflow run is shown.
+  // The record cannot be read: it declares the shared format but breaks it, or
+  // it has no shared fields and is not a valid legacy record. Only its workflow
+  // run is shown.
   | { kind: 'unsupported'; issue: number };
 
 export function classifyState(
@@ -498,7 +499,12 @@ export function classifyState(
       : { kind: 'unsupported', issue };
   }
   const state = readLegacyState(record as Record<string, unknown>);
-  if (state && state.issue === issue) return { kind: 'legacy', state };
+  if (state)
+    return state.issue === issue ? { kind: 'legacy', state } : undefined;
+  // A record for this issue that cannot be read still replaces the records
+  // written before it. Showing those would present a past state as current.
+  if ((record as { issue?: unknown }).issue === issue)
+    return { kind: 'unsupported', issue };
 }
 
 export function readState(comment: Comment, region: Region) {
