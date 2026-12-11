@@ -1,3 +1,4 @@
+import { runIssue } from './model.ts';
 import type { Agent, Comment, Region, Run, Stage } from './model.ts';
 
 export type AutomationState = {
@@ -40,16 +41,6 @@ export const commonStages: Record<string, Stage> = {
   stopped: 'attention',
   completed: 'complete',
 };
-
-export function runIssue(run: Run) {
-  if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
-  // Completion and sync runs do not assign a developer or reviewer.
-  const match =
-    /^(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #(\d+)$/.exec(
-      run.display_title,
-    );
-  return match ? Number(match[1]) : undefined;
-}
 
 const commonVersion = 1;
 const code = /^[a-z]+(?:_[a-z]+)*$/;

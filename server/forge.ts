@@ -1,7 +1,7 @@
 import { summarizeActivity } from './activity.ts';
 import type { PullActivity } from './activity.ts';
 import { indexPulls } from './pull-index.ts';
-import { runIssue } from './state-record.ts';
+import { runIssue } from './model.ts';
 import type {
   Adventurer,
   Agent,

@@ -13,7 +13,6 @@ import type { AutomationState } from './state-record.ts';
 export {
   classifyState,
   readState,
-  runIssue,
   selectIssueAutomation,
   stateMatchesRun,
 } from './state-record.ts';
@@ -287,6 +286,17 @@ export type Comment = {
   updated_at: string;
 };
 export type Release = Source & { stage: 'complete'; sha?: string; at?: string };
+
+export function runIssue(run: Run) {
+  if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
+  // Completion and sync runs do not assign a developer or reviewer.
+  const match =
+    /^(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #(\d+)$/.exec(
+      run.display_title,
+    );
+  return match ? Number(match[1]) : undefined;
+}
+
 function completionWorkflow(run: Run) {
   return run.path.split('@')[0] === '.github/workflows/ai-completion.yml';
 }

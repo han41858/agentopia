@@ -6,7 +6,7 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 
 - Node.js 24에서 `npm ci`로 설치하고 `npm run dev`로 Vite와 로컬 GitHub API 경로를 실행합니다.
 - 변경 검증에는 `npm test`, `npm run build`, `npm run format:check`를 사용합니다. 화면 동작이 바뀌면 `npm run test:ui`도 실행합니다.
-- GitHub 데이터 조회는 `server/github.ts`와 `server/github-*.ts`, 상태 판정은 `server/model.ts`, 시각화는 `src/`에 둡니다. Vite와 Vercel은 같은 읽기 전용 핸들러를 사용합니다.
+- GitHub 데이터 조회는 `server/github.ts`와 `server/github-*.ts`, 상태 판정은 `server/model.ts`(`server/state-record.ts`, `server/forge.ts` 포함), 시각화는 `src/`에 둡니다. Vite와 Vercel은 같은 읽기 전용 핸들러를 사용합니다.
 - AI 상태는 신뢰할 수 있는 GitHub 봇 기록, 실행 결과, 작업 브랜치와 커밋으로만 판정합니다. 연동을 변경하면 관련 저장소의 실제 자동화 구조를 확인하고 재시도, 누락 및 실패를 검증합니다.
 - Agentopia 자동화의 상태 필드와 전이를 확인할 때는 `docs/development.md`와 기록을 생성하는 `.github/scripts/ai-development/run.mjs`, CI 실행을 대조하는 `.github/scripts/ai-completion.py`를 참고합니다. 개발·리뷰 모델은 두 스크립트를 읽기 전용으로 검색할 수 있습니다.
 - GitHub 토큰은 사이트 출처별 브라우저 로컬 스토리지에 저장합니다. 왕국 목록·순서·표시 모드는 탭의 URL에 저장합니다. 토큰을 교체하거나 연결을 해제한 탭에서는 비공개로 확인된 왕국을 지도와 URL에서 제거합니다. URL 공유 시 비공개 저장소 이름이 드러날 수 있습니다. 자세한 동작은 [GitHub 연결 문서](docs/github.md)를 참고합니다. 비공개 이슈·PR 조회 결과는 메모리와 개별 요청에 한정하고, 배포 환경의 공유 토큰과 인증 응답 캐싱은 사용하지 않습니다.

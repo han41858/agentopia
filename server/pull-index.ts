@@ -1,5 +1,5 @@
 import { branchIssueNumber } from './branch-roads.ts';
-import { runStage } from './model.ts';
+import { runStage } from './forge.ts';
 import type { Region, Pull, PullLinks, Run, Stage } from './model.ts';
 
 export function pullIssue(pull: Pull, region: Region) {
