@@ -17,6 +17,12 @@
   font-size: 13px;
 }
 
+.error-boundary-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
 .error-boundary-retry {
   padding: 7px 14px;
   border: 1px solid #536372;

@@ -385,6 +385,16 @@ function App() {
     setSelectedQuest({ region, number: item.number, kind: 'pull' });
   }, []);
 
+  const closeAllDialogs = useCallback(() => {
+    setSelected(undefined);
+    setShowOrder(false);
+    setShowAdd(false);
+    setShowConnect(false);
+    setSelectedHeritage(undefined);
+    setSelectedRoad(undefined);
+    setSelectedQuest(undefined);
+  }, []);
+
   const toolsLabel = toolsOpen ? '상단 도구 접기' : '상단 도구 열기';
   const refreshFill = !loading && (
     <span
@@ -505,11 +515,16 @@ function App() {
           <div className="kingdoms" ref={kingdoms}>
             {worldRegions.map((region) => {
               const focus = selectedQuest ?? inspected;
+              const snapshot = snapshots[region.slug];
               return (
-                <ErrorBoundary key={region.slug} resetKey={region.slug}>
+                <ErrorBoundary
+                  key={region.slug}
+                  label={region.slug}
+                  resetKey={`${region.slug}:${snapshot?.report?.updatedAt ?? ''}:${snapshot?.error ?? ''}:${snapshot?.accessDenied ? '1' : '0'}`}
+                >
                   <KingdomRegion
                     region={region}
-                    snapshot={snapshots[region.slug]}
+                    snapshot={snapshot}
                     placement={roadPlacements.get(region.slug)}
                     localFocus={
                       focus?.region.slug === region.slug ? focus : undefined
@@ -567,12 +582,41 @@ function App() {
           selectedHeritage &&
             `heritage:${selectedHeritage.region.slug}:${selectedHeritage.metric}`,
           selectedRoad &&
-            `road:${selectedRoad.region.slug}:${selectedRoad.selection === 'plaza' ? 'plaza' : 'branch'}`,
+            `road:${selectedRoad.region.slug}:${
+              selectedRoad.selection === 'plaza'
+                ? 'plaza'
+                : selectedRoad.selection.roads
+                    .map((road) => road.name)
+                    .join(',')
+            }`,
           selectedQuest &&
             `quest:${selectedQuest.region.slug}:${selectedQuest.kind ?? 'issue'}:${selectedQuest.number}`,
         ]
           .filter(Boolean)
           .join('|')}
+        fallback={(reset) => (
+          <Dialog title="화면 오류" close={closeAllDialogs}>
+            <div className="error-boundary-fallback" role="alert">
+              <p>화면을 표시하는 중 오류가 발생했습니다.</p>
+              <div className="error-boundary-actions">
+                <button
+                  type="button"
+                  className="error-boundary-retry"
+                  onClick={reset}
+                >
+                  다시 시도
+                </button>
+                <button
+                  type="button"
+                  className="error-boundary-retry"
+                  onClick={closeAllDialogs}
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </Dialog>
+        )}
       >
         {selected && (
           <RegionDetail

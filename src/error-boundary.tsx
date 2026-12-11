@@ -4,10 +4,12 @@ import type { ErrorInfo, ReactNode } from 'react';
 interface ErrorBoundaryProps {
   children: ReactNode;
   resetKey?: string | number;
+  label?: string;
+  fallback?: (reset: () => void, error: Error) => ReactNode;
 }
 
 interface ErrorBoundaryState {
-  hasError: boolean;
+  error: Error | null;
   prevResetKey?: string | number;
 }
 
@@ -16,12 +18,12 @@ export class ErrorBoundary extends Component<
   ErrorBoundaryState
 > {
   state: ErrorBoundaryState = {
-    hasError: false,
+    error: null,
     prevResetKey: this.props.resetKey,
   };
 
-  static getDerivedStateFromError(): Partial<ErrorBoundaryState> {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
+    return { error };
   }
 
   static getDerivedStateFromProps(
@@ -30,7 +32,7 @@ export class ErrorBoundary extends Component<
   ): Partial<ErrorBoundaryState> | null {
     if (props.resetKey !== state.prevResetKey) {
       return {
-        hasError: false,
+        error: null,
         prevResetKey: props.resetKey,
       };
     }
@@ -41,15 +43,28 @@ export class ErrorBoundary extends Component<
     console.error(error, info);
   }
 
+  private reset = () => {
+    this.setState({ error: null });
+  };
+
   render() {
-    if (this.state.hasError) {
+    const { error } = this.state;
+    if (error) {
+      if (this.props.fallback) {
+        return this.props.fallback(this.reset, error);
+      }
+
       return (
         <div className="error-boundary-fallback" role="alert">
-          <p>화면을 표시하는 중 오류가 발생했습니다.</p>
+          <p>
+            {this.props.label
+              ? `${this.props.label} 화면을 표시하는 중 오류가 발생했습니다.`
+              : '화면을 표시하는 중 오류가 발생했습니다.'}
+          </p>
           <button
             type="button"
             className="error-boundary-retry"
-            onClick={() => this.setState({ hasError: false })}
+            onClick={this.reset}
           >
             다시 시도
           </button>
