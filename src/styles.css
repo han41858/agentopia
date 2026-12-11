@@ -3,3 +3,35 @@
 @import './world-objects.css';
 @import './dialog-layout.css';
 @import './world-activity.css';
+
+.error-boundary-fallback {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 20px;
+  border: 1px solid var(--rim);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+
+.error-boundary-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.error-boundary-retry {
+  padding: 7px 14px;
+  border: 1px solid #536372;
+  border-radius: 7px;
+  background: #15212f;
+  color: #eee9f7;
+  font-size: 13px;
+}
+
+.error-boundary-retry:hover {
+  border-color: var(--gold);
+}

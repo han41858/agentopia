@@ -62,6 +62,7 @@ import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
 import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
+import { ErrorBoundary } from './error-boundary.tsx';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -72,11 +73,15 @@ function App() {
   const isSimple = mode === 'simple';
   const [settings, setSettings] = useState(initialSettings);
   const { token, repositories } = settings;
-  const repositoryMembership = JSON.stringify(
-    repositories.map(({ slug }) => slug).sort(),
-  );
+  const repositoryMembership = repositories
+    .map(({ slug }) => slug)
+    .sort()
+    .join('\n');
   const refreshRegions = useMemo(
-    () => (JSON.parse(repositoryMembership) as string[]).map(repositoryRegion),
+    () =>
+      repositoryMembership
+        ? repositoryMembership.split('\n').map(repositoryRegion)
+        : [],
     [repositoryMembership],
   );
   const previousRegions = useRef(new Map<string, Region>());
@@ -380,6 +385,16 @@ function App() {
     setSelectedQuest({ region, number: item.number, kind: 'pull' });
   }, []);
 
+  const closeAllDialogs = useCallback(() => {
+    setSelected(undefined);
+    setShowOrder(false);
+    setShowAdd(false);
+    setShowConnect(false);
+    setSelectedHeritage(undefined);
+    setSelectedRoad(undefined);
+    setSelectedQuest(undefined);
+  }, []);
+
   const toolsLabel = toolsOpen ? '상단 도구 접기' : '상단 도구 열기';
   const refreshFill = !loading && (
     <span
@@ -500,24 +515,30 @@ function App() {
           <div className="kingdoms" ref={kingdoms}>
             {worldRegions.map((region) => {
               const focus = selectedQuest ?? inspected;
+              const snapshot = snapshots[region.slug];
               return (
-                <KingdomRegion
+                <ErrorBoundary
                   key={region.slug}
-                  region={region}
-                  snapshot={snapshots[region.slug]}
-                  placement={roadPlacements.get(region.slug)}
-                  localFocus={
-                    focus?.region.slug === region.slug ? focus : undefined
-                  }
-                  token={token}
-                  onHeritageLoad={updateSelectedHeritage}
-                  openHeritage={setSelectedHeritage}
-                  select={select}
-                  openRoad={setSelectedRoad}
-                  openPull={openPull}
-                  openQuest={setSelectedQuest}
-                  inspect={inspect}
-                />
+                  label={region.slug}
+                  resetKey={`${region.slug}:${snapshot?.report?.updatedAt ?? ''}:${snapshot?.error ?? ''}:${snapshot?.accessDenied ? '1' : '0'}`}
+                >
+                  <KingdomRegion
+                    region={region}
+                    snapshot={snapshot}
+                    placement={roadPlacements.get(region.slug)}
+                    localFocus={
+                      focus?.region.slug === region.slug ? focus : undefined
+                    }
+                    token={token}
+                    onHeritageLoad={updateSelectedHeritage}
+                    openHeritage={setSelectedHeritage}
+                    select={select}
+                    openRoad={setSelectedRoad}
+                    openPull={openPull}
+                    openQuest={setSelectedQuest}
+                    inspect={inspect}
+                  />
+                </ErrorBoundary>
               );
             })}
           </div>
@@ -552,132 +573,180 @@ function App() {
           </button>
         </footer>
       </main>
-      {selected && (
-        <RegionDetail
-          key={selected.slug}
-          region={selected}
-          snapshot={snapshots[selected.slug]}
-          remove={() => removeRegion(selected)}
-          close={() => setSelected(undefined)}
-        />
-      )}
-      {showOrder && (
-        <KingdomOrderDialog
-          regions={worldRegions}
-          close={() => setShowOrder(false)}
-          apply={(slugs) => {
-            const bySlug = new Map(
-              repositories.map((repo) => [repo.slug, repo]),
-            );
-            if (
-              bySlug.size === slugs.length &&
-              slugs.every((slug) => bySlug.has(slug))
-            ) {
-              saveRepositories(slugs.map((slug) => bySlug.get(slug)!));
-            }
-            setShowOrder(false);
-          }}
-        />
-      )}
-      {showAdd && (
-        <RepositoryDialog
-          token={token}
-          regions={worldRegions}
-          added={(repos) => saveRepositories([...repositories, ...repos])}
-          select={select}
-          close={() => setShowAdd(false)}
-        />
-      )}
-      {showConnect && (
-        <TokenDialog
-          token={token}
-          status={tokenStatus}
-          setToken={setToken}
-          openAdd={() => setShowAdd(true)}
-          close={() => setShowConnect(false)}
-        />
-      )}
-      {selectedHeritage &&
-        !snapshots[selectedHeritage.region.slug]?.accessDenied && (
-          <HeritageDetail
-            selection={selectedHeritage}
-            close={() => setSelectedHeritage(undefined)}
-          />
-        )}
-      {selectedRoad?.selection === 'plaza' &&
-        !snapshots[selectedRoad.region.slug]?.accessDenied && (
-          <PlazaDetail
-            region={selectedRoad.region}
-            pulls={reportForges(snapshots[selectedRoad.region.slug]?.report)}
-            openPull={(item) => openPull(selectedRoad.region, item)}
-            close={() => setSelectedRoad(undefined)}
-          />
-        )}
-      {selectedRoad &&
-        !snapshots[selectedRoad.region.slug]?.accessDenied &&
-        selectedRoad.selection !== 'plaza' && (
-          <Dialog
-            title={
-              selectedRoad.selection.roads.length === 1
-                ? selectedRoad.selection.roads[0].name
-                : '브랜치 도로망'
-            }
-            close={() => setSelectedRoad(undefined)}
-          >
-            {selectedRoad.selection.partial && (
-              <p>브랜치 목록의 첫 페이지와 열린 PR에서 확인한 경로입니다.</p>
-            )}
-            <ul className="branch-road-details">
-              {selectedRoad.selection.roads.map((road, _, roads) => (
-                <li key={road.name}>
-                  {roads.length > 1 && <strong>{road.name}</strong>}
-                  {road.role === 'palace' && <small>왕궁</small>}
-                  {road.role === 'plaza' && <small>개발 광장</small>}
-                  {road.parent && <small>관측된 PR 대상 · {road.parent}</small>}
-                  {road.pulls.map((pull) => (
-                    <OutLink
-                      key={pull.number}
-                      item={{
-                        title: `PR #${pull.number} · ${pull.base}`,
-                        status: pull.merged ? '머지됨' : '열림',
-                        url: `https://github.com/${selectedRoad.region.slug}/pull/${pull.number}`,
-                      }}
-                    />
-                  ))}
-                </li>
-              ))}
-            </ul>
+      <ErrorBoundary
+        resetKey={[
+          selected && `region:${selected.slug}`,
+          showOrder && 'order',
+          showAdd && 'add',
+          showConnect && 'connect',
+          selectedHeritage &&
+            `heritage:${selectedHeritage.region.slug}:${selectedHeritage.metric}`,
+          selectedRoad &&
+            `road:${selectedRoad.region.slug}:${
+              selectedRoad.selection === 'plaza'
+                ? 'plaza'
+                : selectedRoad.selection.roads
+                    .map((road) => road.name)
+                    .join(',')
+            }`,
+          selectedQuest &&
+            `quest:${selectedQuest.region.slug}:${selectedQuest.kind ?? 'issue'}:${selectedQuest.number}`,
+        ]
+          .filter(Boolean)
+          .join('|')}
+        fallback={(reset) => (
+          <Dialog title="화면 오류" close={closeAllDialogs}>
+            <div className="error-boundary-fallback" role="alert">
+              <p>화면을 표시하는 중 오류가 발생했습니다.</p>
+              <div className="error-boundary-actions">
+                <button
+                  type="button"
+                  className="error-boundary-retry"
+                  onClick={reset}
+                >
+                  다시 시도
+                </button>
+                <button
+                  type="button"
+                  className="error-boundary-retry"
+                  onClick={closeAllDialogs}
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
           </Dialog>
         )}
-      {selectedQuest && pull && (
-        <PullDetail
-          key={`${selectedQuest.region.slug}-pr-${pull.number}`}
-          pull={pull}
-          region={selectedQuest.region}
-          token={token}
-          openIssue={(number) => {
-            const region = selectedQuest.region;
-            if (
-              !snapshots[region.slug]?.report?.quests.some(
-                (item) => item.number === number,
+      >
+        {selected && (
+          <RegionDetail
+            key={selected.slug}
+            region={selected}
+            snapshot={snapshots[selected.slug]}
+            remove={() => removeRegion(selected)}
+            close={() => setSelected(undefined)}
+          />
+        )}
+        {showOrder && (
+          <KingdomOrderDialog
+            regions={worldRegions}
+            close={() => setShowOrder(false)}
+            apply={(slugs) => {
+              const bySlug = new Map(
+                repositories.map((repo) => [repo.slug, repo]),
+              );
+              if (
+                bySlug.size === slugs.length &&
+                slugs.every((slug) => bySlug.has(slug))
+              ) {
+                saveRepositories(slugs.map((slug) => bySlug.get(slug)!));
+              }
+              setShowOrder(false);
+            }}
+          />
+        )}
+        {showAdd && (
+          <RepositoryDialog
+            token={token}
+            regions={worldRegions}
+            added={(repos) => saveRepositories([...repositories, ...repos])}
+            select={select}
+            close={() => setShowAdd(false)}
+          />
+        )}
+        {showConnect && (
+          <TokenDialog
+            token={token}
+            status={tokenStatus}
+            setToken={setToken}
+            openAdd={() => setShowAdd(true)}
+            close={() => setShowConnect(false)}
+          />
+        )}
+        {selectedHeritage &&
+          !snapshots[selectedHeritage.region.slug]?.accessDenied && (
+            <HeritageDetail
+              selection={selectedHeritage}
+              close={() => setSelectedHeritage(undefined)}
+            />
+          )}
+        {selectedRoad?.selection === 'plaza' &&
+          !snapshots[selectedRoad.region.slug]?.accessDenied && (
+            <PlazaDetail
+              region={selectedRoad.region}
+              pulls={reportForges(snapshots[selectedRoad.region.slug]?.report)}
+              openPull={(item) => openPull(selectedRoad.region, item)}
+              close={() => setSelectedRoad(undefined)}
+            />
+          )}
+        {selectedRoad &&
+          !snapshots[selectedRoad.region.slug]?.accessDenied &&
+          selectedRoad.selection !== 'plaza' && (
+            <Dialog
+              title={
+                selectedRoad.selection.roads.length === 1
+                  ? selectedRoad.selection.roads[0].name
+                  : '브랜치 도로망'
+              }
+              close={() => setSelectedRoad(undefined)}
+            >
+              {selectedRoad.selection.partial && (
+                <p>브랜치 목록의 첫 페이지와 열린 PR에서 확인한 경로입니다.</p>
+              )}
+              <ul className="branch-road-details">
+                {selectedRoad.selection.roads.map((road, _, roads) => (
+                  <li key={road.name}>
+                    {roads.length > 1 && <strong>{road.name}</strong>}
+                    {road.role === 'palace' && <small>왕궁</small>}
+                    {road.role === 'plaza' && <small>개발 광장</small>}
+                    {road.parent && (
+                      <small>관측된 PR 대상 · {road.parent}</small>
+                    )}
+                    {road.pulls.map((pull) => (
+                      <OutLink
+                        key={pull.number}
+                        item={{
+                          title: `PR #${pull.number} · ${pull.base}`,
+                          status: pull.merged ? '머지됨' : '열림',
+                          url: `https://github.com/${selectedRoad.region.slug}/pull/${pull.number}`,
+                        }}
+                      />
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </Dialog>
+          )}
+        {selectedQuest && pull && (
+          <PullDetail
+            key={`${selectedQuest.region.slug}-pr-${pull.number}`}
+            pull={pull}
+            region={selectedQuest.region}
+            token={token}
+            openIssue={(number) => {
+              const region = selectedQuest.region;
+              if (
+                !snapshots[region.slug]?.report?.quests.some(
+                  (item) => item.number === number,
+                )
               )
-            )
-              return false;
-            setSelectedQuest({ region, number });
-            return true;
-          }}
-          close={() => setSelectedQuest(undefined)}
-        />
-      )}
-      {selectedQuest && quest && (
-        <QuestDetail
-          key={`${selectedQuest.region.slug}-${quest.number}`}
-          quest={quest}
-          region={selectedQuest.region}
-          token={token}
-          close={() => setSelectedQuest(undefined)}
-        />
-      )}
+                return false;
+              setSelectedQuest({ region, number });
+              return true;
+            }}
+            close={() => setSelectedQuest(undefined)}
+          />
+        )}
+        {selectedQuest && quest && (
+          <QuestDetail
+            key={`${selectedQuest.region.slug}-${quest.number}`}
+            quest={quest}
+            region={selectedQuest.region}
+            token={token}
+            close={() => setSelectedQuest(undefined)}
+          />
+        )}
+      </ErrorBoundary>
     </>
   );
 }
