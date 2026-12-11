@@ -1,5 +1,6 @@
 """The identifier names listed in docs/development.md match the files that define and use them."""
 import importlib.util
+import itertools
 import json
 import re
 import unittest
@@ -36,7 +37,7 @@ def workflow_name(text):
 
 class IdentifierNamesTest(unittest.TestCase):
     def test_table_lists_every_kind(self):
-        self.assertEqual({kind for kind, *_ in listed()}, {"workflow_run 대상", "필수 검사", "실행 제목"})
+        self.assertEqual({kind for kind, *_ in listed()}, {"workflow_run 대상", "필수 검사", "실행 제목", "Step 이름"})
 
     def test_listed_files_contain_the_name(self):
         for kind, name, source, users in listed():
@@ -83,6 +84,33 @@ class IdentifierNamesTest(unittest.TestCase):
         completion = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(completion)
         self.assertLessEqual(set(required), completion.CI_BUILD_JOBS | completion.CI_UI_JOBS)
+
+    def test_step_names(self):
+        spec = importlib.util.spec_from_file_location("report", ROOT / ".github/scripts/automation_report.py")
+        report = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(report)
+        steps = []
+        for kind, name, source, _ in listed():
+            if kind != "Step 이름":
+                continue
+            (path,) = source
+            # A listed name is the `name` of a step in the workflow that defines it.
+            self.assertRegex(read(path), rf"(?m)^      (?:- |  )name: {re.escape(name)}$")
+            steps.append(name)
+        self.assertTrue(steps)
+
+        def skipped(conclusions):
+            job = {"steps": [{"name": name, "conclusion": conclusion} for name, conclusion in conclusions.items()]}
+            return report.gate_skipped([job])
+
+        # The report recognises a skipped gate from the listed steps alone, and needs every one of them.
+        matches = [dict(zip(steps, conclusions))
+                   for conclusions in itertools.product(("success", "skipped"), repeat=len(steps))
+                   if skipped(dict(zip(steps, conclusions)))]
+        self.assertEqual(len(matches), 1)
+        for missing in steps:
+            with self.subTest(missing=missing):
+                self.assertFalse(skipped({name: value for name, value in matches[0].items() if name != missing}))
 
     def test_run_titles_carry_the_issue_number(self):
         spec = importlib.util.spec_from_file_location("report", ROOT / ".github/scripts/automation_report.py")
