@@ -65,18 +65,25 @@ test('a record without common keeps its legacy reading', () => {
 
   for (const record of [
     // An internal version does not declare the shared format.
-    { ...legacy, version: 3, runId: undefined, attempt: undefined, run: 9 },
+    { ...legacy, version: 3 },
     { ...legacy, version: 1, phase: '리뷰 전 CI', status: 'waiting_ci' },
     { ...legacy, version: 'internal' },
   ])
     assert.equal(classifyState(comment(record), region)?.kind, 'legacy');
 
-  const aliased = readState(
-    comment({ issue: 436, status: 'ready', run: '77', attempt: 1, pr: 437 }),
-    region,
+  // Only runId and pullNumber name the run and the PR.
+  assert.equal(
+    classifyState(
+      comment({ issue: 436, status: 'ready', run: '77', attempt: 1, pr: 437 }),
+      region,
+    ),
+    undefined,
   );
-  assert.equal(aliased?.runId, 77);
-  assert.equal(aliased?.pullNumber, 437);
+  assert.equal(
+    readState(comment({ ...legacy, pullNumber: undefined, pr: 437 }), region)
+      ?.pullNumber,
+    undefined,
+  );
 
   // Statuses of the shared format are not accepted from a legacy record.
   assert.equal(

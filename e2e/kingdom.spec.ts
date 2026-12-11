@@ -81,10 +81,18 @@ function moneyFlowProgressReport() {
     const state = Buffer.from(
       JSON.stringify({
         issue: number,
-        run: String(run),
+        runId: run,
         attempt: 1,
         status,
-        ...(status === 'reviewing' ? { pullNumber: pull.number, head } : {}),
+        developer: 'codex',
+        ...(status === 'reviewing'
+          ? {
+              reviewer: 'claude',
+              reviewInProgress: head,
+              pullNumber: pull.number,
+              head,
+            }
+          : {}),
       }),
     ).toString('base64');
     return {
@@ -107,7 +115,8 @@ function moneyFlowProgressReport() {
       updated_at: updatedAt,
     };
   });
-  // Feed the browser a report built from raw checkpoints, not preassigned roles.
+  // Feed the browser a report built from raw checkpoints. Roles come from the
+  // record's fields. The progress wording in the comment is not read.
   return {
     ...emptyReport,
     quests: makeQuests(
