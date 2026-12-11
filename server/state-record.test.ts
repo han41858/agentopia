@@ -426,6 +426,13 @@ test('a CI repair phase shows the repair on the PR while its run is active', () 
   );
   assert.deepEqual(badge({ status: 'repairing_ci' }), repairing);
   assert.equal(badge({ status: 'developing', phase: 'revision' }), undefined);
+  // A repair phase left on a status that does not revise is not a repair.
+  for (const status of ['reviewing', 'waiting_ci', 'merged', 'completed'])
+    assert.notEqual(
+      badge({ status, phase: 'ci_repair' })?.kind,
+      'repairing',
+      status,
+    );
   assert.equal(
     badge({ status: 'revising', phase: 'ci_repair', head: base }),
     undefined,

@@ -981,13 +981,16 @@ function pullRecoveryBadge(
     )
   )
     return { kind: 'checking', ...counts };
-  // The shared format names the repair as a phase and carries no counts.
+  // The shared format names the repair as a status, or as a phase of a
+  // revision, and carries no counts. A phase left on another status is not
+  // a repair.
   if (state.common)
     return run &&
       stateMatchesRun(state, run) &&
       run.status === 'in_progress' &&
       ci.conclusion === 'failure' &&
-      (state.status === 'repairing_ci' || state.phase === 'ci_repair')
+      (state.status === 'repairing_ci' ||
+        (state.status === 'revising' && state.phase === 'ci_repair'))
       ? { kind: 'repairing' }
       : undefined;
   if (

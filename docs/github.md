@@ -102,7 +102,7 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 
 - `status`가 `needs_human`이고 `reasonCode`가 `awaiting_preview`이면 프리뷰 승인 대기로 표시합니다.
 - `status`가 `reviewing`이면 `head`를 리뷰 중인 커밋으로 봅니다.
-- `status`가 `repairing_ci`이거나 `phase`가 `ci_repair`이고, 기록의 실행이 진행 중이며 그 `head`의 CI가 실패했으면 PR에 자동 수정 중 배지를 표시합니다. 시도 횟수는 표시하지 않습니다.
+- `status`가 `repairing_ci`이거나, 보완 단계이면서 `phase`가 `ci_repair`이고, 기록의 실행이 진행 중이며 그 `head`의 CI가 실패했으면 PR에 자동 수정 중 배지를 표시합니다. 시도 횟수는 표시하지 않습니다.
 
 `common`에는 지난 리뷰 결과와 복구 대기 정보가 없으므로, 구형 기록에서 표시하던 이전 리뷰 참여자와 수정 대기·수정 후 확인 배지는 신형 기록에서 나타나지 않습니다.
 
