@@ -79,6 +79,8 @@ svg {
   border-radius: 7px;
   background: var(--panel);
   pointer-events: none;
+  display: grid;
+  gap: 7px;
 }
 .world-header {
   --header-button-size: 38px;

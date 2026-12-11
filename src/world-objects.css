@@ -374,6 +374,9 @@
   margin: 0;
   font-size: 11px;
 }
+.expedition-legend[hidden] {
+  display: none;
+}
 .expedition-legend li {
   display: flex;
   align-items: center;
@@ -387,6 +390,25 @@
 }
 .expedition-legend .claude {
   color: #ffbf9e;
+}
+.expedition-legend .grok {
+  color: #d5d9e2;
+}
+.expedition-legend .gemini {
+  color: #c9bbff;
+}
+.legend-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  /* Extend the hit area over the footer padding. */
+  margin: -8px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  pointer-events: auto;
 }
 .refresh-button,
 .header-bookmark-face {

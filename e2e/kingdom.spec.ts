@@ -562,9 +562,19 @@ test.describe('왕국 기본 표시', () => {
     };
 
     await expect(display).toHaveAttribute('data-display-mode', 'world');
-    await expect(
-      page.getByRole('list', { name: '기본 파티 구성' }).getByRole('listitem'),
-    ).toHaveText(['GitHub', 'Codex', 'Claude']);
+    const legendToggle = page.getByRole('button', { name: '범례' });
+    const worldLegend = page.getByRole('list', { name: '기본 파티 구성' });
+    const legendNames = ['GitHub', 'Codex', 'Claude', 'Grok', 'Gemini'];
+    await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(worldLegend).toBeHidden();
+    await legendToggle.click();
+    await expect(legendToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(worldLegend.getByRole('listitem')).toHaveText(legendNames);
+    for (const sprite of ['adventurerGrok', 'adventurerGemini']) {
+      await expect(
+        worldLegend.locator(`img[data-sprite="${sprite}"]`),
+      ).toBeVisible();
+    }
     await expectParties();
 
     const simpleMode = page.getByRole('button', { name: '간단 모드' });
@@ -575,8 +585,12 @@ test.describe('왕국 기본 표시', () => {
     await expect(display).toHaveAttribute('data-display-mode', 'simple');
     await expect(
       page.getByRole('list', { name: '활동 범례' }).getByRole('listitem'),
-    ).toHaveText(['GitHub', 'Codex', 'Claude']);
+    ).toHaveText(legendNames);
     await expectParties();
+
+    await legendToggle.click();
+    await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('list', { name: '활동 범례' })).toBeHidden();
   });
 
   test('사이트 아이콘과 홈 화면 아이콘을 제공한다', async ({ page }) => {

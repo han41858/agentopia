@@ -1674,6 +1674,14 @@ for (const width of [1280, 411, 390, 320]) {
             name: currentMode === 'simple' ? '활동 범례' : '기본 파티 구성',
           });
         const legend = legendFor(mode);
+        const legendToggle = footer.getByRole('button', { name: '범례' });
+        await expect(legend).toBeHidden();
+        const collapsedHeight = (await footer.boundingBox())!.height;
+        await legendToggle.click();
+        await expect(legend).toBeVisible();
+        expect((await footer.boundingBox())!.height).toBeGreaterThan(
+          collapsedHeight,
+        );
         const expectLegendStyle = async (currentMode: 'world' | 'simple') => {
           const simple = currentMode === 'simple';
           await expect(footer).toHaveCSS(
@@ -1683,7 +1691,7 @@ for (const width of [1280, 411, 390, 320]) {
           await expect(footer).toHaveCSS('background-image', 'none');
           await expect(footer).toHaveCSS('opacity', '1');
           const rows = legendFor(currentMode).getByRole('listitem');
-          const names = ['GitHub', 'Codex', 'Claude'];
+          const names = ['GitHub', 'Codex', 'Claude', 'Grok', 'Gemini'];
           await expect(rows).toHaveText(names);
           for (const index of names.keys()) {
             const row = rows.nth(index);

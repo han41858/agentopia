@@ -80,6 +80,8 @@ export const simpleSprites = {
   ),
   adventurerCodex: badge('CX', '#27564e'),
   adventurerClaude: badge('CL', '#704934'),
+  adventurerGrok: badge('GK', '#4a4f5c'),
+  adventurerGemini: badge('GM', '#4f3f8f'),
   partyLeader: badge('A', '#3e5176'),
 };
 export const simpleHeritageHeights = [12, 26, 40, 54, 68] as const;
