@@ -80,19 +80,18 @@ function moneyFlowProgressReport() {
       checkpoint;
     const state = Buffer.from(
       JSON.stringify({
-        issue: number,
-        runId: run,
-        attempt: 1,
-        status,
-        developer: 'codex',
-        ...(status === 'reviewing'
-          ? {
-              reviewer: 'claude',
-              reviewInProgress: head,
-              pullNumber: pull.number,
-              head,
-            }
-          : {}),
+        common: {
+          version: 1,
+          issue: number,
+          runId: run,
+          attempt: 1,
+          status,
+          updatedAt,
+          developer: 'codex',
+          ...(status === 'reviewing'
+            ? { reviewer: 'claude', pullNumber: pull.number, head }
+            : {}),
+        },
       }),
     ).toString('base64');
     return {
@@ -1121,8 +1120,7 @@ for (const viewport of ['desktop', 'mobile']) {
       expect(art).toBe(glyph);
     }
 
-    let kind: 'waiting' | 'repairing' | 'checking' = 'waiting';
-    let ciQueued = false;
+    let kind: 'waiting' | 'repairing' = 'waiting';
     const stopped = { kind: 'stopped', reason: '편집 충돌 확인' };
     const adventurers = [{ agent: 'codex', roles: ['develop'] }];
     await page.route('**/api/github?**', async (route) => {
@@ -1134,9 +1132,8 @@ for (const viewport of ['desktop', 'mobile']) {
         )
       )
         return route.fallback();
-      const recovery = { kind, attempt: 1, limit: 1 };
-      const stage =
-        kind === 'waiting' ? 'queued' : kind === 'checking' ? 'ci' : 'revising';
+      const recovery = { kind };
+      const stage = kind === 'waiting' ? 'queued' : 'revising';
       await route.fulfill({
         json: {
           ...alphaReport,
@@ -1190,9 +1187,6 @@ for (const viewport of ['desktop', 'mobile']) {
               return {
                 ...pull,
                 stage,
-                quality: kind === 'checking' ? 'ci' : undefined,
-                ciParticipated: kind === 'checking',
-                ciQueued,
                 adventurers:
                   kind === 'repairing'
                     ? [
@@ -1242,14 +1236,7 @@ for (const viewport of ['desktop', 'mobile']) {
         unverified: 'rgb(61, 70, 86)',
       };
       for (const [name, kind, status, description, icon, glyph] of [
-        [
-          '이슈 #1',
-          'monster',
-          'waiting',
-          /리뷰 대기 · 1\/1회/,
-          /pause/,
-          'pause',
-        ],
+        ['이슈 #1', 'monster', 'waiting', /리뷰 대기/, /pause/, 'pause'],
         [
           '이슈 #2',
           'monster',
@@ -1266,14 +1253,7 @@ for (const viewport of ['desktop', 'mobile']) {
           /circle-(help|question-mark)/,
           'intervention',
         ],
-        [
-          'PR #11',
-          'facility',
-          'waiting',
-          /재시도 대기 · 1\/1회/,
-          /pause/,
-          'pause',
-        ],
+        ['PR #11', 'facility', 'waiting', /재시도 대기/, /pause/, 'pause'],
         [
           'PR #12',
           'facility',
@@ -1408,26 +1388,16 @@ for (const viewport of ['desktop', 'mobile']) {
           ).toBe(true);
         }
       }
-      for (const next of [
-        'repairing',
-        'checking',
-        'checking',
-        'waiting',
-      ] as const) {
-        ciQueued = next === 'checking' && kind !== 'checking';
+      for (const next of ['repairing', 'waiting'] as const) {
         kind = next;
         await page.reload();
         const pull = kingdom.locator('[data-road-pr="11"] .facility-marker');
         const issue = kingdom.locator('[data-road-issue="1"]');
         for (const marker of [issue, pull]) {
-          const queuedCheck = marker === pull && ciQueued;
-          await expect(marker).toHaveAttribute(
-            'data-recovery',
-            queuedCheck ? 'waiting' : kind,
-          );
+          await expect(marker).toHaveAttribute('data-recovery', kind);
           await expect(
             marker.locator('.monster-recovery, .facility-recovery'),
-          ).toHaveCount(kind === 'waiting' || queuedCheck ? 1 : 0);
+          ).toHaveCount(kind === 'waiting' ? 1 : 0);
         }
         if (kind === 'repairing') {
           for (const marker of [issue, pull]) {
@@ -1440,13 +1410,6 @@ for (const viewport of ['desktop', 'mobile']) {
               await expect(marker.locator('.marker-running')).toBeVisible();
             }
           }
-        }
-        if (kind === 'checking') {
-          await expect(
-            pull.locator(
-              ciQueued ? '.resting-party-leader' : '.working-party-leader',
-            ),
-          ).toBeVisible();
         }
       }
     }

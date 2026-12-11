@@ -101,10 +101,16 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
           {
             const state = Buffer.from(
               JSON.stringify({
-                issue: 1,
-                runId: 77,
-                status: version === 1 ? 'developing' : 'needs_human',
-                reason: 'updated checkpoint',
+                common: {
+                  version: 1,
+                  issue: 1,
+                  runId: 77,
+                  attempt: 1,
+                  status: version === 1 ? 'developing' : 'needs_human',
+                  reasonCode: 'human_check',
+                  reason: 'updated checkpoint',
+                  updatedAt: new Date(now).toISOString(),
+                },
               }),
             ).toString('base64');
             body = [

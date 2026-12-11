@@ -90,7 +90,6 @@ export type RecoveryBadge = {
     | 'pending'
     | 'waiting'
     | 'repairing'
-    | 'checking'
     | 'stopped'
     | 'failed'
     | 'preview'
@@ -98,8 +97,6 @@ export type RecoveryBadge = {
   stageLabel?: string;
   previewUrl?: string;
   reason?: string;
-  attempt?: number;
-  limit?: number;
 };
 
 export type SubIssue = {
@@ -146,12 +143,10 @@ export type Quest = {
   parent?: number;
   reason?: string;
   reasonIsFallback?: true;
-  detail?: string;
   evidence?: Source;
   automationStatus?: Source & { status: string };
   developer?: Agent;
   reviewer?: Agent;
-  review?: string;
   pulls: (Source & {
     number: number;
     mergeSha?: string;
@@ -268,36 +263,23 @@ export type Comment = {
 };
 export type Release = Source & { stage: 'complete'; sha?: string; at?: string };
 type AutomationState = {
-  // Set when the record was read from the shared format.
-  common?: true;
   issue: number;
   runId: number;
-  attempt?: number;
+  attempt: number;
   status: string;
   developer?: Agent;
   reviewer?: Agent;
   pullNumber?: number;
   phase?: string;
-  recovery?: {
-    pending?: string;
-    ciReviewHead?: string;
-    ciRepair?: {
-      sourceHead: string;
-      ciAttempt?: string;
-      runId: number;
-      attempt: number;
-      limit: number;
-    };
-  };
   reviewInProgress?: string;
   reason?: string;
-  detail?: string;
   base?: string;
   head?: string;
-  reviews?: { head: string; result?: { status: string } }[];
 };
 
-const automationStages: Record<string, Stage> = {
+// Statuses of the state record that this map can place on a stage.
+// awaiting_preview is set here when a record waits for a preview check.
+const commonStages: Record<string, Stage> = {
   queued: 'queued',
   developing: 'developing',
   revising: 'revising',
@@ -311,6 +293,13 @@ const automationStages: Record<string, Stage> = {
   reopened: 'idle',
   needs_human: 'attention',
   failed: 'failed',
+  waiting_dependency: 'queued',
+  waiting_merge: 'merging',
+  ci_failed: 'ci',
+  repairing_ci: 'revising',
+  recovering_base: 'revising',
+  stopped: 'attention',
+  completed: 'complete',
 };
 
 function completionWorkflow(run: Run) {
@@ -351,19 +340,6 @@ export function pullActor(login?: string, type?: string): Agent | undefined {
       return 'claude';
   }
 }
-
-// Statuses of the shared record format that this map can place on a stage.
-// Project statuses in automationStages stay valid in both formats.
-const commonStages: Record<string, Stage> = {
-  ...automationStages,
-  waiting_dependency: 'queued',
-  waiting_merge: 'merging',
-  ci_failed: 'ci',
-  repairing_ci: 'revising',
-  recovering_base: 'revising',
-  stopped: 'attention',
-  completed: 'complete',
-};
 
 const commonVersion = 1;
 const code = /^[a-z]+(?:_[a-z]+)*$/;
@@ -427,7 +403,6 @@ function readCommonState(common: unknown): AutomationState | undefined {
       ? 'awaiting_preview'
       : state.status;
   return {
-    common: true,
     issue: state.issue,
     runId: state.runId,
     attempt: state.attempt,
@@ -444,29 +419,10 @@ function readCommonState(common: unknown): AutomationState | undefined {
   };
 }
 
-function readLegacyState(
-  record: Record<string, unknown>,
-): AutomationState | undefined {
-  const state = record as AutomationState;
-  if (
-    positiveInteger(state.runId) &&
-    (state.attempt === undefined || positiveInteger(state.attempt)) &&
-    typeof state.status === 'string' &&
-    Object.hasOwn(automationStages, state.status)
-  )
-    return {
-      ...state,
-      pullNumber: positiveInteger(state.pullNumber)
-        ? state.pullNumber
-        : undefined,
-    };
-}
-
 export type StateReading =
-  | { kind: 'common' | 'legacy'; state: AutomationState }
-  // The record cannot be read: it declares the shared format but breaks it, or
-  // it has no shared fields and is not a valid legacy record. Only its workflow
-  // run is shown.
+  | { kind: 'common'; state: AutomationState }
+  // The record cannot be read: it has no shared fields, or it declares the
+  // shared format but breaks it. Only its workflow run is shown.
   | { kind: 'unsupported'; issue: number };
 
 export function classifyState(
@@ -498,10 +454,7 @@ export function classifyState(
       ? { kind: 'common', state }
       : { kind: 'unsupported', issue };
   }
-  const state = readLegacyState(record as Record<string, unknown>);
-  if (state)
-    return state.issue === issue ? { kind: 'legacy', state } : undefined;
-  // A record for this issue that cannot be read still replaces the records
+  // A record for this issue without shared fields still replaces the records
   // written before it. Showing those would present a past state as current.
   if ((record as { issue?: unknown }).issue === issue)
     return { kind: 'unsupported', issue };
@@ -509,7 +462,7 @@ export function classifyState(
 
 export function readState(comment: Comment, region: Region) {
   const reading = classifyState(comment, region);
-  return reading && reading.kind !== 'unsupported' ? reading.state : undefined;
+  return reading?.kind === 'common' ? reading.state : undefined;
 }
 
 type StateRecord = { state: AutomationState; comment: Comment };
@@ -522,7 +475,7 @@ type IssueAutomation = {
 };
 
 export function stateMatchesRun(state: AutomationState, run: Run) {
-  return state.runId === run.id && (state.attempt ?? 1) === run.run_attempt;
+  return state.runId === run.id && state.attempt === run.run_attempt;
 }
 
 export function selectIssueAutomation(
@@ -594,7 +547,7 @@ export function selectIssueAutomation(
     entry.records.sort(
       (a, b) =>
         b.state.runId - a.state.runId ||
-        (b.state.attempt ?? 1) - (a.state.attempt ?? 1) ||
+        b.state.attempt - a.state.attempt ||
         Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at),
     );
     // Run IDs reflect trigger order, not when work actually started.
@@ -620,7 +573,7 @@ export function selectIssueAutomation(
     const records = entry.records.filter(({ state }) => {
       const run = latestAttempts.get(state.runId);
       if (!run) return true;
-      const attempt = state.attempt ?? 1;
+      const attempt = state.attempt;
       return (
         attempt > run.run_attempt ||
         (attempt === run.run_attempt && run.conclusion !== 'skipped')
@@ -642,8 +595,7 @@ export function selectIssueAutomation(
           record &&
           candidate.id > record.state.runId &&
           (record.state.status === 'needs_human' ||
-            (record.state.status === 'failed' &&
-              !record.state.recovery?.pending)) &&
+            record.state.status === 'failed') &&
           candidate.conclusion === 'success'
         ),
     );
@@ -653,7 +605,7 @@ export function selectIssueAutomation(
         stateMatchesRun(record.state, run) ||
         record.state.runId > run.id ||
         (record.state.runId === run.id &&
-          (record.state.attempt ?? 1) > run.run_attempt))
+          record.state.attempt > run.run_attempt))
     ) {
       entry.record = record;
       // The checkpoint can be newer than the available Actions snapshot.
@@ -720,7 +672,6 @@ const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
   failed: 'failed',
   waiting: 'queued',
   repairing: 'revising',
-  checking: 'ci',
   stopped: 'attention',
   preview: 'idle',
   unverified: 'idle',
@@ -733,10 +684,7 @@ function confirmedIntervention(
 ): RecoveryBadge | undefined {
   const reason = typeof state?.reason === 'string' ? state.reason : undefined;
   if (state?.status === 'needs_human') return { kind: 'stopped', reason };
-  if (
-    !state?.recovery?.pending &&
-    (state?.status === 'failed' || developmentFailed)
-  )
+  if (state?.status === 'failed' || developmentFailed)
     return {
       kind: 'failed',
       reason:
@@ -776,58 +724,17 @@ function pullRecoveryBadge(
     pull.merged_at
   )
     return;
-  const recovery = state.recovery;
-  const repair = recovery?.ciRepair;
-  const revisedHead = recovery?.ciReviewHead === pull.head.sha;
-  if (!ci || ci.conclusion === 'success') return;
-  const counts =
-    repair &&
-    Number.isSafeInteger(repair.attempt) &&
-    repair.attempt > 0 &&
-    Number.isSafeInteger(repair.limit) &&
-    repair.limit >= repair.attempt
-      ? { attempt: repair.attempt, limit: repair.limit }
-      : {};
-  if (
-    revisedHead &&
-    ci.status !== 'completed' &&
-    ['queued', 'in_progress', 'pending', 'waiting', 'requested'].includes(
-      ci.status,
-    )
-  )
-    return { kind: 'checking', ...counts };
-  // The shared format names the repair as a status, or as a phase of a
-  // revision, and carries no counts. A phase left on another status is not
-  // a repair.
-  if (state.common)
-    return run &&
-      stateMatchesRun(state, run) &&
-      run.status === 'in_progress' &&
-      ci.conclusion === 'failure' &&
-      (state.status === 'repairing_ci' ||
-        (state.status === 'revising' && state.phase === 'ci_repair'))
-      ? { kind: 'repairing' }
-      : undefined;
-  if (
-    !run ||
-    !stateMatchesRun(state, run) ||
-    run.status === 'completed' ||
-    ci.conclusion !== 'failure' ||
-    state.status !== 'revising' ||
-    !repair ||
-    repair.sourceHead !== state.head ||
-    repair.runId !== state.runId ||
-    repair.ciAttempt !== `${ci.id}/${ci.run_attempt}` ||
-    !['format', 'development', 'commit'].includes(recovery?.pending ?? '')
-  )
-    return;
-  const active =
+  // The record names the repair as a status, or as a phase of a revision.
+  // A phase left on another status is not a repair.
+  return ci &&
+    run &&
+    stateMatchesRun(state, run) &&
     run.status === 'in_progress' &&
-    (recovery?.pending === 'commit' ||
-      state.phase === 'PR 포맷 수정' ||
-      state.phase === 'Codex 개발' ||
-      state.phase === 'Claude 개발');
-  return { kind: active ? 'repairing' : 'waiting', ...counts };
+    ci.conclusion === 'failure' &&
+    (state.status === 'repairing_ci' ||
+      (state.status === 'revising' && state.phase === 'ci_repair'))
+    ? { kind: 'repairing' }
+    : undefined;
 }
 
 export function makeForges(
@@ -967,9 +874,7 @@ export function makeForges(
         recoveryBadge,
         automationActive: automationActive || undefined,
         workActive: relatedWork.some((quest) => quest.workActive) || undefined,
-        ciQueued:
-          (quality === 'ci' || recoveryBadge?.kind === 'checking') &&
-          ci?.status !== 'in_progress',
+        ciQueued: quality === 'ci' && ci?.status !== 'in_progress',
         ciParticipated: ciHistory.length > 0,
         automationParticipated:
           automationPulls.has(pull.number) ||
@@ -1151,8 +1056,7 @@ export function makeQuests(
         ? selection?.records.find(
             ({ state }) =>
               state.runId < run.id ||
-              (state.runId === run.id &&
-                (state.attempt ?? 1) < run.run_attempt),
+              (state.runId === run.id && state.attempt < run.run_attempt),
           )?.state
         : undefined;
     const interruptedRetry =
@@ -1247,11 +1151,7 @@ export function makeQuests(
         ? '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.'
         : undefined;
     let reason = fallbackReason ?? state?.reason;
-    let detail = state?.detail;
     const outcome = run && runStage(run);
-    const review = state?.reviews?.findLast(
-      (item) => item.head === (pull?.head.sha ?? state.head),
-    )?.result?.status;
     const latestCompletion = completions
       .filter((candidate) => {
         if (
@@ -1282,14 +1182,8 @@ export function makeQuests(
             : latest,
         undefined,
       );
-    const approvedForCompletion =
-      matchingRun &&
-      state?.status === 'ready' &&
-      recordedPull &&
-      review === 'pass';
     if (
       run &&
-      !(outcome === 'failed' && approvedForCompletion) &&
       (outcome === 'failed' || outcome === 'attention') &&
       state?.status !== 'needs_human' &&
       state?.status !== 'reopened' &&
@@ -1301,7 +1195,6 @@ export function makeQuests(
         state?.status === 'failed'
           ? state.reason
           : `AI development · ${evidence.status}`;
-      detail = state?.status === 'failed' ? state.detail : undefined;
     } else if (
       run &&
       !state &&
@@ -1312,9 +1205,7 @@ export function makeQuests(
     }
     if (
       ci &&
-      (stage === 'ci' ||
-        (stage === 'idle' && pull?.state === 'open') ||
-        (stage === 'reviewing' && review === 'pass'))
+      (stage === 'ci' || (stage === 'idle' && pull?.state === 'open'))
     ) {
       const ciStage = runStage(ci);
       if (ciStage !== 'complete') {
@@ -1359,23 +1250,13 @@ export function makeQuests(
       Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
         ? ci
         : undefined;
-    // Passing CI on a replacement commit clears a previous CI blocker,
-    // but the new commit still needs its own review.
-    const reviewAfterCIStop =
-      staleCheckpointHead &&
-      state?.phase === '리뷰 전 CI' &&
-      newerCI?.status === 'completed' &&
-      newerCI.conclusion === 'success';
     const currentCIReplacesStop =
       newerCI &&
-      (reviewAfterCIStop ||
-        runStage(newerCI) === 'queued' ||
-        runStage(newerCI) === 'developing');
+      (runStage(newerCI) === 'queued' || runStage(newerCI) === 'developing');
     if (currentCIReplacesStop) {
       stage = 'ci';
       evidence = runSource(newerCI);
       reason = undefined;
-      detail = undefined;
     }
 
     const manuallyStopped =
@@ -1389,7 +1270,6 @@ export function makeQuests(
         status: 'ai:stop',
       };
       reason = 'Issue에 ai:stop 라벨이 지정되어 있습니다.';
-      detail = undefined;
     }
 
     const completion =
@@ -1398,9 +1278,7 @@ export function makeQuests(
       !victory &&
       state?.status !== 'reopened'
         ? (latestCompletion ??
-          (approvedForCompletion || (matchingRun && state?.status === 'merging')
-            ? run
-            : undefined))
+          (matchingRun && state?.status === 'merging' ? run : undefined))
         : undefined;
     const completing = completion?.status === 'in_progress';
     const completionFailed =
@@ -1426,8 +1304,7 @@ export function makeQuests(
                     state,
                     outcome === 'failed' &&
                       !interrupted(run) &&
-                      stage === 'failed' &&
-                      !approvedForCompletion,
+                      stage === 'failed',
                     reason,
                   ) ??
                   (stage === 'attention'
@@ -1437,7 +1314,6 @@ export function makeQuests(
       stage = completing ? 'merging' : 'attention';
       evidence = runSource(completion!);
       reason = issueStop?.reason;
-      detail = undefined;
     }
     const queuedBadge: RecoveryBadge | undefined =
       stage === 'queued' && issue.state === 'open'
@@ -1480,8 +1356,6 @@ export function makeQuests(
     );
     const transitionBadge = ((): RecoveryBadge | undefined => {
       if (issue.state !== 'open' || issueStop || completing) return;
-      if (reviewAfterCIStop)
-        return { kind: 'waiting', stageLabel: '리뷰 대기' };
       if (victory && !automationRunning)
         return { kind: 'waiting', stageLabel: '이슈 종료 대기' };
       if (state?.status === 'reopened') return;
@@ -1510,12 +1384,7 @@ export function makeQuests(
         return { kind: 'stopped', stageLabel: '취소됨' };
 
       if (recordedPull && ciPassed) {
-        if (
-          state?.status === 'waiting_ci' &&
-          running &&
-          state.reviewInProgress !== recordedPull.head.sha &&
-          !state.reviews?.some(({ head }) => head === recordedPull.head.sha)
-        )
+        if (state?.status === 'waiting_ci' && running)
           return { kind: 'waiting', stageLabel: '리뷰 대기' };
         if (
           state?.status === 'ready' ||
@@ -1528,9 +1397,7 @@ export function makeQuests(
       if (
         recordedPull &&
         ciFailed &&
-        ((state?.recovery?.pending && (!run || run.status === 'completed')) ||
-          state?.status === 'waiting_ci' ||
-          state?.status === 'ready')
+        (state?.status === 'waiting_ci' || state?.status === 'ready')
       )
         return { kind: 'waiting', stageLabel: '재시도 대기' };
       if (
@@ -1609,8 +1476,7 @@ export function makeQuests(
         running &&
           developer === assignedDeveloper &&
           recoveryBadge?.kind !== 'waiting' &&
-          (recoveryBadge?.kind !== 'repairing' ||
-            state?.recovery?.pending === 'development') &&
+          recoveryBadge?.kind !== 'repairing' &&
           state?.status === stage &&
           (stage === 'developing' || stage === 'revising'),
         matchingRun &&
@@ -1621,7 +1487,7 @@ export function makeQuests(
     for (const { state: previous } of selection?.records ?? []) {
       if (
         (previous.reviewer === 'codex' || previous.reviewer === 'claude') &&
-        (previous.reviewInProgress || previous.reviews?.length)
+        previous.reviewInProgress
       )
         addAdventurer(previous.reviewer, 'review', false);
     }
@@ -1631,9 +1497,7 @@ export function makeQuests(
         (link?.reviewer ? [link.reviewer] : []))
         addAdventurer(agent, 'review', false);
     }
-    const reviewRecorded = Boolean(
-      state?.reviewInProgress || state?.reviews?.length,
-    );
+    const reviewRecorded = Boolean(state?.reviewInProgress);
     if (assignedReviewer && reviewRecorded) {
       const reviewingHead =
         Boolean(state?.reviewInProgress) &&
@@ -1730,8 +1594,7 @@ export function makeQuests(
       workReviewer:
         workPull &&
         state?.reviewer &&
-        (state.reviewInProgress === workPull.head.sha ||
-          state.reviews?.some((review) => review.head === workPull.head.sha))
+        state.reviewInProgress === workPull.head.sha
           ? state.reviewer
           : undefined,
       workPull:
@@ -1766,7 +1629,6 @@ export function makeQuests(
       reason,
       reasonIsFallback:
         fallbackReason && reason === fallbackReason ? true : undefined,
-      detail,
       evidence,
       automationStatus:
         currentCIReplacesStop && !manuallyStopped
@@ -1774,7 +1636,6 @@ export function makeQuests(
           : automationStatus,
       developer,
       reviewer,
-      review,
       commit,
       pulls: issuePulls.map((item) => ({
         number: item.number,

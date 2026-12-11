@@ -30,7 +30,6 @@ export function partyStates(report: Report) {
         quest.stage,
         quest.developer,
         quest.reviewer,
-        quest.review,
         quest.victory,
         quest.adventurers,
         quest.activity,

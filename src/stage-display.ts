@@ -5,7 +5,6 @@ const recoveryLabels: Record<RecoveryBadge['kind'], string> = {
   waiting: '재시도 대기',
   failed: '사람 확인 필요',
   repairing: '자동 수정 중',
-  checking: '수정 후 CI 재검사 중',
   stopped: '사람 확인 필요',
   preview: '프리뷰 확인 필요',
   unverified: '확인 중',
@@ -19,11 +18,7 @@ function markerBadge(
   recovery?: RecoveryBadge,
   ciQueued = false,
 ): RecoveryBadge | undefined {
-  if (ciQueued && (!recovery || recovery.kind === 'checking'))
-    return {
-      kind: recovery ? 'waiting' : 'pending',
-      stageLabel: recovery?.stageLabel,
-    };
+  if (ciQueued && !recovery) return { kind: 'pending' };
   return recovery;
 }
 
