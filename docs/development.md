@@ -76,9 +76,13 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 | 필수 검사         | `UI 테스트`                           | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
 | 실행 제목         | `AI 자동 개발 · 이슈 #<번호>`         | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                                                     |
 | 실행 제목         | `AI 개발 머지 및 종료 · 이슈 #<번호>` | `.github/workflows/ai-completion.yml`          | `server/model.ts`                                                                                             |
+| Step 이름         | `순차 개발 예약 확인`                 | `.github/workflows/ai-development.yml`         | `.github/scripts/automation_report.py`                                                                        |
+| Step 이름         | `AI 실행 환경의 브랜치 정책 확인`     | `.github/workflows/ai-development.yml`         | `.github/scripts/automation_report.py`                                                                        |
+| Step 이름         | `초안 PR 개발 및 리뷰`                | `.github/workflows/ai-development.yml`         | `.github/scripts/automation_report.py`                                                                        |
 
 - workflow_run 대상은 대상 워크플로의 `name`입니다. 이전 이름은 진행 중인 실행을 받기 위해 병기한 것으로, 제거할 때 이 목록에서도 지웁니다.
 - 필수 검사는 CI Job의 `name`이며 Ruleset의 필수 상태 검사와 같아야 합니다.
+- Step 이름은 개발 Job의 Step `name`입니다. 자동화 결과 집계가 이 세 Step의 결과로 순서 대기 실행을 구분합니다.
 - 실행 제목은 워크플로의 `run-name`입니다. 코드는 `이슈 #<번호>` 부분에서 이슈 번호를 읽으므로 이 부분만 고정하고, 앞의 표현은 워크플로가 정합니다.
 
 ## 자동 개발 이슈 작성 기준
@@ -202,6 +206,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 | `human_review_required`      | 사람 확인 필요(`needs_human`의 기본값)        |
 | `unconfirmed_operation`      | 예약한 작업의 결과를 확인하지 못함            |
 | `stop_requested`             | `ai:stop` 라벨에 의한 중단                    |
+| `publisher_auth`             | 게시 토큰으로 기준 브랜치를 읽지 못함         |
 | `ci_repair_limit`            | 완료 단계의 CI 자동 수정 한도 도달            |
 | `pre_review_ci_repair_limit` | 리뷰 전 CI 자동 수정 한도 도달                |
 | `execution_failed`           | 실행 실패(`failed`의 기본값)                  |

@@ -57,10 +57,13 @@ jobs:
           node-version: 24
       - if: steps.scope.outputs.run == 'true'
         run: npm ci --ignore-scripts
+      # 브라우저 다운로드와 실행은 멈출 수 있어 단계별 제한 시간을 둡니다.
       - if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 5
         run: npx playwright install --with-deps --only-shell chromium
       # CI에서는 실패한 테스트를 한 번 재시도하고 JSON 결과를 남깁니다(playwright.config.ts).
       - if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
         run: npm run test:ui
       # 재시도에서도 실패한 테스트는 오류, 재시도에서 통과한 flaky 테스트는 경고 주석으로
       # 단언·기대값·측정 첨부를 남깁니다. 경고 주석은 AI 수정 요청에 전달되지 않습니다.
