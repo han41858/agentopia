@@ -447,40 +447,26 @@ function readCommonState(common: unknown): AutomationState | undefined {
 function readLegacyState(
   record: Record<string, unknown>,
 ): AutomationState | undefined {
-  const {
-    run: alias,
-    pr,
-    pull,
-    ...state
-  } = record as AutomationState & {
-    run?: unknown;
-    pr?: unknown;
-    pull?: unknown;
-  };
-  const run =
-    typeof alias === 'string' && String(Number(alias)) === alias
-      ? Number(alias)
-      : alias;
-  const runId = state.runId === undefined ? run : state.runId;
-  const pullNumber = state.pullNumber ?? pr ?? pull;
+  const state = record as AutomationState;
   if (
-    positiveInteger(runId) &&
-    (alias === undefined || run === runId) &&
+    positiveInteger(state.runId) &&
     (state.attempt === undefined || positiveInteger(state.attempt)) &&
     typeof state.status === 'string' &&
     Object.hasOwn(automationStages, state.status)
   )
     return {
       ...state,
-      runId,
-      pullNumber: positiveInteger(pullNumber) ? pullNumber : undefined,
+      pullNumber: positiveInteger(state.pullNumber)
+        ? state.pullNumber
+        : undefined,
     };
 }
 
 export type StateReading =
   | { kind: 'common' | 'legacy'; state: AutomationState }
-  // The record declares the shared format but cannot be read as one. It is
-  // not read as a legacy record either; only its workflow run is shown.
+  // The record cannot be read: it declares the shared format but breaks it, or
+  // it has no shared fields and is not a valid legacy record. Only its workflow
+  // run is shown.
   | { kind: 'unsupported'; issue: number };
 
 export function classifyState(
@@ -513,7 +499,12 @@ export function classifyState(
       : { kind: 'unsupported', issue };
   }
   const state = readLegacyState(record as Record<string, unknown>);
-  if (state && state.issue === issue) return { kind: 'legacy', state };
+  if (state)
+    return state.issue === issue ? { kind: 'legacy', state } : undefined;
+  // A record for this issue that cannot be read still replaces the records
+  // written before it. Showing those would present a past state as current.
+  if ((record as { issue?: unknown }).issue === issue)
+    return { kind: 'unsupported', issue };
 }
 
 export function readState(comment: Comment, region: Region) {
@@ -522,182 +513,6 @@ export function readState(comment: Comment, region: Region) {
 }
 
 type StateRecord = { state: AutomationState; comment: Comment };
-
-type RoleProgress = {
-  status: 'developing' | 'revising' | 'reviewing';
-  agent: Agent;
-  role: AdventurerRole;
-};
-
-function roleProgress({ comment }: StateRecord): RoleProgress[] {
-  // Only read the progress list in the comment that supplied the checkpoint.
-  const lists = (comment.body ?? '').matchAll(
-    /<details>\s*<summary>진행 기록<\/summary>([\s\S]*?)<\/details>|^\*\*진행 기록\*\*[ \t]*\r?\n((?:(?:[ \t]*\r?\n)*[ \t]*- [^\r\n]*(?:\r?\n|$))+)/gm,
-  );
-  const records: RoleProgress[] = [];
-  for (const [, html, markdown] of lists) {
-    for (const line of (html ?? markdown).split(/\r?\n/)) {
-      const development =
-        /^- \d{2}:\d{2} (developing|revising) · (Codex|Claude) 개발 \d+\/\d+회차입니다\.$/.exec(
-          line.trim(),
-        );
-      if (development) {
-        records.push({
-          status: development[1] === 'developing' ? 'developing' : 'revising',
-          agent: development[2] === 'Codex' ? 'codex' : 'claude',
-          role: 'develop',
-        });
-        continue;
-      }
-      const review =
-        /^- \d{2}:\d{2} reviewing · PR #\d+의 현재 HEAD를 (Codex|Claude)가 검토합니다\.$/.exec(
-          line.trim(),
-        );
-      if (review)
-        records.push({
-          status: 'reviewing',
-          agent: review[1] === 'Codex' ? 'codex' : 'claude',
-          role: 'review',
-        });
-    }
-  }
-  return records;
-}
-
-function attemptRoleProgress(
-  { state, comment }: StateRecord,
-  slug: string,
-  pullNumber?: number,
-) {
-  const sections = (comment.body ?? '').split(
-    /(?=^[ \t]*(?:#{1,6}[ \t]+|<summary>|\*\*(?=[^\r\n]*\*\*)))/gm,
-  );
-  const executionHeading =
-    /^[ \t]*(?:#{1,6}[ \t]+|<summary>|\*\*)[^\r\n]*(?:실행|Actions|\bRun\b|\d+\s*차)/i;
-  const attemptLink =
-    /(?:^|[ \t(<])https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)\/attempts\/(\d+)(?=[)\s>]|$)/m;
-  const blocks = sections.flatMap((section, index) => {
-    if (!executionHeading.test(section)) return [];
-    // The first link identifies the execution. Later links can cite failed CI.
-    const link = attemptLink.exec(section);
-    if (!link) return [];
-    const [, repository, runId, attempt] = link;
-    return [{ section, index, repository, runId, attempt }];
-  });
-  if (!blocks.length) return;
-  const matching = blocks.filter(
-    ({ repository, runId, attempt }) =>
-      repository.toLowerCase() === slug.toLowerCase() &&
-      Number(runId) === state.runId &&
-      Number(attempt) === (state.attempt ?? 1),
-  );
-  if (!matching.length) return { current: [], earlierDevelopers: [] };
-
-  const records: RoleProgress[] = [];
-  // The summary describes the checkpoint, not one of the older execution logs.
-  // Only accept it when the comment also contains this checkpoint's attempt.
-  const status = state.status;
-  if (status === 'developing' || status === 'revising') {
-    // A status heading can say “1차 실행” without starting an execution log.
-    const progressHeading = sections.findIndex((section) =>
-      /^[ \t]*\*\*진행 기록\*\*[ \t]*(?:\r?\n|$)/.test(section),
-    );
-    const summaryEnd =
-      progressHeading < 0
-        ? blocks[0].index
-        : Math.min(progressHeading, blocks[0].index);
-    const summary = [
-      ...sections.slice(0, summaryEnd),
-      ...matching.map(({ section }) => section),
-    ]
-      .join('')
-      .split(/\r?\n/);
-    for (const line of summary) {
-      const candidate =
-        /^(?:>\s*)?(?:[-*]\s+)?(?:(?:\*\*[^*]+\*\*|현재 상태|사유|요약|개발 중|수정 중)\s*[:·]?\s*)?(Codex|Claude) 개발 후보 \d+회차입니다\.$/.exec(
-          line.trim(),
-        );
-      if (candidate)
-        records.push({
-          status,
-          agent: candidate[1] === 'Codex' ? 'codex' : 'claude',
-          role: 'develop',
-        });
-    }
-  }
-
-  const earlierDevelopers = new Set<Agent>();
-  for (const { section, repository, runId, attempt } of blocks) {
-    if (repository.toLowerCase() !== slug.toLowerCase()) continue;
-    const earlier =
-      Number(runId) < state.runId ||
-      (Number(runId) === state.runId && Number(attempt) < (state.attempt ?? 1));
-    const current =
-      Number(runId) === state.runId && Number(attempt) === (state.attempt ?? 1);
-    if (!current && !earlier) continue;
-    if (
-      earlier &&
-      (!pullNumber ||
-        !section
-          .toLowerCase()
-          .includes(
-            `[pr #${pullNumber}](https://github.com/${slug.toLowerCase()}/pull/${pullNumber})`,
-          ))
-    )
-      continue;
-    for (const line of section.split(/\r?\n/)) {
-      const entry =
-        /^- (?:\d{2}:\d{2}(?::\d{2})?\s+(?:·\s+)?)?(?:\*\*)?(개발 중|(?:추가 )?수정 중|리뷰 중)(?:\*\*)? · (.+)$/.exec(
-          line.trim(),
-        );
-      if (!entry) continue;
-      const [, label, message] = entry;
-      if (label === '리뷰 중') {
-        if (earlier) continue;
-        const review =
-          /^PR #(\d+)의 현재 HEAD를 (Codex|Claude)가 검토합니다\.(?: · \[PR #\1\]\(https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\1\))?$/.exec(
-            message,
-          );
-        if (
-          review &&
-          (!review[3] || review[3].toLowerCase() === slug.toLowerCase())
-        )
-          records.push({
-            status: 'reviewing',
-            agent: review[2] === 'Codex' ? 'codex' : 'claude',
-            role: 'review',
-          });
-      } else {
-        const development =
-          /^(Codex|Claude) 개발 (?:후보 )?\d+(?:\/\d+)?회차입니다\.$/.exec(
-            message,
-          ) ??
-          /^격리 검사 [\w:.-]+ 실패를 (Codex|Claude)가 보완합니다 \(\d+\/\d+회\)\.$/.exec(
-            message,
-          );
-        if (!development) continue;
-        const agent = development[1] === 'Codex' ? 'codex' : 'claude';
-        if (earlier) earlierDevelopers.add(agent);
-        else
-          records.push({
-            status: label === '개발 중' ? 'developing' : 'revising',
-            agent,
-            role: 'develop',
-          });
-      }
-    }
-  }
-  return { current: records, earlierDevelopers: [...earlierDevelopers] };
-}
-
-function progressBelongsToAttempt(record: StateRecord, run: Run) {
-  if (!stateMatchesRun(record.state, run)) return false;
-  const started = Date.parse(run.run_started_at ?? '');
-  const created = Date.parse(record.comment.created_at ?? '');
-  // Editing a checkpoint can replace its marker without replacing its log.
-  // HH:mm entries cannot date individual lines in a reused comment.
-  return Number.isFinite(started) && created >= started;
-}
 
 type IssueAutomation = {
   runs: Run[];
@@ -1397,47 +1212,23 @@ export function makeQuests(
       run?.status === 'in_progress' &&
       run.conclusion !== 'skipped';
     const running = automationRunning && matchingRun;
-    const attemptProgress =
-      record && attemptRoleProgress(record, region.slug, workPull?.number);
-    const progress =
-      attemptProgress?.current ?? (record ? roleProgress(record) : []);
-    const currentProgress =
-      record &&
-      run &&
-      (attemptProgress
-        ? stateMatchesRun(record.state, run)
-        : progressBelongsToAttempt(record, run))
-        ? progress.findLast((entry) => entry.status === state?.status)
-        : undefined;
+    // The people on a task come from the state record alone. The wording of
+    // the progress log in the comment is not read.
     const assignedDeveloper =
       state?.developer === 'codex' || state?.developer === 'claude'
         ? state.developer
-        : !state?.developer && currentProgress?.role === 'develop'
-          ? currentProgress.agent
-          : undefined;
+        : undefined;
     const assignedReviewer =
       state?.reviewer === 'codex' || state?.reviewer === 'claude'
         ? state.reviewer
-        : !state?.reviewer && currentProgress?.role === 'review'
-          ? currentProgress.agent
-          : undefined;
-    const earlierDevelopers =
-      workPull && matchingRun ? (attemptProgress?.earlierDevelopers ?? []) : [];
-    const observedDevelopers = new Set([
-      ...earlierDevelopers,
-      ...progress
-        .filter(({ role }) => role === 'develop')
-        .map(({ agent }) => agent),
-    ]);
-    const previousDeveloper =
-      observedDevelopers.size === 1 ? [...observedDevelopers][0] : undefined;
+        : undefined;
     const developer =
       assignedDeveloper ??
       (branch.endsWith('-codex')
         ? 'codex'
         : branch.endsWith('-claude')
           ? 'claude'
-          : previousDeveloper);
+          : undefined);
     const reviewer =
       assignedReviewer ?? (pull && pullLinks.get(pull.number)?.reviewer);
     let stage: Stage = state ? commonStages[state.status] : 'idle';
@@ -1799,14 +1590,6 @@ export function makeQuests(
       if (fallen) member.fallen = true;
       adventurers.set(agent, member);
     };
-    for (const entry of progress) {
-      const assigned =
-        entry.role === 'develop' ? assignedDeveloper : assignedReviewer;
-      if (entry !== currentProgress || !assigned || entry.agent === assigned)
-        addAdventurer(entry.agent, entry.role, false);
-    }
-    for (const agent of earlierDevelopers)
-      addAdventurer(agent, 'develop', false);
     const developmentRecorded = Boolean(
       branch ||
       (state &&
@@ -1849,9 +1632,7 @@ export function makeQuests(
         addAdventurer(agent, 'review', false);
     }
     const reviewRecorded = Boolean(
-      state?.reviewInProgress ||
-      state?.reviews?.length ||
-      currentProgress?.role === 'review',
+      state?.reviewInProgress || state?.reviews?.length,
     );
     if (assignedReviewer && reviewRecorded) {
       const reviewingHead =
@@ -1861,8 +1642,7 @@ export function makeQuests(
         running &&
         stage === 'reviewing' &&
         state?.status === 'reviewing' &&
-        (reviewingHead ||
-          (!state.reviewInProgress && currentProgress?.role === 'review'));
+        reviewingHead;
       const fallen = matchingRun && outcome === 'failed' && reviewingHead;
       if (assignedReviewer !== submittedReviewer || active || fallen)
         addAdventurer(assignedReviewer, 'review', active, fallen);
@@ -1915,9 +1695,7 @@ export function makeQuests(
         ((stage === 'developing' || stage === 'revising') &&
           !assignedDeveloper) ||
         (stage === 'reviewing' && !assignedReviewer))
-        ? [...adventurers.values()].filter(({ agent }) =>
-            earlierDevelopers.includes(agent),
-          )
+        ? []
         : [...adventurers.values()];
     const issueAutomationRun =
       completing && completion

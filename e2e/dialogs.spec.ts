@@ -1757,7 +1757,7 @@ test.describe('상세 창', () => {
     });
     const failure = checkpoint(1, {
       status: 'failed',
-      run: failed.id,
+      runId: failed.id,
       failureCode: 'execution_failed',
       reason,
     });

@@ -2279,8 +2279,7 @@ test('parallel cancellations stay in history without hiding development or its r
     run(1, { id: 102, status: 'completed', conclusion: 'skipped' }),
   ];
   const checkpoint = comment(1, 'developing', {
-    runId: undefined,
-    run: current.id,
+    runId: current.id,
     reason: '개발 커밋을 게시했습니다.',
   });
   const userComment = {
@@ -2346,8 +2345,7 @@ test('parallel cancellations stay in history without hiding development or its r
     'pending',
   );
   const human = comment(1, 'needs_human', {
-    runId: undefined,
-    run: String(current.id),
+    runId: current.id,
     reason: '사람 확인 요청',
   });
   assert.equal(quest(current, human).stage, 'attention');
@@ -2377,32 +2375,32 @@ test('parallel cancellations stay in history without hiding development or its r
   assert.equal(latestQuest.evidence?.url, latest.html_url);
 });
 
-test('run aliases normalize without weakening checkpoint validation', () => {
+test('a checkpoint is read only with its own run number and valid fields', () => {
   const checkpoint = (extras: Record<string, unknown>) =>
     comment(1, 'failed', extras);
   const canonical = readState(checkpoint({}), commitTrail);
   assert.equal(canonical?.runId, 101);
-  for (const run of [101, '101']) {
-    assert.deepEqual(
-      readState(checkpoint({ runId: undefined, run }), commitTrail),
-      canonical,
-    );
-    assert.deepEqual(readState(checkpoint({ run }), commitTrail), canonical);
-  }
+  // Other names for the run or the PR are extra fields, not values to read.
+  assert.deepEqual(
+    readState(checkpoint({ run: 102, pr: 5, pull: 6 }), commitTrail),
+    { ...canonical, run: 102, pr: 5, pull: 6 },
+  );
   for (const extras of [
     { runId: undefined },
-    { runId: '101', run: 101 },
-    { runId: null, run: 101 },
-    { run: null },
-    { run: 102 },
-    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '0101', '101\n', '1e2'].map(
-      (run) => ({ runId: undefined, run }),
-    ),
+    { runId: undefined, run: 101 },
+    { runId: undefined, run: '101' },
+    { runId: '101' },
+    { runId: null },
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1].map((runId) => ({ runId })),
     { issue: 2 },
     { status: 'toString' },
   ]) {
     assert.equal(readState(checkpoint(extras), commitTrail), undefined);
   }
+  assert.equal(
+    readState(checkpoint({ pr: 5, pull: 6 }), commitTrail)?.pullNumber,
+    undefined,
+  );
   assert.equal(readState(checkpoint({}), videx), undefined);
   assert.equal(
     readState({ ...checkpoint({}), user: { login: 'guest' } }, commitTrail),
@@ -2433,9 +2431,8 @@ test('a separate successful run does not clear a failed checkpoint before recove
   const reason = 'Codex reached the output token limit.';
   const failure = comment(78, 'failed', {
     developer: 'codex',
-    runId: undefined,
+    runId: failed.id,
     attempt: undefined,
-    run: failed.id,
     reason,
   });
   const quest = (runs: Run[], ...comments: Comment[]) =>
@@ -2590,7 +2587,7 @@ test('active issue runs use actual start time and a stable ID tie-break after fi
   assert.equal(selectedUrl([later, earlier, queuedRetry]), earlier.html_url);
 });
 
-test('a pending parallel trigger does not hide the current checkpoint or its Markdown role', () => {
+test('a pending parallel trigger does not hide the current checkpoint, and its progress wording assigns nobody', () => {
   const started = run(95, { id: 45580857762, run_started_at: stamp });
   const pending = run(95, {
     id: 45580858811,
@@ -2627,12 +2624,7 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
   const observe = (runs: Run[], ...comments: Comment[]) =>
     makeQuests(commitTrail, [issue(95)], [], runs, comments, new Map(), [])[0];
   const activeCodex = { agent: 'codex', roles: ['develop'], active: 'develop' };
-  const partyWithHistory = [
-    { agent: 'claude', roles: ['develop'] },
-    activeCodex,
-  ];
 
-  // Isolate run selection from progress parsing with an explicit role.
   const explicitRole = observe(
     siblings,
     comment(95, 'developing', { runId: started.id, developer: 'codex' }),
@@ -2642,8 +2634,8 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
   assert.deepEqual(explicitRole.adventurers, [activeCodex]);
   assert.equal(observe(siblings).stage, 'developing');
 
-  // Keep earlier participants idle in both progress formats, even when the
-  // pending run has its own checkpoint.
+  // The checkpoint names no developer. The wording of its progress log is
+  // not read in either format, even when the pending run has its own record.
   const queuedRecord = comment(95, 'queued', { runId: pending.id });
   for (const quest of [
     observe(siblings, markdown),
@@ -2653,7 +2645,7 @@ test('a pending parallel trigger does not hide the current checkpoint or its Mar
   ]) {
     assert.equal(quest.stage, 'developing');
     assert.deepEqual(quest.pulls, []);
-    assert.deepEqual(quest.adventurers, partyWithHistory);
+    assert.deepEqual(quest.adventurers, []);
   }
 
   const retry = {
@@ -2746,8 +2738,7 @@ test('a successful parallel trigger cannot clear a stop before a verified restar
 test('checkpoint lineage takes precedence over the edit time of an older comment', () => {
   const current = run(1, { run_attempt: 2 });
   const checkpoint = comment(1, 'reviewing', {
-    runId: undefined,
-    run: current.id,
+    runId: current.id,
     attempt: 2,
   });
   const old = {
@@ -2772,7 +2763,7 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
   const state = comment(
     1,
     'developing',
-    { developer: 'codex', runId: undefined, run: 101, attempt: 2, attempts: 2 },
+    { developer: 'codex', runId: 101, attempt: 2, attempts: 2 },
     'active-checkpoint',
   );
   const progress = [
@@ -2843,324 +2834,23 @@ test('an active issue without a PR recovers its matching bot checkpoint on refre
   assert.equal(targeted, 2);
 });
 
-test('Money Flow execution sections assign roles only to their linked attempt', () => {
-  const region = { ...commitTrail, slug: 'han41858/money-flow' };
-  const id = 46827716231;
-  const current = run(191, {
-    id,
-    run_attempt: 1,
-    status: 'in_progress',
-    run_started_at: '2026-11-19T15:50:00Z',
-  });
-  const developmentRun = {
-    ...current,
-    id: id + 1,
-    display_title: 'AI development for Issue #193',
-  };
-  const observedPull = {
-    ...pull,
-    number: 194,
-    html_url: `https://github.com/${region.slug}/pull/194`,
-    body: 'Closes #191',
-    head: { ...pull.head, ref: 'ai/issue-191' },
-  };
-  const candidate = 'Codex 개발 후보 2회차입니다.';
-  const reviewSentence =
-    '- 18:03 리뷰 중 · PR #194의 현재 HEAD를 Claude가 검토합니다.';
-  const reviewLine = `${reviewSentence} · [PR #194](${observedPull.html_url})`;
-  const earlierSection = [
-    '### 이전 실행',
-    `[Actions](https://github.com/${region.slug}/actions/runs/${id - 1}/attempts/1)`,
-    '- 15:49 개발 중 · Claude 개발 1/3회차입니다.',
-    '- 15:49 리뷰 중 · PR #184의 현재 HEAD를 Codex가 검토합니다.',
-  ];
-  function checkpoint(
-    status: Parameters<typeof comment>[1],
-    summary: string,
-    entries: string[],
-    fields: Parameters<typeof comment>[2] = {},
-    issueNumber = 191,
-  ) {
-    const runId = issueNumber === 193 ? developmentRun.id : id;
-    const marker = comment(
-      issueNumber,
-      status,
-      {
-        runId: undefined,
-        run: String(runId),
-        attempt: 1,
-        developer: undefined,
-        reviewer: undefined,
-        ...fields,
-      },
-      'money-flow',
-    );
-    return {
-      ...marker,
-      created_at: '2026-11-19T15:40:00Z',
-      updated_at: '2026-11-19T15:56:00Z',
-      body: [
-        status === 'developing'
-          ? '**AI 개발 · 1차 실행 · 개발 중**'
-          : '## AI 개발 진행',
-        summary,
-        '',
-        '**진행 기록**',
-        '',
-        `**1차 실행** · [Actions](https://github.com/${region.slug}/actions/runs/${runId}/attempts/1)`,
-        '',
-        ...entries,
-        '',
-        ...earlierSection,
-        '',
-        marker.body,
-      ].join('\n'),
-    };
-  }
-  function observe(active: Run, state: Comment, pulls: Pull[] = []) {
-    return makeQuests(
-      region,
-      [issue(Number(state.issue_url.split('/').pop()))],
-      pulls,
-      [active],
-      [state],
-      new Map(),
-      [],
-    )[0];
-  }
-
-  const development = checkpoint('developing', candidate, [], {}, 193);
-  const developing = observe(developmentRun, development);
-  assert.equal(developing.stage, 'developing');
-  assert.equal(developing.pulls.length, 0);
-  assert.deepEqual(developing.adventurers, [
-    { agent: 'codex', roles: ['develop'], active: 'develop' },
-  ]);
-  assert.deepEqual(
-    observe(
-      developmentRun,
-      checkpoint('developing', candidate, [], { developer: 'claude' }, 193),
-    ).adventurers,
-    [{ agent: 'claude', roles: ['develop'], active: 'develop' }],
-  );
-  const failedCheck = (runId: number, attempt: number) =>
-    `- 실패한 검사: CI (https://github.com/${region.slug}/actions/runs/${runId}/attempts/${attempt})`;
-  const revising = observe(
-    current,
-    checkpoint(
-      'revising',
-      'CI 실패 수정 진행',
-      [
-        failedCheck(id + 1, 1),
-        '- 15:53 수정 중 · Codex 개발 후보 1회차입니다.',
-      ],
-      { pullNumber: observedPull.number, head: observedPull.head.sha },
-    ),
-    [observedPull],
-  );
-  assert.equal(revising.stage, 'revising');
-  assert.deepEqual(revising.adventurers, [
-    { agent: 'codex', roles: ['develop'], active: 'develop' },
-  ]);
-
-  const entries = [
-    '- 15:52 개발 중 · Codex 개발 후보 1회차입니다.',
-    reviewLine,
-  ];
-  const reviewing = checkpoint('reviewing', 'Claude 리뷰 진행', entries, {
-    pullNumber: observedPull.number,
-    head: observedPull.head.sha,
-  });
-  const review = observe(current, reviewing, [observedPull]);
-  assert.equal(review.stage, 'reviewing');
-  assert.equal(review.pulls[0]?.number, 194);
-  assert.deepEqual(review.adventurers, [
-    { agent: 'codex', roles: ['develop'] },
-    { agent: 'claude', roles: ['review'], active: 'review' },
-  ]);
-  assert.deepEqual(
-    observe(
-      current,
-      {
-        ...reviewing,
-        body: reviewing.body.replace(reviewLine, reviewSentence),
-      },
-      [observedPull],
-    ).adventurers,
-    review.adventurers,
-  );
-  for (const status of ['waiting_ci', 'failed'] as const) {
-    const inactive = observe(
-      current,
-      checkpoint(status, '리뷰 이후 진행 기록', entries, {
-        pullNumber: observedPull.number,
-        head: observedPull.head.sha,
-      }),
-      [observedPull],
-    );
-    assert.deepEqual(inactive.adventurers, [
-      { agent: 'codex', roles: ['develop'] },
-      { agent: 'claude', roles: ['review'] },
-    ]);
-  }
-  assert.deepEqual(
-    observe(
-      { ...current, status: 'completed', conclusion: 'success' },
-      reviewing,
-      [observedPull],
-    ).adventurers,
-    [
-      { agent: 'codex', roles: ['develop'] },
-      { agent: 'claude', roles: ['review'] },
-    ],
-  );
-
-  const retry = {
-    ...current,
-    run_attempt: 2,
-    run_started_at: '2026-11-19T15:54:00Z',
-  };
-  assert.deepEqual(observe(retry, reviewing).adventurers, []);
-  assert.deepEqual(
-    observe(retry, checkpoint('reviewing', '새 시도', entries, { attempt: 2 }))
-      .adventurers,
-    [],
-  );
-  assert.deepEqual(
-    observe(retry, checkpoint('developing', candidate, entries, { attempt: 2 }))
-      .adventurers,
-    [],
-  );
-  assert.deepEqual(
-    observe(
-      retry,
-      checkpoint('developing', candidate, [...entries, failedCheck(id, 2)], {
-        attempt: 2,
-      }),
-    ).adventurers,
-    [],
-  );
-  assert.deepEqual(
-    observe(developmentRun, {
-      ...development,
-      body: development.body.replace(
-        `${region.slug}/actions/runs/${developmentRun.id}`,
-        `another/money-flow/actions/runs/${developmentRun.id}`,
-      ),
-    }).adventurers,
-    [],
-  );
-  assert.deepEqual(
-    observe(developmentRun, { ...development, user: { login: 'guest' } })
-      .adventurers,
-    [],
-  );
-  assert.deepEqual(
-    observe(developmentRun, {
-      ...development,
-      body: `${development.body.split('<!--')[0]}\nGenerated by Codex`,
-    }).adventurers,
-    [],
-  );
-});
-
-test('Money Flow keeps Codex on a linked PR after development gives way to a review retry', () => {
-  const region = repositoryRegion('han41858/money-flow');
-  const issueNumber = 198;
-  const work = {
-    ...pull,
-    number: 203,
-    body: 'Closes #198',
-    html_url: `https://github.com/${region.slug}/pull/203`,
-    head: { ref: 'ai/issue-198', sha, repo: { full_name: region.slug } },
-  };
-  const active = run(issueNumber, {
-    id: 46852916299,
-    display_title: 'AI development · refresh · Issue #198',
-    event: 'workflow_dispatch',
-  });
-  const marker = comment(
-    issueNumber,
-    'reviewing',
-    { developer: undefined, runId: undefined, run: active.id, pr: work.number },
-    'money-flow',
-  );
-  const state = {
-    ...marker,
-    body: [
-      '**AI 개발 · 3차 실행 · 리뷰 중**',
-      '',
-      '기존 PR의 격리 검증과 Claude 리뷰를 다시 실행합니다.',
-      '',
-      '**진행 기록**',
-      '',
-      `**1차 실행** · [Actions](https://github.com/${region.slug}/actions/runs/46850048087/attempts/1)`,
-      '',
-      '- 18:27 개발 중 · 격리 검사 test:e2e 실패를 Codex가 보완합니다 (1/2회).',
-      `- 18:33 리뷰 중 · PR #203의 현재 HEAD를 Claude가 검토합니다. · [PR #203](${work.html_url})`,
-      '',
-      `**3차 실행** · [Actions](https://github.com/${region.slug}/actions/runs/${active.id}/attempts/1)`,
-      '',
-      '- 18:38 리뷰 중 · 기존 PR의 격리 검증과 Claude 리뷰를 다시 실행합니다.',
-      '',
-      marker.body,
-    ].join('\n'),
-  };
-  const observe = (bot: Comment) =>
-    makeQuests(
-      region,
-      [issue(issueNumber)],
-      [work],
-      [active],
-      [bot],
-      new Map(),
-      [],
-    );
-  const quests = observe(state);
-  const codex = { agent: 'codex', roles: ['develop'] };
-  assert.deepEqual(quests[0].adventurers, [codex]);
-  assert.deepEqual(
-    observe({
-      ...state,
-      body: state.body.replaceAll(region.slug, 'Han41858/Money-Flow'),
-    })[0].adventurers,
-    [codex],
-  );
-  assert.deepEqual(
-    makeForges(region, [work], [active], new Map(), quests)[0].adventurers,
-    [codex],
-  );
-  assert.deepEqual(
-    observe({
-      ...state,
-      body: state.body.replace(
-        work.html_url,
-        'https://github.com/another/project/pull/203',
-      ),
-    })[0].adventurers,
-    [],
-  );
-  assert.deepEqual(
-    observe({ ...state, user: { login: 'guest' } })[0].adventurers,
-    [],
-  );
-});
-
 test('only a matching bot checkpoint assigns the active issue role', () => {
   const startedAt = '2026-11-19T15:50:00Z';
-  const checkpointCreatedAt = '2026-11-19T15:51:00Z';
-  const lines = [
+  // The progress log names agents, but only the record's own fields count.
+  const log = [
+    '<details><summary>진행 기록</summary>',
+    '',
     '- 15:52 developing · Codex 개발 1/3회차입니다.',
     '- 15:55 reviewing · PR #91의 현재 HEAD를 Claude가 검토합니다.',
+    '</details>',
+    '',
   ];
   function checkpoint(
     status: Parameters<typeof comment>[1],
-    entries: string[],
     fields: Parameters<typeof comment>[2] = {},
   ) {
     const marker = comment(1, status, {
-      run: 101,
-      runId: undefined,
+      runId: 101,
       attempt: undefined,
       attempts: 2,
       developer: undefined,
@@ -3168,16 +2858,9 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     });
     return {
       ...marker,
-      created_at: checkpointCreatedAt,
+      created_at: '2026-11-19T15:51:00Z',
       updated_at: '2026-11-19T15:56:00Z',
-      body: [
-        '<details><summary>진행 기록</summary>',
-        '',
-        ...entries,
-        '</details>',
-        '',
-        marker.body,
-      ].join('\n'),
+      body: [...log, marker.body].join('\n'),
     };
   }
 
@@ -3187,7 +2870,11 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     status: 'in_progress',
     run_started_at: startedAt,
   });
-  const reviewing = checkpoint('reviewing', lines);
+  const assigned = { developer: 'codex', reviewer: 'claude' };
+  const reviewing = checkpoint('reviewing', {
+    ...assigned,
+    reviewInProgress: sha,
+  });
   const observedPull = {
     ...pull,
     number: 91,
@@ -3222,18 +2909,18 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   assert.equal(started.issueLeader, 'active');
   assert.equal(started.issueAutomationRun?.url, current.html_url);
   assert.equal(started.issueAutomationRun?.label, '자동화 실행 중');
-
-  const stopped = observe([current], [checkpoint('needs_human', [])]);
-  assert.equal(stopped.issueLeader, 'resting');
-  assert.equal(stopped.issueAutomationRun, undefined);
   assert.equal(started.pulls.length, 0);
   assert.deepEqual(started.adventurers, []);
 
+  const stopped = observe([current], [checkpoint('needs_human')]);
+  assert.equal(stopped.issueLeader, 'resting');
+  assert.equal(stopped.issueAutomationRun, undefined);
+
   for (const comments of [
     [{ ...reviewing, user: { login: 'guest' } }],
-    [checkpoint('reviewing', lines, { run: 100 })],
+    [checkpoint('reviewing', { ...assigned, runId: 100 })],
     [
-      checkpoint('developing', []),
+      checkpoint('developing'),
       { ...reviewing, body: reviewing.body.split('<!--')[0] },
     ],
   ]) {
@@ -3244,50 +2931,27 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     [],
   );
 
-  const development = checkpoint('developing', lines.slice(0, 1));
-  for (const created_at of ['2026-11-18T15:51:00Z', undefined]) {
-    const unverified = observe([current], [{ ...development, created_at }]);
-    assert.equal(unverified.issueLeader, 'active');
-    assert.equal(unverified.issueAutomationRun?.url, current.html_url);
-    assert.deepEqual(unverified.adventurers, []);
-  }
-
-  const retry = {
-    ...current,
-    run_attempt: 2,
-    run_started_at: '2026-11-19T15:54:00Z',
-  };
-  const updatedMarker = checkpoint('developing', lines.slice(0, 1), {
-    attempt: 2,
-  });
-  const carriedOver = observe([retry], [updatedMarker]);
-  assert.equal(carriedOver.issueLeader, 'active');
-  assert.equal(carriedOver.issueAutomationRun?.url, retry.html_url);
-  assert.deepEqual(carriedOver.adventurers, []);
-  const freshRetry = observe(
-    [retry],
-    [
-      {
-        ...checkpoint(
-          'developing',
-          ['- 15:55 developing · Claude 개발 1/3회차입니다.'],
-          { attempt: 2 },
-        ),
-        created_at: '2026-11-19T15:54:30Z',
-      },
-    ],
+  // Without a developer field, the wording of the log assigns nobody.
+  const unassigned = observe([current], [checkpoint('developing')]);
+  assert.equal(unassigned.issueLeader, 'active');
+  assert.equal(unassigned.issueAutomationRun?.url, current.html_url);
+  assert.deepEqual(unassigned.adventurers, []);
+  assert.deepEqual(
+    observe([current], [checkpoint('reviewing')], [observedPull]).adventurers,
+    [],
   );
-  assert.deepEqual(freshRetry.adventurers, [
-    { agent: 'claude', roles: ['develop'], active: 'develop' },
-  ]);
 
-  const developing = observe([current], [development]);
+  const developing = observe(
+    [current],
+    [checkpoint('developing', { developer: 'claude' })],
+  );
   assert.equal(developing.issueLeader, 'resting');
   assert.equal(developing.issueAutomationRun, undefined);
   assert.equal(developing.pulls.length, 0);
   assert.deepEqual(developing.adventurers, [
-    { agent: 'codex', roles: ['develop'], active: 'develop' },
+    { agent: 'claude', roles: ['develop'], active: 'develop' },
   ]);
+
   const resting = [
     { agent: 'codex', roles: ['develop'] },
     { agent: 'claude', roles: ['review'] },
@@ -3300,10 +2964,6 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
     { ...resting[1], active: 'review' },
   ]);
   assert.equal(review.issueAutomationRun, undefined);
-  const waiting = observe([current], [checkpoint('waiting_ci', lines)]);
-  assert.equal(waiting.issueLeader, 'resting');
-  assert.equal(waiting.issueAutomationRun, undefined);
-  assert.deepEqual(waiting.adventurers, resting);
   const finished = observe(
     [{ ...current, status: 'completed', conclusion: 'success' }],
     [reviewing],
@@ -3312,24 +2972,6 @@ test('only a matching bot checkpoint assigns the active issue role', () => {
   assert.equal(finished.issueLeader, 'resting');
   assert.equal(finished.issueAutomationRun, undefined);
   assert.deepEqual(finished.adventurers, resting);
-
-  const reversed = [
-    '- 15:50 developing · Codex 개발 1/3회차입니다.',
-    '- 15:52 developing · Claude 개발 2/3회차입니다.',
-    '- 15:55 reviewing · PR #91의 현재 HEAD를 Codex가 검토합니다.',
-  ];
-  const active = (record: Comment) =>
-    observe([current], [record]).adventurers?.filter((member) => member.active);
-  assert.deepEqual(active(checkpoint('developing', reversed)), [
-    { agent: 'claude', roles: ['develop'], active: 'develop' },
-  ]);
-  assert.deepEqual(active(checkpoint('reviewing', reversed)), [
-    { agent: 'codex', roles: ['develop', 'review'], active: 'review' },
-  ]);
-  assert.deepEqual(
-    active(checkpoint('reviewing', reversed, { reviewer: 'claude' })),
-    [{ agent: 'claude', roles: ['develop', 'review'], active: 'review' }],
-  );
 });
 
 test('issue stops only on the selected checkpoint and does not stop other PRs', () => {
@@ -3961,7 +3603,9 @@ test('typed journal events and omitted-run counts keep checkpoint parsing', () =
 
 test('preview approval requires the current head, successful check and trusted request', () => {
   const previewUrl = 'https://commit-trail-preview.vercel.app';
-  const checkpoint = comment(2, 'awaiting_preview', { pull: pull.number });
+  const checkpoint = comment(2, 'awaiting_preview', {
+    pullNumber: pull.number,
+  });
   const notice: Comment = {
     ...comment(pull.number, 'awaiting_preview'),
     html_url: `${pull.html_url}#issuecomment-20`,
@@ -4005,7 +3649,7 @@ test('preview approval requires the current head, successful check and trusted r
     conclusion: 'success',
   });
   const followUpCheckpoint = comment(2, 'awaiting_preview', {
-    pull: pull.number,
+    pullNumber: pull.number,
     runId: followUp.id,
   });
   const resumed = quest([followUpCheckpoint, notice], [completed, followUp]);
@@ -4046,7 +3690,7 @@ test('preview approval requires the current head, successful check and trusted r
       [
         checkpoint,
         notice,
-        comment(2, 'ready', { pull: pull.number, runId: 200 }),
+        comment(2, 'ready', { pullNumber: pull.number, runId: 200 }),
       ],
       [
         completed,
@@ -4057,7 +3701,7 @@ test('preview approval requires the current head, successful check and trusted r
     assert.notEqual(ignored.issueRecoveryBadge?.kind, 'preview');
 
   const stopped = quest([
-    comment(2, 'needs_human', { pull: pull.number, reason: '실패' }),
+    comment(2, 'needs_human', { pullNumber: pull.number, reason: '실패' }),
     notice,
   ]);
   assert.deepEqual(stopped.issueRecoveryBadge, {
