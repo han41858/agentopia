@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <title>Gemini</title>
+  <style>
+    * {
+      vector-effect: non-scaling-stroke;
+    }
+  </style>
+  <g stroke="#231a3d" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M17 28h14l4 15H13z" fill="#8b6ff0" />
+    <circle cx="24" cy="22" r="8" fill="#f6d7b8" />
+    <path d="M15 21q0-10 9-10q9 0 9 10q-9-4-18 0z" fill="#6a4fd6" />
+    <circle cx="7" cy="20" r="3.500" fill="#4c8df5" />
+    <circle cx="14" cy="7" r="3.500" fill="#e8574a" />
+    <circle cx="34" cy="7" r="3.500" fill="#f2b84b" />
+    <circle cx="41" cy="20" r="3.500" fill="#3fb26b" />
+  </g>
+  <g fill="#231a3d">
+    <circle cx="21" cy="24" r="1.300" />
+    <circle cx="27" cy="24" r="1.300" />
+  </g>
+</svg>

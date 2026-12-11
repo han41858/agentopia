@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <title>Grok</title>
+  <style>
+    * {
+      vector-effect: non-scaling-stroke;
+    }
+  </style>
+  <g stroke="#231a3d" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M10 12q-10 14 0 28q-4-14 0-28z" fill="#f4f5f7" />
+    <path d="M10.500 12v28" fill="none" stroke="#f4f5f7" stroke-width="1" />
+    <path d="M20 27q-7 6-6 16h9z" fill="#f4f5f7" />
+    <rect x="18" y="27" width="16" height="16" rx="5" fill="#5a6070" />
+    <circle cx="26" cy="21" r="8" fill="#f6d7b8" />
+    <path d="M15 18q2-10 11-11q7 1 9 8l8 4q-14 3-28-1z" fill="#5a6070" />
+    <path d="M23 9q-5-7-10-6q5 2 5 8z" fill="#f4f5f7" stroke-width="1.125" />
+  </g>
+  <g fill="#231a3d">
+    <circle cx="23" cy="23" r="1.300" />
+    <circle cx="29" cy="23" r="1.300" />
+  </g>
+</svg>

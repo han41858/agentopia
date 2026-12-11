@@ -15,15 +15,22 @@ import {
 import { createRoot } from 'react-dom/client';
 import {
   ArrowLeftRight,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Plus,
   RefreshCw,
   Ticket,
 } from 'lucide-react';
 import { repositoryRegion } from '../server/model.ts';
 import type { PullQuest, Region, Report, Repository } from '../server/model.ts';
-import { AdventurerGlyph, PartyLeaderGlyph } from './characters.tsx';
+import {
+  AdventurerGlyph,
+  PartyLeaderGlyph,
+  characterNames,
+  type Character,
+} from './characters.tsx';
 import type { Heritage } from '../server/heritage.ts';
 import { GitHubUsage } from './github-usage.tsx';
 import { placeBranchRoads } from './branch-road-map.tsx';
@@ -58,6 +65,7 @@ import { useSettingsStorage } from './use-settings-storage.ts';
 import './styles.css';
 
 const initialSettings = initializeWorld();
+const legendCharacters: Character[] = ['codex', 'claude', 'grok', 'gemini'];
 
 function App() {
   const mode = useDisplayMode();
@@ -97,6 +105,7 @@ function App() {
     if (world.current) return observeLegendClearance(world.current);
   }, [isSimple]);
   const [selected, setSelected] = useState<Region>();
+  const [showLegend, setShowLegend] = useState(false);
   const [selectedQuest, setSelectedQuest] = useState<MapEntry>();
   const [refreshUsage, setRefreshUsage] = useState<RefreshUsage>();
   const [selectedRoad, setSelectedRoad] = useState<RoadTarget>();
@@ -516,19 +525,31 @@ function App() {
 
         <footer className="world-footer">
           <ul
+            id="expedition-legend"
             className="expedition-legend"
             aria-label={isSimple ? '활동 범례' : '기본 파티 구성'}
+            hidden={!showLegend}
           >
             <li className="actions">
               <PartyLeaderGlyph /> GitHub
             </li>
-            <li className="codex">
-              <AdventurerGlyph agent="codex" /> Codex
-            </li>
-            <li className="claude">
-              <AdventurerGlyph agent="claude" /> Claude
-            </li>
+            {legendCharacters.map((character) => (
+              <li key={character} className={character}>
+                <AdventurerGlyph agent={character} />
+                {characterNames[character]}
+              </li>
+            ))}
           </ul>
+          <button
+            type="button"
+            className="legend-toggle"
+            aria-expanded={showLegend}
+            aria-controls="expedition-legend"
+            onClick={() => setShowLegend((shown) => !shown)}
+          >
+            범례
+            {showLegend ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+          </button>
         </footer>
       </main>
       {selected && (

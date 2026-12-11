@@ -10,6 +10,8 @@ import {
 } from './simple-art.ts';
 import adventurerClaude from '../assets/characters/adventurer-claude.svg';
 import adventurerCodex from '../assets/characters/adventurer-codex.svg';
+import adventurerGemini from '../assets/characters/adventurer-gemini.svg';
+import adventurerGrok from '../assets/characters/adventurer-grok.svg';
 import monsterBoss from '../assets/characters/monster-boss.svg';
 import monster from '../assets/characters/monster.svg';
 import partyLeader from '../assets/characters/party-leader.svg';
@@ -42,6 +44,8 @@ import palaceSource from '../assets/kingdom/palace.svg?raw';
 const images = {
   adventurerClaude,
   adventurerCodex,
+  adventurerGemini,
+  adventurerGrok,
   monsterBoss,
   monster,
   partyLeader,

@@ -1,12 +1,29 @@
 import type { ReactNode } from 'react';
 import { objectSizes, monsterSize } from './object-sizes.ts';
-import { WorldArt } from './world-art.tsx';
+import { WorldArt, type WorldSprite } from './world-art.tsx';
 import { Hammer, ScrollText, Swords, X } from 'lucide-react';
 import type { Adventurer, AdventurerRole, Agent } from '../server/model.ts';
 
 export const agentNames: Record<Agent, string> = {
   codex: 'Codex',
   claude: 'Claude',
+};
+
+// Grok and Gemini have art and a legend entry only; observed work is still
+// attributed to the agents in `Agent`.
+export type Character = Agent | 'grok' | 'gemini';
+
+export const characterNames: Record<Character, string> = {
+  ...agentNames,
+  grok: 'Grok',
+  gemini: 'Gemini',
+};
+
+const adventurerSprites: Record<Character, WorldSprite> = {
+  codex: 'adventurerCodex',
+  claude: 'adventurerClaude',
+  grok: 'adventurerGrok',
+  gemini: 'adventurerGemini',
 };
 
 const roleNames: Record<AdventurerRole, string> = {
@@ -51,7 +68,7 @@ export function AdventurerGlyph({
   fallen,
   forge = false,
 }: {
-  agent: Agent;
+  agent: Character;
   active?: AdventurerRole;
   fallen?: boolean;
   forge?: boolean;
@@ -64,7 +81,7 @@ export function AdventurerGlyph({
       aria-hidden="true"
     >
       <WorldArt
-        sprite={agent === 'codex' ? 'adventurerCodex' : 'adventurerClaude'}
+        sprite={adventurerSprites[agent]}
         size={objectSizes.adventurer}
         className="adventurer-avatar"
       />
