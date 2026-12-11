@@ -127,6 +127,7 @@ test('a valid common object is read on its own', () => {
       phase: 'review',
       developer: 'codex',
       reviewer: 'claude',
+      reasonCode: undefined,
       reason: '리뷰 중',
     },
   });

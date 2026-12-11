@@ -272,6 +272,7 @@ type AutomationState = {
   pullNumber?: number;
   phase?: string;
   reviewInProgress?: string;
+  reasonCode?: string;
   reason?: string;
   base?: string;
   head?: string;
@@ -375,6 +376,10 @@ const commonOptional: Record<string, (value: unknown) => boolean> = {
   resumable: (value) => typeof value === 'boolean',
 };
 
+// Reasons for a stop that passing CI on a newer commit resolves: the repair
+// limit before review, and the default recorded when CI did not pass.
+const ciStopReasons = ['pre_review_ci_repair_limit', 'human_review_required'];
+
 const reasonCodeStatuses = ['needs_human', 'failed', 'stopped', 'ci_failed'];
 
 // A record in the shared format is read from `common` alone. Fields outside
@@ -387,7 +392,7 @@ function readCommonState(common: unknown): AutomationState | undefined {
     if (!Object.hasOwn(fields, name) || !valid(fields[name])) return;
   for (const [name, valid] of Object.entries(commonOptional))
     if (Object.hasOwn(fields, name) && !valid(fields[name])) return;
-  const state = fields as AutomationState & { reasonCode?: string };
+  const state = fields as AutomationState;
   if (reasonCodeStatuses.includes(state.status) && !state.reasonCode) return;
   // An engine that records a revision as a phase of development is shown
   // like one that records it as a status of its own.
@@ -415,6 +420,7 @@ function readCommonState(common: unknown): AutomationState | undefined {
     phase: state.phase,
     developer: state.developer,
     reviewer: state.reviewer,
+    reasonCode: state.reasonCode,
     reason: state.reason,
   };
 }
@@ -1250,11 +1256,13 @@ export function makeQuests(
       Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
         ? ci
         : undefined;
-    // Passing CI on a replacement commit clears a stop recorded while CI ran
-    // before review, but the new commit still needs its own review.
+    // Passing CI on a replacement commit clears a stop that the failed CI
+    // caused before review, but the new commit still needs its own review.
+    // A stop that a person asked for, or any other reason, stays.
     const reviewAfterCIStop =
       staleCheckpointHead &&
       state?.phase === 'ci' &&
+      ciStopReasons.includes(state.reasonCode ?? '') &&
       newerCI?.status === 'completed' &&
       newerCI.conclusion === 'success';
     const currentCIReplacesStop =

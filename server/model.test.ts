@@ -3023,6 +3023,24 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
   assert.equal(readyForReview.automationStatus, undefined);
   assert.equal(readyForReview.evidence?.url, passingCI.html_url);
   assert.ok(readyForReview.runs.some(({ status }) => status === 'failure'));
+  // The same stop for a reason that CI cannot resolve stays.
+  for (const reasonCode of ['stop_requested', 'unconfirmed_operation'])
+    assert.deepEqual(
+      observe(
+        [updatedPull, sibling],
+        [previous, passingCI],
+        [
+          comment(2, 'needs_human', {
+            pullNumber: pull.number,
+            phase: 'ci',
+            reasonCode,
+            reason,
+          }),
+        ],
+      ).quest.issueRecoveryBadge,
+      stopped,
+      reasonCode,
+    );
   // A stop in another phase, or a manual stop, stays.
   assert.deepEqual(
     observe([updatedPull, sibling], [previous, passingCI], [recorded]).quest
