@@ -1,0 +1,332 @@
+import type { Agent, Comment, Region, Run, Stage } from './model.ts';
+
+export type AutomationState = {
+  issue: number;
+  runId: number;
+  attempt: number;
+  status: string;
+  developer?: Agent;
+  reviewer?: Agent;
+  pullNumber?: number;
+  phase?: string;
+  reviewInProgress?: string;
+  reasonCode?: string;
+  reason?: string;
+  base?: string;
+  head?: string;
+};
+
+// Statuses of the state record that this map can place on a stage.
+// awaiting_preview is set here when a record waits for a preview check.
+export const commonStages: Record<string, Stage> = {
+  queued: 'queued',
+  developing: 'developing',
+  revising: 'revising',
+  recovering: 'revising',
+  reviewing: 'reviewing',
+  waiting_ci: 'ci',
+  awaiting_preview: 'idle',
+  ready: 'ci',
+  merging: 'merging',
+  merged: 'complete',
+  reopened: 'idle',
+  needs_human: 'attention',
+  failed: 'failed',
+  waiting_dependency: 'queued',
+  waiting_merge: 'merging',
+  ci_failed: 'ci',
+  repairing_ci: 'revising',
+  recovering_base: 'revising',
+  stopped: 'attention',
+  completed: 'complete',
+};
+
+export function runIssue(run: Run) {
+  if (run.path.split('@')[0] !== '.github/workflows/ai-development.yml') return;
+  // Completion and sync runs do not assign a developer or reviewer.
+  const match =
+    /^(?:AI development (?:for Issue|· (?:Develop and review|dependency|restart|review|refresh) · Issue)|AI 자동 개발 · 이슈) #(\d+)$/.exec(
+      run.display_title,
+    );
+  return match ? Number(match[1]) : undefined;
+}
+
+const commonVersion = 1;
+const code = /^[a-z]+(?:_[a-z]+)*$/;
+const commit = /^[a-f0-9]{40}$/;
+const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+const commonRequired: Record<string, (value: unknown) => boolean> = {
+  version: (value) => value === commonVersion,
+  issue: positiveInteger,
+  status: (value) => typeof value === 'string' && code.test(value),
+  runId: positiveInteger,
+  attempt: positiveInteger,
+  updatedAt: (value) =>
+    typeof value === 'string' &&
+    utcTime.test(value) &&
+    Number.isFinite(Date.parse(value)),
+};
+
+const commonOptional: Record<string, (value: unknown) => boolean> = {
+  pullNumber: positiveInteger,
+  base: (value) => typeof value === 'string' && commit.test(value),
+  head: (value) => typeof value === 'string' && commit.test(value),
+  phase: (value) => typeof value === 'string' && code.test(value),
+  developer: (value) => value === 'codex' || value === 'claude',
+  reviewer: (value) => value === 'codex' || value === 'claude',
+  model: (value) => typeof value === 'string',
+  reasonCode: (value) => typeof value === 'string' && code.test(value),
+  reason: (value) => typeof value === 'string',
+  resumable: (value) => typeof value === 'boolean',
+};
+
+const reasonCodeStatuses = ['needs_human', 'failed', 'stopped', 'ci_failed'];
+
+// A record in the shared format is read from `common` alone. Fields outside
+// it never fill in or correct a shared field.
+function readCommonState(common: unknown): AutomationState | undefined {
+  if (typeof common !== 'object' || common === null || Array.isArray(common))
+    return;
+  const fields = common as Record<string, unknown>;
+  for (const [name, valid] of Object.entries(commonRequired))
+    if (!Object.hasOwn(fields, name) || !valid(fields[name])) return;
+  for (const [name, valid] of Object.entries(commonOptional))
+    if (Object.hasOwn(fields, name) && !valid(fields[name])) return;
+  const state = fields as AutomationState;
+  if (reasonCodeStatuses.includes(state.status) && !state.reasonCode) return;
+  // An engine that records a revision as a phase of development is shown
+  // like one that records it as a status of its own.
+  const revision =
+    state.status === 'developing' &&
+    (state.phase === 'revision' || state.phase === 'ci_repair');
+  // Waiting for a person to check the preview keeps its own display.
+  const preview =
+    state.status === 'needs_human' && state.reasonCode === 'awaiting_preview';
+  const status = revision
+    ? 'revising'
+    : preview
+      ? 'awaiting_preview'
+      : state.status;
+  return {
+    issue: state.issue,
+    runId: state.runId,
+    attempt: state.attempt,
+    status,
+    // The recorded head is the one the review in progress is reading.
+    reviewInProgress: status === 'reviewing' ? state.head : undefined,
+    pullNumber: state.pullNumber,
+    base: state.base,
+    head: state.head,
+    phase: state.phase,
+    developer: state.developer,
+    reviewer: state.reviewer,
+    reasonCode: state.reasonCode,
+    reason: state.reason,
+  };
+}
+
+export type StateReading =
+  | { kind: 'common'; state: AutomationState }
+  // The record cannot be read: it has no shared fields, or it declares the
+  // shared format but breaks it. Only its workflow run is shown.
+  | { kind: 'unsupported'; issue: number };
+
+export function classifyState(
+  comment: Comment,
+  region: Region,
+): StateReading | undefined {
+  if (comment.user?.login !== 'github-actions[bot]') return;
+  const prefix = `<!-- ${region.slug.split('/')[1]}-ai-state:`;
+  const offset = comment.body?.lastIndexOf(prefix) ?? -1;
+  if (offset < 0) return;
+  const marker = comment.body
+    .slice(offset + prefix.length)
+    .match(/^([a-zA-Z0-9+/=]+) -->\s*$/);
+  if (!marker) return;
+  const issue = Number(comment.issue_url.split('/').pop());
+  let record: unknown;
+  try {
+    record = JSON.parse(Buffer.from(marker[1], 'base64').toString('utf8'));
+  } catch {
+    return;
+  }
+  if (typeof record !== 'object' || record === null || Array.isArray(record))
+    return;
+  if (Object.hasOwn(record, 'common')) {
+    const state = readCommonState((record as { common: unknown }).common);
+    return state &&
+      state.issue === issue &&
+      Object.hasOwn(commonStages, state.status)
+      ? { kind: 'common', state }
+      : { kind: 'unsupported', issue };
+  }
+  // A record for this issue without shared fields still replaces the records
+  // written before it. Showing those would present a past state as current.
+  if ((record as { issue?: unknown }).issue === issue)
+    return { kind: 'unsupported', issue };
+}
+
+export function readState(comment: Comment, region: Region) {
+  const reading = classifyState(comment, region);
+  return reading?.kind === 'common' ? reading.state : undefined;
+}
+
+type StateRecord = { state: AutomationState; comment: Comment };
+
+type IssueAutomation = {
+  runs: Run[];
+  records: StateRecord[];
+  run?: Run;
+  record?: StateRecord;
+};
+
+export function stateMatchesRun(state: AutomationState, run: Run) {
+  return state.runId === run.id && state.attempt === run.run_attempt;
+}
+
+export function selectIssueAutomation(
+  region: Region,
+  runs: Run[],
+  comments: Comment[],
+) {
+  const byIssue = new Map<number, IssueAutomation>();
+  function forIssue(number: number) {
+    let entry = byIssue.get(number);
+    if (!entry) {
+      entry = { runs: [], records: [] };
+      byIssue.set(number, entry);
+    }
+    return entry;
+  }
+
+  const previewFollowUps = new Map<number, Run>();
+  for (const run of runs) {
+    const number = runIssue(run);
+    if (number !== undefined) forIssue(number).runs.push(run);
+    if (
+      run.event === 'workflow_run' &&
+      run.path.split('@')[0] ===
+        '.github/workflows/ai-development-ci-followup.yml' &&
+      run.run_attempt > (previewFollowUps.get(run.id)?.run_attempt ?? 0)
+    ) {
+      previewFollowUps.set(run.id, run);
+    }
+  }
+  // An unsupported record hides the records written before it on the same
+  // issue, so that an older record is not shown as the current state.
+  const unsupported = new Map<number, number>();
+  for (const comment of comments) {
+    const reading = classifyState(comment, region);
+    if (reading?.kind !== 'unsupported') continue;
+    const updated = Date.parse(comment.updated_at);
+    unsupported.set(
+      reading.issue,
+      Math.max(
+        unsupported.get(reading.issue) ?? -Infinity,
+        Number.isNaN(updated) ? Infinity : updated,
+      ),
+    );
+  }
+  for (const comment of comments) {
+    const state = readState(comment, region);
+    if (!state) continue;
+    const hidden = unsupported.get(state.issue);
+    if (hidden !== undefined && !(Date.parse(comment.updated_at) > hidden))
+      continue;
+    const entry = forIssue(state.issue);
+    entry.records.push({ state, comment });
+    // This follow-up has no issue number in its run title. The bot checkpoint
+    // associates it with the issue; selection below still compares attempts.
+    const followUp =
+      state.status === 'awaiting_preview' && previewFollowUps.get(state.runId);
+    if (followUp) entry.runs.push(followUp);
+  }
+
+  for (const entry of byIssue.values()) {
+    const latestAttempts = new Map<number, Run>();
+    for (const run of entry.runs) {
+      const previous = latestAttempts.get(run.id);
+      if (!previous || run.run_attempt > previous.run_attempt)
+        latestAttempts.set(run.id, run);
+    }
+    const candidates = [...latestAttempts.values()].sort((a, b) => b.id - a.id);
+    entry.records.sort(
+      (a, b) =>
+        b.state.runId - a.state.runId ||
+        b.state.attempt - a.state.attempt ||
+        Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at),
+    );
+    // Run IDs reflect trigger order, not when work actually started.
+    const active = candidates
+      .filter(
+        (run) => run.status === 'in_progress' && run.conclusion !== 'skipped',
+      )
+      .map((run) => {
+        const start = Date.parse(run.run_started_at ?? '');
+        return { run, start: Number.isNaN(start) ? -Infinity : start };
+      })
+      .sort((a, b) =>
+        a.start === b.start ? b.run.id - a.run.id : b.start - a.start,
+      )[0]?.run;
+    if (active) {
+      entry.run = active;
+      entry.record = entry.records.find(({ state }) =>
+        stateMatchesRun(state, active),
+      );
+      continue;
+    }
+
+    const records = entry.records.filter(({ state }) => {
+      const run = latestAttempts.get(state.runId);
+      if (!run) return true;
+      const attempt = state.attempt;
+      return (
+        attempt > run.run_attempt ||
+        (attempt === run.run_attempt && run.conclusion !== 'skipped')
+      );
+    });
+
+    const record = records[0];
+
+    // A parallel trigger can exit without writing a checkpoint. A newer
+    // success alone does not clear a recorded failure or request for help.
+    const run = candidates.find(
+      (candidate) =>
+        candidate.conclusion !== 'skipped' &&
+        (candidate.conclusion !== 'cancelled' ||
+          entry.records.some(({ state }) =>
+            stateMatchesRun(state, candidate),
+          )) &&
+        !(
+          record &&
+          candidate.id > record.state.runId &&
+          (record.state.status === 'needs_human' ||
+            record.state.status === 'failed') &&
+          candidate.conclusion === 'success'
+        ),
+    );
+    if (
+      record &&
+      (!run ||
+        stateMatchesRun(record.state, run) ||
+        record.state.runId > run.id ||
+        (record.state.runId === run.id &&
+          record.state.attempt > run.run_attempt))
+    ) {
+      entry.record = record;
+      // The checkpoint can be newer than the available Actions snapshot.
+      if (run && stateMatchesRun(record.state, run)) entry.run = run;
+    } else {
+      // Keep reporting cancellation when there is no better evidence of work.
+      entry.run =
+        run ??
+        candidates.find((candidate) => candidate.conclusion === 'cancelled');
+    }
+  }
+  return byIssue;
+}
