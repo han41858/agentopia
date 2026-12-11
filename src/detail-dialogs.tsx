@@ -178,22 +178,15 @@ export function QuestDetail({
           initial={quest.subIssues}
         />
       )}
-      {(reason || quest.detail) && (
+      {reason && (
         <div className={`reason ${alerts.has(quest.stage) ? 'danger' : ''}`}>
-          {reason && <p>{reason}</p>}
-
-          {quest.detail && <p>{quest.detail}</p>}
+          <p>{reason}</p>
         </div>
       )}
       {evidence && !evidenceRun && evidence.url !== headingStatus?.url && (
         <OutLink item={evidence} />
       )}
       <WorkflowRuns runs={runs} evidenceUrl={evidenceRun?.url} />
-      {quest.review && (
-        <p>
-          현재 커밋의 AI 리뷰 결과 <strong>{quest.review}</strong>
-        </p>
-      )}
       {visited.map((kind) => (
         <div key={kind} hidden={selected !== kind}>
           {kind === 'issueComments' ? (

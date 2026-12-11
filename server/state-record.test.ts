@@ -31,7 +31,7 @@ function comment(
 }
 
 // Shaped like a record the engine wrote before the shared format: an internal
-// schema version and a Korean phase at the top level.
+// schema version and a Korean phase at the top level. It is no longer read.
 const legacy = {
   issue: 436,
   runId: 48489884390,
@@ -58,43 +58,32 @@ const common = {
   updatedAt: stamp,
 };
 
-test('a record without common keeps its legacy reading', () => {
-  const reading = classifyState(comment(legacy), region);
-  assert.equal(reading?.kind, 'legacy');
-  assert.deepEqual(readState(comment(legacy), region), legacy);
-
+test('a record without common is not read', () => {
   for (const record of [
+    legacy,
     // An internal version does not declare the shared format.
-    { ...legacy, version: 3 },
     { ...legacy, version: 1, phase: '리뷰 전 CI', status: 'waiting_ci' },
-    { ...legacy, version: 'internal' },
-  ])
-    assert.equal(classifyState(comment(record), region)?.kind, 'legacy');
-
-  // Only runId and pullNumber name the run and the PR. A record for this
-  // issue that names them otherwise is not read.
-  assert.deepEqual(
-    classifyState(
-      comment({ issue: 436, status: 'ready', run: '77', attempt: 1, pr: 437 }),
-      region,
-    ),
-    { kind: 'unsupported', issue: 436 },
-  );
-  assert.equal(
-    readState(comment({ ...legacy, pullNumber: undefined, pr: 437 }), region)
-      ?.pullNumber,
-    undefined,
-  );
-
-  // Statuses of the shared format are not accepted from a legacy record.
-  assert.deepEqual(
-    classifyState(comment({ ...legacy, status: 'completed' }), region),
-    { kind: 'unsupported', issue: 436 },
-  );
+    { ...legacy, status: 'needs_human' },
+    { issue: 436, status: 'ready', run: '77', attempt: 1, pr: 437 },
+  ]) {
+    // The record belongs to this issue, so it still hides earlier records.
+    assert.deepEqual(classifyState(comment(record), region), {
+      kind: 'unsupported',
+      issue: 436,
+    });
+    assert.equal(readState(comment(record), region), undefined);
+  }
   assert.equal(
     classifyState(comment({ ...legacy, issue: 1 }), region),
     undefined,
   );
+
+  // Only the workflow run is shown for the issue.
+  const stopped = comment({ ...legacy, runId: 500, status: 'needs_human' });
+  const shown = quest([stopped], [run(500)]);
+  assert.equal(shown.stage, 'returned');
+  assert.equal(shown.automationStatus, undefined);
+  assert.equal(shown.issueRecoveryBadge, undefined);
 });
 
 test('a valid common object is read on its own', () => {
@@ -127,7 +116,6 @@ test('a valid common object is read on its own', () => {
   assert.deepEqual(reading, {
     kind: 'common',
     state: {
-      common: true,
       reviewInProgress: head,
       issue: 436,
       runId: 48489884390,
@@ -139,6 +127,7 @@ test('a valid common object is read on its own', () => {
       phase: 'review',
       developer: 'codex',
       reviewer: 'claude',
+      reasonCode: undefined,
       reason: '리뷰 중',
     },
   });
@@ -254,11 +243,14 @@ function quest(comments: Comment[], runs: Run[]) {
 
 test('an unsupported record leaves only the workflow run on display', () => {
   const stopped = comment({
-    issue: 436,
-    runId: 500,
-    attempt: 1,
-    status: 'needs_human',
-    reason: '사람 확인 필요',
+    common: {
+      ...common,
+      runId: 500,
+      attempt: 1,
+      status: 'needs_human',
+      reasonCode: 'human_check',
+      reason: '사람 확인 필요',
+    },
   });
   const later = run(600, { status: 'in_progress', conclusion: null });
   assert.equal(quest([stopped], [run(500)]).stage, 'attention');

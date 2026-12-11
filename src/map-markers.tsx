@@ -112,14 +112,7 @@ function markerMemberLabel(member: NonNullable<Quest['adventurers']>[number]) {
 
 function recoveryTooltip(title: string, badge?: RecoveryBadge) {
   if (!badge) return title;
-  return [
-    title,
-    recoveryLabel(badge),
-    badge.attempt && badge.limit
-      ? `${badge.attempt}/${badge.limit}회`
-      : undefined,
-    badge.reason,
-  ]
+  return [title, recoveryLabel(badge), badge.reason]
     .filter(Boolean)
     .join(' · ');
 }
@@ -142,7 +135,6 @@ const recoveryGlyphs: Record<
   preview: 'preview',
   unverified: 'unverified',
   repairing: null,
-  checking: null,
 };
 
 function RecoveryGlyph({
@@ -219,10 +211,7 @@ export function MonsterMarker({
     members.some((member) => member.active && !member.fallen);
   const isRunning =
     !defeated &&
-    (runningAutomation ||
-      !badge ||
-      badge.kind === 'repairing' ||
-      badge.kind === 'checking') &&
+    (runningAutomation || !badge || badge.kind === 'repairing') &&
     (hasActor || quest.workActive);
   const tooltip = recoveryTooltip(
     `이슈 #${quest.number} · ${quest.title}`,
@@ -378,8 +367,7 @@ export function FacilityMarker({
   );
   const hasActor = leader === 'active' || activeMembers.length > 0;
   const isRunning =
-    (!badge || badge.kind === 'repairing' || badge.kind === 'checking') &&
-    (hasActor || pull.workActive);
+    (!badge || badge.kind === 'repairing') && (hasActor || pull.workActive);
   const tooltip = recoveryTooltip(`PR #${pull.number} · ${pull.title}`, badge);
   const label = [
     tooltip,

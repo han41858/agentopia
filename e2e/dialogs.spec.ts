@@ -1748,7 +1748,16 @@ test.describe('상세 창', () => {
       state: Record<string, unknown>,
     ): Comment => ({
       body: `<!-- alpha-ai-state:${Buffer.from(
-        JSON.stringify({ issue: 78, developer: 'codex', ...state }),
+        JSON.stringify({
+          common: {
+            version: 1,
+            issue: 78,
+            attempt: 1,
+            updatedAt: at,
+            developer: 'codex',
+            ...state,
+          },
+        }),
       ).toString('base64')} -->`,
       user: { login: 'github-actions[bot]' },
       issue_url: `https://api.github.com/repos/${alpha}/issues/78`,
@@ -1758,13 +1767,14 @@ test.describe('상세 창', () => {
     const failure = checkpoint(1, {
       status: 'failed',
       runId: failed.id,
-      failureCode: 'execution_failed',
+      reasonCode: 'execution_failed',
       reason,
     });
     const recovery = checkpoint(2, { status: 'developing', runId: retry.id });
     const needsHuman = checkpoint(3, {
       status: 'needs_human',
       runId: failed.id,
+      reasonCode: 'human_check',
     });
     let current = failure;
     await mockGitHub(page);
