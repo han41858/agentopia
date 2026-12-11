@@ -1,0 +1,303 @@
+import { summarizeActivity } from './activity.ts';
+import type { PullActivity } from './activity.ts';
+import { indexPulls } from './pull-index.ts';
+import { runIssue } from './model.ts';
+import type {
+  Adventurer,
+  Agent,
+  Pull,
+  PullLinks,
+  PullQuest,
+  Quest,
+  RecoveryBadge,
+  Region,
+  Run,
+  Stage,
+  WorkflowRunRecord,
+} from './model.ts';
+
+export function pullActor(login?: string, type?: string): Agent | undefined {
+  const account = login?.toLowerCase();
+  if (type !== 'Bot' && !account?.endsWith('[bot]')) return;
+  switch (account) {
+    case 'codex':
+    case 'codex[bot]':
+    case 'chatgpt-codex-connector':
+    case 'chatgpt-codex-connector[bot]':
+      return 'codex';
+    case 'claude':
+    case 'claude[bot]':
+    case 'claude-code':
+    case 'claude-code[bot]':
+      return 'claude';
+  }
+}
+
+export function runStage(run: Pick<Run, 'status' | 'conclusion'>): Stage {
+  if (run.status === 'action_required' || run.conclusion === 'action_required')
+    return 'attention';
+  if (run.status !== 'completed')
+    return run.status === 'in_progress' ? 'developing' : 'queued';
+  if (
+    ['failure', 'timed_out', 'startup_failure', 'stale'].includes(
+      run.conclusion ?? '',
+    )
+  )
+    return 'failed';
+  if (run.conclusion === 'cancelled') return 'attention';
+  return run.conclusion === 'success' ? 'complete' : 'idle';
+}
+
+export function runSource(run: Run): WorkflowRunRecord {
+  return {
+    title: run.name,
+    url: run.html_url,
+    status:
+      run.status === 'completed' ? (run.conclusion ?? run.status) : run.status,
+    startedAt: run.run_started_at ?? undefined,
+  };
+}
+
+export function latestWorkflowRuns(
+  runs: WorkflowRunRecord[],
+): WorkflowRunRecord[] {
+  return runs
+    .map((run) => {
+      const start = Date.parse(run.startedAt ?? '');
+      return { run, start: Number.isNaN(start) ? -Infinity : start };
+    })
+    .sort((a, b) => (a.start === b.start ? 0 : b.start - a.start))
+    .slice(0, 8)
+    .map(({ run }) => run);
+}
+
+export function automationRunParticipated(run: Run) {
+  return (
+    run.conclusion !== 'skipped' &&
+    (run.status === 'in_progress' || run.status === 'completed')
+  );
+}
+
+export function referencesPull(run: Run, pull: Pull) {
+  return run.pull_requests.some(({ number }) => number === pull.number);
+}
+
+export const recoveryStages: Record<RecoveryBadge['kind'], Stage> = {
+  pending: 'queued',
+  failed: 'failed',
+  waiting: 'queued',
+  repairing: 'revising',
+  stopped: 'attention',
+  preview: 'idle',
+  unverified: 'idle',
+};
+
+export function approvalRequired(run?: Run): RecoveryBadge | undefined {
+  if (
+    run?.status === 'action_required' ||
+    run?.conclusion === 'action_required'
+  )
+    return {
+      kind: 'stopped',
+      reason: 'GitHub Actions에서 조치를 요청했습니다.',
+    };
+}
+
+export function pullDiscussion(
+  pull: Pull,
+  known?: PullActivity,
+  commenters: string[] = [],
+): PullActivity {
+  return {
+    shas: [],
+    ...known,
+    complete: known?.complete ?? false,
+    people: [
+      pull.user?.login ?? '',
+      ...(known?.people ?? []),
+      ...commenters,
+    ].filter(Boolean),
+  };
+}
+
+export function makeForges(
+  region: Region,
+  pulls: Pull[],
+  runs: Run[],
+  links: ReadonlyMap<number, PullLinks>,
+  quests: Quest[] = [],
+  index = indexPulls(region, pulls, runs, links),
+): PullQuest[] {
+  const work = new Map<number, Quest[]>();
+  const automationPulls = new Set<number>();
+  const currentWork = new Map<number, Quest[]>();
+  for (const quest of quests) {
+    for (const number of quest.automationPulls ?? [])
+      automationPulls.add(number);
+    if (quest.currentWorkPull !== undefined) {
+      const current = currentWork.get(quest.currentWorkPull) ?? [];
+      current.push(quest);
+      currentWork.set(quest.currentWorkPull, current);
+    }
+    if (quest.workPull === undefined) continue;
+    const current = work.get(quest.workPull) ?? [];
+    current.push(quest);
+    work.set(quest.workPull, current);
+  }
+  return pulls
+    .filter(
+      (pull) =>
+        pull.state === 'open' ||
+        pull.state === 'closed' ||
+        Boolean(pull.merged_at),
+    )
+    .map((pull) => {
+      const { relatedRuns, ciHistory, ci, issues } = index.get(pull.number)!;
+      const outcome = ci ? runStage(ci) : 'idle';
+      const review = links.get(pull.number);
+      const cancelled = pull.state === 'closed' && !pull.merged_at;
+      const relatedWork =
+        pull.merged_at || cancelled ? [] : (work.get(pull.number) ?? []);
+      const currentQuests = currentWork.get(pull.number) ?? [];
+      const automationActive = currentQuests.some(
+        (quest) => quest.issueAutomationRun,
+      );
+      const recoveryBadge =
+        cancelled || pull.merged_at
+          ? undefined
+          : (currentQuests.find((quest) => quest.issueRecoveryBadge)
+              ?.issueRecoveryBadge ??
+            relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
+            approvalRequired(ci));
+      const workers = new Map<Agent, Adventurer>();
+      for (const quest of relatedWork) {
+        for (const member of quest.adventurers ?? []) {
+          if (!member.active && !member.fallen) {
+            const roles = member.roles.filter((role) =>
+              role === 'review'
+                ? member.agent === quest.workReviewer
+                : member.agent === quest.developer,
+            );
+            if (roles.length) {
+              const prior = workers.get(member.agent);
+              workers.set(member.agent, {
+                ...prior,
+                agent: member.agent,
+                roles: [...new Set([...(prior?.roles ?? []), ...roles])],
+              });
+            }
+            continue;
+          }
+          const previous = workers.get(member.agent);
+          workers.set(member.agent, {
+            ...member,
+            roles: [...new Set([...(previous?.roles ?? []), ...member.roles])],
+            active: member.active ?? previous?.active,
+            fallen:
+              !member.active &&
+              !previous?.active &&
+              Boolean(member.fallen || previous?.fallen),
+          });
+        }
+      }
+      if (pull.state === 'open') {
+        for (const agent of review?.commitCoauthors ?? []) {
+          const member: Adventurer = workers.get(agent) ?? { agent, roles: [] };
+          if (!member.roles.includes('develop')) member.roles.push('develop');
+          workers.set(agent, member);
+        }
+      }
+      for (const agent of review?.reviewParticipants ??
+        (review?.reviewer ? [review.reviewer] : [])) {
+        const member: Adventurer = workers.get(agent) ?? { agent, roles: [] };
+        if (!member.roles.includes('review')) member.roles.push('review');
+        workers.set(agent, member);
+      }
+      const adventurers = [...workers.values()];
+      const quality =
+        outcome === 'developing' || outcome === 'queued'
+          ? 'ci'
+          : outcome === 'attention' || outcome === 'failed'
+            ? outcome
+            : undefined;
+      const stage = pull.merged_at
+        ? 'complete'
+        : cancelled
+          ? 'idle'
+          : adventurers.some((member) => member.fallen)
+            ? 'failed'
+            : adventurers.some((member) => member.active === 'review')
+              ? 'reviewing'
+              : adventurers.some((member) => member.active === 'develop')
+                ? relatedWork.some((quest) => quest.stage === 'revising')
+                  ? 'revising'
+                  : 'developing'
+                : (quality ??
+                  (relatedWork.some((quest) => quest.stage === 'merging')
+                    ? 'merging'
+                    : 'idle'));
+      return {
+        number: pull.number,
+        head: pull.head.sha,
+        title: pull.title,
+        url: pull.html_url,
+        draft: pull.draft,
+        merged: Boolean(pull.merged_at),
+        cancelled,
+        finishedAt:
+          pull.merged_at ||
+          (cancelled ? (pull.closed_at ?? pull.updated_at) : undefined),
+        issues,
+        adventurers,
+        reason:
+          stage === 'failed' || stage === 'attention'
+            ? (relatedWork.find((quest) => quest.stage === stage)?.reason ??
+              (ci && `CI · ${ci.conclusion ?? ci.status}`))
+            : undefined,
+        recoveryBadge,
+        automationActive: automationActive || undefined,
+        workActive: relatedWork.some((quest) => quest.workActive) || undefined,
+        ciQueued: quality === 'ci' && ci?.status !== 'in_progress',
+        ciParticipated: ciHistory.length > 0,
+        automationParticipated:
+          automationPulls.has(pull.number) ||
+          runs.some(
+            (run) =>
+              automationRunParticipated(run) &&
+              referencesPull(run, pull) &&
+              runIssue(run) !== undefined,
+          ),
+        quality: pull.merged_at || cancelled ? undefined : quality,
+        activity: summarizeActivity(undefined, [
+          pullDiscussion(pull, review?.activity),
+        ]),
+        activities: review?.activities,
+        stage: recoveryBadge ? recoveryStages[recoveryBadge.kind] : stage,
+        author: pullActor(pull.user?.login, pull.user?.type),
+        reviewer: review?.reviewer,
+        review: review?.review,
+        runs: latestWorkflowRuns([
+          ...new Map(
+            [
+              ...relatedWork.flatMap((quest) => quest.runs),
+              ...relatedRuns.map(runSource),
+            ].map((run) => [run.url, run]),
+          ).values(),
+        ]),
+      };
+    });
+}
+
+export function makePullQuests(
+  region: Region,
+  pulls: Pull[],
+  runs: Run[],
+  issueNumbers: ReadonlySet<number>,
+  links: ReadonlyMap<number, PullLinks>,
+) {
+  return makeForges(region, pulls, runs, links).filter(
+    (pull) =>
+      !pull.cancelled &&
+      !pull.issues?.some((number) => issueNumbers.has(number)),
+  );
+}
