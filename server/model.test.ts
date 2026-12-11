@@ -3003,10 +3003,38 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
     status: 'completed',
     conclusion: 'success',
   };
+  // A stop recorded while CI ran before review is replaced once the new
+  // head passes CI. The issue then waits for its review.
+  const preReviewStop = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'ci',
+    reasonCode: 'pre_review_ci_repair_limit',
+    reason,
+  });
+  const readyForReview = observe(
+    [updatedPull, sibling],
+    [previous, passingCI],
+    [preReviewStop],
+  ).quest;
+  assert.deepEqual(readyForReview.issueRecoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '리뷰 대기',
+  });
+  assert.equal(readyForReview.automationStatus, undefined);
+  assert.equal(readyForReview.evidence?.url, passingCI.html_url);
+  assert.ok(readyForReview.runs.some(({ status }) => status === 'failure'));
+  // A stop in another phase, or a manual stop, stays.
   assert.deepEqual(
     observe([updatedPull, sibling], [previous, passingCI], [recorded]).quest
       .issueRecoveryBadge,
     stopped,
+  );
+  assert.equal(
+    observe([updatedPull, sibling], [previous, passingCI], [preReviewStop], {
+      ...issue(2),
+      labels: [{ name: 'ai:stop' }],
+    }).quest.issueRecoveryBadge?.kind,
+    'stopped',
   );
 
   const manualStop = { ...issue(2), labels: [{ name: 'ai:stop' }] };

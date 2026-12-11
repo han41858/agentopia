@@ -1250,9 +1250,18 @@ export function makeQuests(
       Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
         ? ci
         : undefined;
+    // Passing CI on a replacement commit clears a stop recorded while CI ran
+    // before review, but the new commit still needs its own review.
+    const reviewAfterCIStop =
+      staleCheckpointHead &&
+      state?.phase === 'ci' &&
+      newerCI?.status === 'completed' &&
+      newerCI.conclusion === 'success';
     const currentCIReplacesStop =
       newerCI &&
-      (runStage(newerCI) === 'queued' || runStage(newerCI) === 'developing');
+      (reviewAfterCIStop ||
+        runStage(newerCI) === 'queued' ||
+        runStage(newerCI) === 'developing');
     if (currentCIReplacesStop) {
       stage = 'ci';
       evidence = runSource(newerCI);
@@ -1356,6 +1365,8 @@ export function makeQuests(
     );
     const transitionBadge = ((): RecoveryBadge | undefined => {
       if (issue.state !== 'open' || issueStop || completing) return;
+      if (reviewAfterCIStop)
+        return { kind: 'waiting', stageLabel: '리뷰 대기' };
       if (victory && !automationRunning)
         return { kind: 'waiting', stageLabel: '이슈 종료 대기' };
       if (state?.status === 'reopened') return;
