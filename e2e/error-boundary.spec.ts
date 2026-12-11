@@ -117,4 +117,64 @@ test.describe('오류 경계', () => {
     await expect(recovered).toBeVisible();
     await expect(recovered.locator('.facility-marker')).toHaveCount(3);
   });
+
+  test('Error가 아닌 falsy 값(null)이 throw되어도 오류 경계가 포착해 격리한다', async ({
+    page,
+  }) => {
+    const sentinelDate = '2026-01-01T00:00:00.000Z';
+    await page.addInitScript((targetDate) => {
+      const originalParse = Date.parse;
+      Date.parse = (value: string) => {
+        if (value === targetDate) throw null;
+        return originalParse(value);
+      };
+    }, sentinelDate);
+
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (
+        params.get('repo') === alpha &&
+        !params.has('heritage') &&
+        !params.has('summary') &&
+        !params.has('activity')
+      ) {
+        const broken = structuredClone(alphaReport) as unknown as {
+          quests: Array<{ runs: Array<Record<string, unknown>> }>;
+        };
+        broken.quests[0].runs = [
+          {
+            title: 'broken run',
+            url: 'https://github.com/han41858/alpha/actions/runs/1',
+            status: '실행 중',
+            startedAt: sentinelDate,
+          },
+        ];
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(broken),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await seedSettings(page, [alpha]);
+    await page.goto('/');
+    await settled(page);
+
+    const kingdom = page.getByRole('region', { name: 'alpha' });
+    await kingdom.locator('.monster-marker').first().click();
+
+    const errorDialog = page.getByRole('dialog', { name: '화면 오류' });
+    await expect(errorDialog).toBeVisible();
+    await expect(errorDialog).toBeInViewport();
+    await errorDialog
+      .locator('.error-boundary-actions')
+      .getByRole('button', { name: '닫기' })
+      .click();
+    await expect(errorDialog).toBeHidden();
+    await expect(kingdom).toBeVisible();
+  });
 });

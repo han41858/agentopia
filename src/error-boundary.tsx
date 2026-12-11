@@ -5,11 +5,12 @@ interface ErrorBoundaryProps {
   children: ReactNode;
   resetKey?: string | number;
   label?: string;
-  fallback?: (reset: () => void, error: Error) => ReactNode;
+  fallback?: (reset: () => void, error: unknown) => ReactNode;
 }
 
 interface ErrorBoundaryState {
-  error: Error | null;
+  hasError: boolean;
+  error: unknown;
   prevResetKey?: string | number;
 }
 
@@ -18,12 +19,13 @@ export class ErrorBoundary extends Component<
   ErrorBoundaryState
 > {
   state: ErrorBoundaryState = {
-    error: null,
+    hasError: false,
+    error: undefined,
     prevResetKey: this.props.resetKey,
   };
 
-  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
-    return { error };
+  static getDerivedStateFromError(error: unknown): Partial<ErrorBoundaryState> {
+    return { hasError: true, error };
   }
 
   static getDerivedStateFromProps(
@@ -32,24 +34,25 @@ export class ErrorBoundary extends Component<
   ): Partial<ErrorBoundaryState> | null {
     if (props.resetKey !== state.prevResetKey) {
       return {
-        error: null,
+        hasError: false,
+        error: undefined,
         prevResetKey: props.resetKey,
       };
     }
     return null;
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error(error, info);
   }
 
   private reset = () => {
-    this.setState({ error: null });
+    this.setState({ hasError: false, error: undefined });
   };
 
   render() {
-    const { error } = this.state;
-    if (error) {
+    const { hasError, error } = this.state;
+    if (hasError) {
       if (this.props.fallback) {
         return this.props.fallback(this.reset, error);
       }
