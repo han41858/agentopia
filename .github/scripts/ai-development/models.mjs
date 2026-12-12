@@ -166,6 +166,9 @@ function streamError(reason) {
   return Object.assign(new Error(reason), { streamReason: reason });
 }
 
+// Default five-minute entries: requests in one run start well within that gap.
+const claudeCache = { type: 'ephemeral' };
+
 function claudeAssistantContent(blocks) {
   return blocks.flatMap((block) => {
     switch (block.type) {
@@ -618,11 +621,23 @@ export function createModels({
               }
             : {
                 model,
-                system: taskInstructions,
+                // The fixed tools and system prefix stays readable even when
+                // tool_choice changes and invalidates the messages cache.
+                system: [
+                  {
+                    type: 'text',
+                    text: taskInstructions,
+                    cache_control: claudeCache,
+                  },
+                ],
                 messages: input,
                 max_tokens: limits.outputTokens,
                 output_config: { format: { type: 'json_schema', schema } },
-                ...(requireResult ? { tool_choice: { type: 'none' } } : {}),
+                // A forced result turn cannot read the conversation cache and
+                // usually ends the run, so it does not write a new entry.
+                ...(requireResult
+                  ? { tool_choice: { type: 'none' } }
+                  : { cache_control: claudeCache }),
                 tools: Object.entries(tools).map(
                   ([name, { description, input }]) => ({
                     name,
