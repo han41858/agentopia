@@ -675,7 +675,6 @@ function App() {
             <PlazaDetail
               region={selectedRoad.region}
               pulls={reportForges(snapshots[selectedRoad.region.slug]?.report)}
-              openPull={(item) => openPull(selectedRoad.region, item)}
               close={() => setSelectedRoad(undefined)}
             />
           )}

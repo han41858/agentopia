@@ -1,7 +1,7 @@
 import { heritageTier } from './heritage-scale.ts';
 import { WorldArt } from './world-art.tsx';
 import { useState } from 'react';
-import { ChevronRight, ExternalLink, Trash2, X } from 'lucide-react';
+import { ExternalLink, Trash2, X } from 'lucide-react';
 import type {
   WorkflowRunRecord,
   PullQuest,
@@ -392,34 +392,34 @@ function PullStatus({ pull }: { pull: PullQuest }) {
   );
 }
 
-export function FacilityRows({
-  entries,
-  openPull,
-}: {
-  entries: PullQuest[];
-  openPull: (pull: PullQuest) => void;
-}) {
+export function FacilityRows({ entries }: { entries: PullQuest[] }) {
   return (
     <ul className="quest-tree">
       {entries.map((pull) => {
         const kind = facilityKind(pull.title);
         return (
           <li key={pull.number}>
-            <button className="quest-row" onClick={() => openPull(pull)}>
-              <span
-                role="img"
-                aria-label={facilities[kind].name}
-                title={facilities[kind].name}
-              >
-                <FacilityGlyph kind={kind} />
+            <a
+              className="quest-row"
+              href={pull.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span className="quest-row-identity">
+                <span
+                  role="img"
+                  aria-label={facilities[kind].name}
+                  title={facilities[kind].name}
+                >
+                  <FacilityGlyph kind={kind} />
+                </span>
+                <small>PR #{pull.number}</small>
               </span>
               <span className="quest-row-title">
-                <small>PR #{pull.number}</small>
                 <strong>{pull.title}</strong>
+                {!pull.merged && <PullStatus pull={pull} />}
               </span>
-              {!pull.merged && <PullStatus pull={pull} />}
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
+            </a>
           </li>
         );
       })}
@@ -430,12 +430,10 @@ export function FacilityRows({
 export function PlazaDetail({
   region,
   pulls,
-  openPull,
   close,
 }: {
   region: Region;
   pulls: PullQuest[];
-  openPull: (pull: PullQuest) => void;
   close: () => void;
 }) {
   const current = pulls.filter(isCurrentFacility);
@@ -448,14 +446,14 @@ export function PlazaDetail({
     <Dialog className="detail-dialog" title="개발 광장" close={close}>
       <h4>작업중</h4>
       {current.length ? (
-        <FacilityRows entries={current} openPull={openPull} />
+        <FacilityRows entries={current} />
       ) : (
         <p>조회된 PR이 없습니다.</p>
       )}
       {facilityHistory.length > 0 && (
         <section className="facility-history" aria-label="작업 이력">
           <h4>작업 이력</h4>
-          <FacilityRows entries={facilityHistory} openPull={openPull} />
+          <FacilityRows entries={facilityHistory} />
           <OutLink
             item={{
               title: 'GitHub에서 종료된 PR 보기',

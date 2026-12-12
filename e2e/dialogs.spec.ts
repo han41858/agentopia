@@ -156,7 +156,7 @@ test.describe('상세 창', () => {
         const plaza = page.getByRole('dialog', { name: '개발 광장' });
         const plazaHeading = plaza.getByRole('heading', { level: 2 });
         const plazaSection = plaza.getByRole('heading', { name: '작업중' });
-        const plazaRow = plaza.getByRole('button', { name: /\bPR #12\b/ });
+        const plazaRow = plaza.getByRole('link', { name: /\bPR #12\b/ });
         await expect(plazaRow).toBeVisible();
         const headerStyle = await detailTextStyle(plazaHeading);
         const sectionStyle = await detailTextStyle(plazaSection);
@@ -166,7 +166,7 @@ test.describe('상세 창', () => {
         const historyList = plaza
           .getByRole('region', { name: '작업 이력' })
           .getByRole('list');
-        await historyList.getByRole('button').last().scrollIntoViewIfNeeded();
+        await historyList.getByRole('link').last().scrollIntoViewIfNeeded();
         await expect
           .poll(() => historyList.evaluate((node) => node.scrollTop))
           .toBeGreaterThan(0);
@@ -175,7 +175,12 @@ test.describe('상세 창', () => {
           plaza.getByRole('button', { name: '닫기' }),
         ).toBeInViewport();
 
-        await plazaRow.press('Enter');
+        // Preserve the stacked-dialog fixture for the shared layout checks.
+        // The plaza-card tests exercise the real map click with the plaza closed.
+        await page
+          .locator('.facility-marker')
+          .filter({ hasText: 'PR #12' })
+          .dispatchEvent('click');
         const pr = page.getByRole('dialog', { name: 'PR #12' });
         const prTitle = pr.getByRole('heading', { level: 3 });
         await expect(prTitle).toHaveText(pull.title);
@@ -1875,6 +1880,127 @@ test.describe('상세 창', () => {
     ]);
   });
 
+  for (const mode of ['world', 'simple'] as const) {
+    for (const width of [1280, 411, 320]) {
+      test(`개발 광장: PR 카드 배치와 키보드 링크 (${mode}, ${width}px)`, async ({
+        page,
+      }, testInfo) => {
+        await page.setViewportSize({ width, height: 720 });
+        await mockGitHub(page);
+        await seedSettings(page, [alpha], mode);
+        const report = structuredClone(alphaReport);
+        const current = report.forges!.find(({ number }) => number === 12)!;
+        const merged = report.forges!.find(({ number }) => number === 9)!;
+        current.title = `🐛 도로: ${'경로 겹침과 지도 시설을 검토합니다. '.repeat(6).trim()}`;
+        merged.title = `♻️ 서버: ${'나'.repeat(120)}`;
+        await page.route('**/api/github?**', (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (params.get('repo') !== alpha || !params.has('branches')) {
+            return route.fallback();
+          }
+          return route.fulfill({ json: report });
+        });
+        await page.goto('/');
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        await page.getByRole('button', { name: /^개발 광장/ }).click();
+        const plaza = page.getByRole('dialog', { name: '개발 광장' });
+        const currentCard = plaza.getByRole('link', { name: /PR #12\b/ });
+        const historyCard = plaza
+          .getByRole('region', { name: '작업 이력' })
+          .getByRole('link', { name: /PR #9\b/ });
+        await expect(currentCard).toHaveAttribute('href', current.url);
+        await expect(historyCard).toHaveAttribute('href', merged.url);
+        await expect(currentCard.locator('strong')).toHaveText(current.title);
+        await expect(historyCard.locator('strong')).toHaveText(merged.title);
+
+        async function measure(row: Locator) {
+          return row.evaluate((card) => {
+            function box(node: Element) {
+              const { top, left, right, bottom, width, height } =
+                node.getBoundingClientRect();
+              return {
+                top,
+                left,
+                right,
+                bottom,
+                width,
+                height,
+                centerX: left + width / 2,
+                centerY: top + height / 2,
+              };
+            }
+            const identity = card.querySelector('.quest-row-identity')!;
+            const title = card.querySelector('.quest-row-title')!;
+            const text = title.querySelector('strong')!;
+            return {
+              card: box(card),
+              identity: box(identity),
+              glyph: box(identity.querySelector('[role="img"]')!),
+              number: box(identity.querySelector('small')!),
+              title: box(title),
+              text: box(text),
+              lineHeight: parseFloat(getComputedStyle(text).lineHeight),
+              clientWidth: card.clientWidth,
+              scrollWidth: card.scrollWidth,
+            };
+          });
+        }
+
+        const layouts = await Promise.all([
+          measure(currentCard),
+          measure(historyCard),
+        ]);
+        await testInfo.attach(`PR 카드 배치 ${mode} ${width}px`, {
+          body: JSON.stringify(layouts),
+          contentType: 'application/json',
+        });
+        for (const layout of layouts) {
+          expect(layout.identity.right).toBeLessThan(layout.title.left);
+          expect(layout.title.right).toBeLessThan(layout.card.right);
+          expect(layout.glyph.bottom).toBeLessThan(layout.number.top);
+          expect(layout.glyph.centerX).toBeCloseTo(layout.number.centerX, 0);
+          expect(layout.identity.centerY).toBeCloseTo(layout.card.centerY, 0);
+          expect(layout.title.centerY).toBeCloseTo(layout.card.centerY, 0);
+          expect(layout.text.height).toBeGreaterThan(layout.lineHeight);
+          expect(layout.scrollWidth).toBe(layout.clientWidth);
+        }
+        expect(layouts[0].identity.width).toBe(layouts[1].identity.width);
+
+        await page
+          .context()
+          .route(current.url, (route) =>
+            route.fulfill({ body: 'GitHub PR #12' }),
+          );
+        await plaza.getByRole('link', { name: /PR #11\b/ }).focus();
+        await page.keyboard.press('Tab');
+        await expect(currentCard).toBeFocused();
+        await expect(currentCard).toHaveCSS('outline-style', 'solid');
+        await expect(currentCard).toHaveCSS('outline-width', '2px');
+        const [popup] = await Promise.all([
+          page.waitForEvent('popup'),
+          page.keyboard.press('Enter'),
+        ]);
+        await popup.waitForURL(current.url);
+        await popup.close();
+        await expect(plaza).toBeVisible();
+
+        await plaza.getByRole('button', { name: '닫기' }).click();
+        await page
+          .locator('.facility-marker')
+          .filter({ hasText: 'PR #12' })
+          .click();
+        const detail = page.getByRole('dialog', { name: 'PR #12' });
+        await expect(detail.getByRole('heading', { level: 3 })).toHaveText(
+          current.title,
+        );
+      });
+    }
+  }
+
   test('개발 광장: 작업 중인 시설과 작업 이력을 나눠 보여 준다', async ({
     page,
   }) => {
@@ -1889,7 +2015,9 @@ test.describe('상세 창', () => {
       'PR #13',
     ]);
     await expect(
-      current.getByRole('button', { name: /PR #12/ }).locator('.badge.failed'),
+      current
+        .getByRole('link', { name: /PR #12\b/ })
+        .locator('.quest-row-title .badge.failed'),
     ).toBeVisible();
 
     const history = dialog.getByRole('region', { name: '작업 이력' });
@@ -1897,14 +2025,44 @@ test.describe('상세 창', () => {
       history.getByRole('heading', { name: '작업 이력', exact: true }),
     ).toBeVisible();
     // 이력은 끝난 시각이 최근인 순서입니다.
-    await expect(history.getByRole('button').first()).toBeVisible();
+    await expect(history.getByRole('link', { name: /PR #9\b/ })).toBeVisible();
     await expect(history.locator('.quest-row small')).toHaveText([
       'PR #9',
       'PR #8',
     ]);
 
-    await dialog.getByRole('button', { name: /PR #13/ }).click();
-    await expect(page.getByRole('dialog', { name: 'PR #13' })).toBeVisible();
+    await expect(
+      history
+        .getByRole('link', { name: /PR #8\b/ })
+        .locator('.quest-row-title .badge'),
+    ).toHaveText('작업 취소');
+    await expect(
+      history.getByRole('link', { name: 'GitHub에서 종료된 PR 보기' }),
+    ).toHaveAttribute(
+      'href',
+      `https://github.com/${alpha}/pulls?q=is%3Apr+is%3Aclosed`,
+    );
+
+    const card = current.getByRole('link', { name: /PR #13\b/ });
+    const url = `https://github.com/${alpha}/pull/13`;
+    await expect(card).toHaveAttribute('href', url);
+    await expect(card.locator('svg.lucide-chevron-right')).toHaveCount(0);
+    await page
+      .context()
+      .route(url, (route) => route.fulfill({ body: 'GitHub PR #13' }));
+    for (const area of [
+      card.getByRole('img'),
+      card.locator('small'),
+      card.locator('strong'),
+    ]) {
+      const [popup] = await Promise.all([
+        page.waitForEvent('popup'),
+        area.click(),
+      ]);
+      await popup.waitForURL(url);
+      await popup.close();
+    }
+    await expect(dialog).toBeVisible();
   });
 
   test('좁은 광장에서 긴 작업 이력 끝까지 스크롤할 수 있다', async ({
@@ -1918,6 +2076,7 @@ test.describe('상세 창', () => {
     report.forges = Array.from({ length: 20 }, (_, index) => ({
       ...facility,
       number: 100 + index,
+      url: `https://github.com/${alpha}/pull/${100 + index}`,
     }));
     await page.route('**/api/github?**', async (route) => {
       if (new URL(route.request().url()).searchParams.has('branches'))
@@ -1932,12 +2091,24 @@ test.describe('상세 창', () => {
     const list = dialog
       .getByRole('region', { name: '작업 이력' })
       .getByRole('list');
-    await list.getByRole('button').last().scrollIntoViewIfNeeded();
+    const last = list.getByRole('link').last();
+    const url = `https://github.com/${alpha}/pull/119`;
+    await expect(last).toHaveAttribute('href', url);
+    await last.scrollIntoViewIfNeeded();
     await expect
       .poll(() => list.evaluate((el) => el.scrollTop))
       .toBeGreaterThan(0);
-    await list.getByRole('button').last().click();
-    await expect(page.getByRole('dialog', { name: 'PR #119' })).toBeVisible();
+    await expect(last).toBeInViewport();
+    await page
+      .context()
+      .route(url, (route) => route.fulfill({ body: 'GitHub PR #119' }));
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup'),
+      last.click(),
+    ]);
+    await popup.waitForURL(url);
+    await popup.close();
+    await expect(dialog).toBeVisible();
   });
 
   test('왕궁: 저장소 제목 링크에 키보드로 접근할 수 있다', async ({ page }) => {

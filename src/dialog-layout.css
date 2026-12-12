@@ -172,7 +172,7 @@
 .detail-dialog
   .dialog-body
   :is(
-    .quest-row-title small,
+    .quest-row-identity small,
     .source small,
     .detail-meta,
     .workflow-run-row > :not(a, .workflow-run-status)
@@ -408,12 +408,6 @@
 @media (max-width: 640px) {
   .map-viewport {
     --map-scale: 0.8;
-  }
-  .quest-row {
-    flex-wrap: wrap;
-  }
-  .quest-row-title {
-    flex-basis: 100%;
   }
 }
 @media (max-width: 380px) {
