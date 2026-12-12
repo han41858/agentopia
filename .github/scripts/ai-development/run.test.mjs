@@ -321,7 +321,7 @@ function registerRecoveryCase(group, testCase) {
           });
 
         if (scenario === 'development-human') {
-          const context = JSON.parse(body.input[0].content);
+          const context = JSON.parse(body.input[1].content);
           if (!resumed) {
             assert.equal(context.developmentNote, undefined);
             return modelResponse({
@@ -345,7 +345,7 @@ function registerRecoveryCase(group, testCase) {
         )
           advance();
         if (scenario === 'before' && developmentCalls === 2)
-          assert.match(body.instructions, /Updated base 1/);
+          assert.match(body.input[0].content, /Updated base 1/);
         const edits = commits
           ? []
           : [{ path: 'README.md', before: 'Test', after: 'Updated' }];
@@ -359,7 +359,7 @@ function registerRecoveryCase(group, testCase) {
             'blocked-ci-drift',
           ].includes(scenario)
         ) {
-          assert.match(JSON.parse(body.input[0].content).priorReview, /결함/);
+          assert.match(JSON.parse(body.input[1].content).priorReview, /결함/);
           assert.equal(saved().recovery.reviewRevisions, commits);
           if (scenario !== 'review-no-change')
             edits.push({
@@ -373,7 +373,7 @@ function registerRecoveryCase(group, testCase) {
             scenario === 'pre-review-ui-failure'
               ? /e2e\/layout.spec.ts:42 locator/
               : /src\/main.tsx:42 Property/;
-          const { failedCI } = JSON.parse(body.input[0].content);
+          const { failedCI } = JSON.parse(body.input[1].content);
           assert.match(failedCI, expected);
           if (scenario === 'pre-review-ui-failure')
             assert.ok(
@@ -392,7 +392,7 @@ function registerRecoveryCase(group, testCase) {
           });
         }
         if (commits && manualCi) {
-          const context = JSON.parse(body.input[0].content);
+          const context = JSON.parse(body.input[1].content);
           assert.match(context.failedCI, /src\/main.tsx:42 Property/);
           assert.equal(context.developmentNote, '재현 조건');
           assert.equal(saved().recovery.pending, 'development');
@@ -407,7 +407,7 @@ function registerRecoveryCase(group, testCase) {
           });
         }
         if (commits && scenario === 'ci-repair') {
-          assert.match(JSON.parse(body.input[0].content).failedCI, /locator/);
+          assert.match(JSON.parse(body.input[1].content).failedCI, /locator/);
           assert.equal(saved().recovery.ciRepairs, 1);
           edits.push({
             path: 'README.md',
@@ -416,7 +416,7 @@ function registerRecoveryCase(group, testCase) {
           });
         }
         if (commits && scenario.startsWith('post-ci-')) {
-          const context = JSON.parse(body.input[0].content);
+          const context = JSON.parse(body.input[1].content);
           if (commits === 3) assert.match(context.failedCI, /locator/);
           else assert.match(context.priorReview, /결함/);
           edits.push({

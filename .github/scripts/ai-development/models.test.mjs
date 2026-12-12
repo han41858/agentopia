@@ -268,6 +268,80 @@ test('Claude caches the fixed prefix and the growing conversation without alteri
   assert.deepEqual(bodies[2].tool_choice, { type: 'none' });
 });
 
+test('Codex keeps the fixed instructions as an unchanged input prefix and sends only turn guidance as instructions', async () => {
+  const bodies = [];
+  const models = createModels({
+    keys: { codex: 'mock' },
+    modelNames: { codex: 'mock' },
+    limits: { ...config.limits, reviewTurns: 4 },
+    log: () => {},
+    request: async (_, options) => {
+      bodies.push(JSON.parse(options.body));
+      const final = bodies.length === 3;
+      return Response.json({
+        status: 'completed',
+        output: final
+          ? [
+              {
+                type: 'message',
+                content: [
+                  {
+                    type: 'output_text',
+                    text: JSON.stringify({
+                      status: 'pass',
+                      summary: '검토 완료',
+                      findings: [],
+                    }),
+                  },
+                ],
+              },
+            ]
+          : [
+              {
+                type: 'function_call',
+                name: 'list_files',
+                call_id: `call-${bodies.length}`,
+                arguments: JSON.stringify({ query: 'src', offset: 0 }),
+              },
+            ],
+      });
+    },
+  });
+  const review = await models.run({
+    agent: 'codex',
+    mode: 'review',
+    instructions: 'Review',
+    context: 'Test',
+    inspect: () => 'src/file.ts',
+  });
+  assert.equal(review.status, 'pass');
+  assert.equal(bodies.length, 3);
+  for (const [index, body] of bodies.entries()) {
+    assert.equal(body.input[0].role, 'developer');
+    assert.match(body.input[0].content, /^Review\n.*findings는 최대 6건/s);
+    assert.deepEqual(body.input[1], { role: 'user', content: 'Test' });
+    assert.deepEqual(body.tools, bodies[0].tools);
+    // The fixed part is not repeated in the per-turn instructions.
+    assert.doesNotMatch(body.instructions, /findings는 최대 6건/);
+    // Earlier input reappears unchanged as the prefix of the next request.
+    if (index)
+      assert.deepEqual(
+        body.input.slice(0, bodies[index - 1].input.length),
+        bodies[index - 1].input,
+      );
+  }
+  assert.match(
+    bodies[0].instructions,
+    /^이번 요청을 포함해 남은 API 요청은 4회/,
+  );
+  assert.match(
+    bodies[1].instructions,
+    /^이번 요청을 포함해 남은 API 요청은 3회/,
+  );
+  assert.match(bodies[2].instructions, /^이제 지정된 형식으로 최종 결과를/);
+  assert.equal(bodies[2].tool_choice, 'none');
+});
+
 test('Claude corrects an invalid review using the same evidence before publication', async () => {
   let requests = 0;
   const models = createModels({
@@ -318,10 +392,10 @@ for (const correctionValid of [true, false]) {
       request: async (_, options) => {
         const body = JSON.parse(options.body);
         requests++;
-        assert.match(body.instructions, /findings는 최대 6건/);
+        assert.match(body.input[0].content, /findings는 최대 6건/);
         if (requests === 2) {
           assert.equal(body.tool_choice, 'none');
-          assert.deepEqual(body.input.slice(1, -1), priorOutput);
+          assert.deepEqual(body.input.slice(2, -1), priorOutput);
           assert.match(
             body.input.at(-1).content,
             /같은 근거와 판정.*검증 오류:/,
@@ -461,7 +535,7 @@ for (const [agent, summary, count, diagnostic, retryValid] of [
         calls++;
         const body = JSON.parse(options.body);
         assert.match(
-          body.instructions ?? body.system[0].text,
+          body.input?.[0].content ?? body.system[0].text,
           /편집은 최대 1건/,
         );
         if (calls === 2) {
