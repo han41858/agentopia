@@ -509,23 +509,36 @@
   border-left: 1px solid #6a5076;
 }
 .quest-row {
+  box-sizing: border-box;
   width: 100%;
-  text-align: left;
-  display: flex;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
   background: #241b35;
   border: 1px solid #423350;
   border-radius: 7px;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
 }
 .quest-row:hover {
   border-color: #977045;
 }
+.quest-row:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+.quest-row-identity {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .quest-row-title {
   display: grid;
   gap: 4px;
-  flex: 1;
   min-width: 0;
 }
 .quest-row strong {
