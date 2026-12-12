@@ -120,7 +120,7 @@ test('Claude replays the complete streamed signature and stable system prompt on
     request: async (_, options) => {
       const body = JSON.parse(options.body);
       if (first) {
-        assert.equal(body.system, first.system);
+        assert.deepEqual(body.system, first.system);
         assert.deepEqual(body.messages[1].content[0], {
           type: 'thinking',
           thinking: 'test',
@@ -187,6 +187,85 @@ test('Claude replays the complete streamed signature and stable system prompt on
     inspect: () => 'src/file.ts',
   });
   assert.equal(review.status, 'pass');
+});
+
+test('Claude caches the fixed prefix and the growing conversation without altering sent content', async () => {
+  const bodies = [];
+  const models = createModels({
+    keys: { claude: 'mock' },
+    modelNames: { claude: 'mock' },
+    limits: { ...config.limits, reviewTurns: 4 },
+    log: () => {},
+    request: async (_, options) => {
+      bodies.push(JSON.parse(options.body));
+      const final = bodies.length === 3;
+      return Response.json({
+        stop_reason: final ? 'end_turn' : 'tool_use',
+        content: final
+          ? [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'pass',
+                  summary: '검토 완료',
+                  findings: [],
+                }),
+              },
+            ]
+          : [
+              {
+                type: 'tool_use',
+                name: 'list_files',
+                id: `tool-${bodies.length}`,
+                input: { query: 'src', offset: 0 },
+              },
+            ],
+      });
+    },
+  });
+  const review = await models.run({
+    agent: 'claude',
+    mode: 'review',
+    instructions: 'Review',
+    context: 'Test',
+    inspect: () => 'src/file.ts',
+  });
+  assert.equal(review.status, 'pass');
+  assert.equal(bodies.length, 3);
+  const cache = { type: 'ephemeral' };
+  for (const [index, body] of bodies.entries()) {
+    // One explicit breakpoint ends the fixed tools and system prefix.
+    assert.equal(body.system.length, 1);
+    assert.deepEqual(Object.keys(body.system[0]).sort(), [
+      'cache_control',
+      'text',
+      'type',
+    ]);
+    assert.deepEqual(body.system[0].cache_control, cache);
+    assert.deepEqual(body.system, bodies[0].system);
+    assert.deepEqual(body.tools, bodies[0].tools);
+    assert.equal(
+      body.tools.some((tool) => 'cache_control' in tool),
+      false,
+    );
+    assert.equal(
+      JSON.stringify(body.messages).includes('cache_control'),
+      false,
+    );
+    // Earlier messages reappear unchanged as the prefix of the next request.
+    if (index)
+      assert.deepEqual(
+        body.messages.slice(0, bodies[index - 1].messages.length),
+        bodies[index - 1].messages,
+      );
+  }
+  // Exploration turns cache the conversation; the forced result turn only reads the fixed prefix.
+  assert.deepEqual(bodies[0].cache_control, cache);
+  assert.equal(bodies[0].tool_choice, undefined);
+  assert.deepEqual(bodies[1].cache_control, cache);
+  assert.equal(bodies[1].tool_choice, undefined);
+  assert.equal('cache_control' in bodies[2], false);
+  assert.deepEqual(bodies[2].tool_choice, { type: 'none' });
 });
 
 test('Claude corrects an invalid review using the same evidence before publication', async () => {
@@ -381,7 +460,10 @@ for (const [agent, summary, count, diagnostic, retryValid] of [
       request: async (_, options) => {
         calls++;
         const body = JSON.parse(options.body);
-        assert.match(body.instructions ?? body.system, /편집은 최대 1건/);
+        assert.match(
+          body.instructions ?? body.system[0].text,
+          /편집은 최대 1건/,
+        );
         if (calls === 2) {
           assert.equal(
             body.tool_choice?.type ?? body.tool_choice ?? 'auto',
