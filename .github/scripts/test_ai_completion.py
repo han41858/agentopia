@@ -241,6 +241,32 @@ class CompletionTest(unittest.TestCase):
         self.assertIsNone(blocker)
         self.assertEqual(feedback, "server/model.test.ts:94 review stage — expected active")
 
+    def test_ui_annotation_preserves_both_measurements_in_repair_feedback(self):
+        module = Path(__file__).with_name("ai-development") / "ui-report.mjs"
+        message = subprocess.run(
+            ["node", "--input-type=module", "-e", """
+const { annotation } = await import(process.argv[1]);
+const line = annotation({
+  path: 'e2e/layout.spec.ts', line: 94, title: 'Viewport',
+  message: 'Locator: ' + 'x'.repeat(900) + '\\nExpected: < 5.5\\nReceived: 7',
+  attachments: '측정 첨부 「before」: ' + 'x'.repeat(460) +
+    '\\n측정 첨부 「after」: {"gap":7}',
+});
+process.stdout.write(line.split('::').at(-1).replaceAll('%0A', '\\n'));
+""", module.resolve().as_uri()],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        job = {"id": 9, "conclusion": "failure", "name": "UI 테스트", "steps": []}
+        annotation = {"annotation_level": "failure", "path": "e2e/layout.spec.ts",
+                      "start_line": 94, "message": message}
+        self.assertGreater(message.index("「after」"), 1200)
+        feedback, blocker = completion.format_ci_feedback({}, [job], lambda _: [annotation])
+        self.assertIsNone(blocker)
+        self.assertIn("Expected: < 5.5\nReceived: 7", feedback)
+        self.assertIn('측정 첨부 「after」: {"gap":7}', feedback)
+        feedback, _ = completion.format_ci_feedback({}, [job], lambda _: [annotation] * 4)
+        self.assertEqual(len(feedback), 4000)
+
     def test_ci_feedback_uses_failed_attempt_source_annotations(self):
         jobs = {"jobs": [{"id": 9, "conclusion": "failure"}, {"id": 8, "conclusion": "success"}]}
         annotations = [{"annotation_level": "failure", "path": ".github", "message": "exit 1"},

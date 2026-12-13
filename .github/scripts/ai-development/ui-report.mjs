@@ -180,7 +180,7 @@ function shortenAssertion(text, limit) {
   return `${text.slice(0, Math.max(0, limit - tail.length - 2)).trimEnd()}…\n${tail}`;
 }
 
-/** The text after `path:line`, bounded so CI annotations keep the attachments. */
+/** Format one assertion and its attachments within the CI feedback consumer limit. */
 export function failureText({ title, message, attachments = '', flaky }) {
   const text = `${title} — ${flaky ? `재시도에서 통과한 flaky 테스트입니다. 첫 실행 오류: ` : ''}${message}`;
   if (!attachments) return text.slice(0, 1150);
