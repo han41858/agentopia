@@ -441,10 +441,42 @@
   /* Use the transparent space above the bridge; keep it joined to the plaza. */
   margin-block: -12px var(--branch-facility-gap, 11px);
 }
+.branch-roads:where(
+  .kingdom-area:has(> .kingdom-workshops > li) > :has(.branch-road-row)
+) {
+  /* Shorten the road bands without changing the artwork or hit targets. */
+  --branch-plaza-gap: var(--branch-default-plaza-gap, 5px);
+  --branch-facility-gap: var(--branch-default-facility-gap, 9px);
+  --branch-tier-gap: var(--branch-default-tier-gap, 4px);
+}
+@media (max-width: 640px) {
+  .branch-roads:where(
+    .kingdom-area:has(> .kingdom-workshops > li) > :has(.branch-road-row)
+  ) {
+    --branch-plaza-gap: var(--branch-default-plaza-gap, 4px);
+    --branch-facility-gap: var(--branch-default-facility-gap, 7px);
+    --branch-tier-gap: var(--branch-default-tier-gap, 3px);
+  }
+}
 .branch-roads:has(.branch-plaza):has(.branch-road-row:only-child) {
   /* Keep the regular spacing when another tier or a branch list is present. */
   --branch-plaza-gap: 2px;
   --branch-facility-gap: 3px;
+}
+.branch-roads:has(.branch-plaza):has(.branch-road-row:only-child):where(
+    .kingdom-area:has(> .kingdom-workshops > li) > *
+  ) {
+  /* Keep a visible bend band between a fan of junctions and its facilities. */
+  --branch-plaza-gap: var(--branch-single-tier-plaza-gap, 1.5px);
+  --branch-facility-gap: var(--branch-single-tier-facility-gap, 2.5px);
+}
+@media (max-width: 640px) {
+  .branch-roads:has(.branch-plaza):has(.branch-road-row:only-child):where(
+      .kingdom-area:has(> .kingdom-workshops > li) > *
+    ) {
+    --branch-plaza-gap: var(--branch-single-tier-plaza-gap, 1px);
+    --branch-facility-gap: var(--branch-single-tier-facility-gap, 2px);
+  }
 }
 .kingdom-area:has(.kingdom-workshops > li:only-child)
   .branch-roads:has(.branch-plaza):has(
@@ -469,7 +501,7 @@
 .branch-road-tiers {
   display: grid;
   justify-items: center;
-  row-gap: 5px;
+  row-gap: var(--branch-tier-gap, 5px);
   width: 100%;
 }
 .branch-plaza {
