@@ -306,3 +306,23 @@ test('flaky tests become warning annotations, failures stay errors', () => {
     ),
   );
 });
+
+test('repair diagnostics retain measurements and assertions across viewports', () => {
+  const attachment = json('geometry', {
+    detail: Array.from({ length: 200 }, (_, index) => ({ x: index })),
+    expectedGap: 7,
+    receivedGap: 7,
+  });
+  const [failure] = uiFailures(measured([attachment]));
+  assert.match(failure.attachments, /"expectedGap":7,"receivedGap":7/);
+  const failures = [1280, 411, 390, 320].map((width) => ({
+    ...failure,
+    title: `Viewport ${width}`,
+    message: `Expected: 7\nReceived: 7\n${'x'.repeat(900)}`,
+  }));
+  const text = formatFailures(failures, 1800);
+  assert.ok(text.length <= 1800);
+  for (const width of [1280, 411, 390, 320])
+    assert.match(text, new RegExp(`Viewport ${width} — Expected: 7`));
+  assert.equal(text.match(/"receivedGap":7/g)?.length, 4);
+});
