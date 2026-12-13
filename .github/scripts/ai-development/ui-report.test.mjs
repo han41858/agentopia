@@ -326,3 +326,37 @@ test('repair diagnostics retain measurements and assertions across viewports', (
     assert.match(text, new RegExp(`Viewport ${width} — Expected: 7`));
   assert.equal(text.match(/"receivedGap":7/g)?.length, 4);
 });
+
+test('long CI diagnostics keep both assertion values and two measurement attachments', () => {
+  const data = { rows: Array(300).fill({ x: 1 }), gap: 7 };
+  const [failure] = uiFailures(
+    measured([json('before', data), json('after', data)]),
+  );
+  const text = formatFailures([
+    {
+      ...failure,
+      title: 'viewport '.repeat(20),
+      message: `Locator: ${'x'.repeat(700)}\nExpected: < 5.5\nReceived: 7`,
+    },
+  ]);
+  assert.match(text, /Expected: < 5.5\nReceived: 7/);
+  assert.match(text, /「before」:.*"gap":7/);
+  assert.match(text, /「after」:.*"gap":7/);
+  const [arrayFailure] = uiFailures(
+    measured([json('array', Array(400).fill(7))]),
+  );
+  assert.match(arrayFailure.attachments, /: \[7,7.*중 앞부분/);
+});
+
+test('short failure reports leave room for longer failures', () => {
+  const text = formatFailures(
+    [
+      { title: 'long', message: 'x'.repeat(800) + 'MARK' + 'x'.repeat(250) },
+      { title: 'short', message: 'done' },
+    ],
+    1000,
+  );
+  assert.match(text, /MARK/);
+  assert.match(text, /\nshort — done$/);
+  assert.equal(text.length, 1000);
+});

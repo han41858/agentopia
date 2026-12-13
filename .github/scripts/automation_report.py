@@ -1,7 +1,8 @@
 """Read-only cohort report for Agentopia AI development runs."""
 import argparse
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 import json
 import re
 import subprocess
@@ -15,7 +16,15 @@ RUN_TITLE = re.compile(
 )
 
 
-def period_runs(start, end):
+def period_runs(start, end, *, kst=False):
+    if kst:
+        zone = ZoneInfo("Asia/Seoul")
+        start, end = (
+            datetime.combine(day, time.min, zone).astimezone(timezone.utc)
+            for day in (start, end + timedelta(days=1))
+        )
+        end -= timedelta(seconds=1)
+        start, end = (value.strftime("%Y-%m-%dT%H:%M:%SZ") for value in (start, end))
     query = urlencode({"created": f"{start}..{end}", "per_page": 100})
     result = subprocess.run([
         "gh", "api", "--paginate",
@@ -58,6 +67,7 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
     issue_results = Counter()
     journal_events = Counter()
     blockers = []
+    issue_rows = []
     skipped = 0
     missing_journal_runs = 0
     unreadable_runs = 0
@@ -67,6 +77,7 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
             comment, state = read_checkpoint(number)
         except GitHubError:
             issue_results["unreadable"] += 1
+            issue_rows.append({"issue": number, "result": "unreadable", "reason_code": None})
             unreadable_runs += len(observed)
             continue
         body = comment["body"] if comment else ""
@@ -100,15 +111,15 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
         if issue.get("state") == "closed" and issue.get("state_reason") == "completed":
             outcome = ((state or {}).get("outcome") or {}).get("result")
             if outcome in OUTCOMES:
-                issue_results[outcome] += 1
+                result = outcome
             elif state and state.get("status") in {"needs_human", "failed"}:
-                issue_results["completed_after_recorded_stop"] += 1
+                result = "completed_after_recorded_stop"
             else:
-                issue_results["unclassified"] += 1
+                result = "unclassified"
         elif issue.get("state") == "closed":
-            issue_results["closed_other"] += 1
+            result = "closed_other"
         elif state and state.get("status") in {"needs_human", "failed"}:
-            issue_results[state["status"]] += 1
+            result = state["status"]
             blockers.append({
                 "issue": number,
                 "phase": state.get("phase"),
@@ -116,11 +127,16 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
                 "reason": " ".join((state.get("reason") or "").split())[:240] or None,
             })
         elif state:
-            issue_results["open_recorded"] += 1
+            result = "open_recorded"
         elif issue_skipped == len(observed):
-            issue_results["sequence_waiting"] += 1
+            result = "sequence_waiting"
         else:
-            issue_results["missing_journal"] += 1
+            result = "missing_journal"
+        issue_results[result] += 1
+        issue_rows.append({
+            "issue": number, "result": result,
+            "reason_code": (state or {}).get("failureCode"),
+        })
 
     return {
         "runs": {
@@ -132,6 +148,7 @@ def report_snapshot(runs, read_issue, read_checkpoint, read_jobs):
             "unmatched_title": unmatched,
         },
         "issues": {"total": len(by_issue), "current_outcomes": dict(issue_results)},
+        "issue_rows": issue_rows,
         "current_blockers": blockers,
         "lifetime_journal_events_for_cohort": dict(journal_events),
     }
@@ -141,10 +158,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
     parser.add_argument("--through", dest="end", required=True, type=date.fromisoformat)
+    parser.add_argument("--kst", action="store_true", help="interpret dates in Asia/Seoul")
     args = parser.parse_args()
     if args.start > args.end:
         parser.error("--from must be on or before --through")
-    runs = period_runs(args.start, args.end)
+    runs = period_runs(args.start, args.end, kst=args.kst)
 
     def jobs(run):
         return repo(
@@ -152,7 +170,7 @@ def main():
         )["jobs"]
 
     data = report_snapshot(runs, lambda number: repo(f"issues/{number}"), checkpoint, jobs)
-    data["run_window_utc"] = {"from": str(args.start), "through": str(args.end)}
+    data["run_window_kst" if args.kst else "run_window_utc"] = {"from": str(args.start), "through": str(args.end)}
     data["window_may_be_truncated"] = len(runs) >= 1000
     print(json.dumps(data, ensure_ascii=False, indent=2))
 

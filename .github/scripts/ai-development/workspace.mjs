@@ -377,7 +377,15 @@ export function issueSourceContext(body, { files, read }) {
     Math.min(2, 6 - excerpts.length),
   )) {
     try {
-      const excerpt = outputPage(read(path), 1, 20).slice(0, 1000);
+      const content = read(path);
+      const firstExport = content
+        .split('\n')
+        .findIndex((line) => /^export\s/.test(line));
+      const excerpt = outputPage(
+        content,
+        Math.max(1, firstExport + 1),
+        20,
+      ).slice(0, 1000);
       if (excerpt) excerpts.push({ path, excerpt });
     } catch (error) {
       if (!(error instanceof WorkspaceError)) throw error;
