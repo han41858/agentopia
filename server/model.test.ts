@@ -11,7 +11,7 @@ import {
   repositoryRegion,
   runIssue,
 } from './model.ts';
-import type { Comment, Issue, Pull, Report, Run } from './model.ts';
+import type { Adventurer, Comment, Issue, Pull, Report, Run } from './model.ts';
 import { githubResponse } from './github.ts';
 import { failedReportSnapshot, reportSnapshot } from '../src/snapshot.ts';
 import {
@@ -3485,6 +3485,131 @@ test('typed journal events and omitted-run counts keep checkpoint parsing', () =
     makeQuests(commitTrail, [issue(2)], [pull], [failed], [bot], new Map(), []);
   assert.deepEqual(observe(typed), observe(legacy));
   assert.equal(observe(typed)[0].stage, observe(marker)[0].stage);
+});
+
+test('a CI follow-up run named by the latest checkpoint activates its issue and PR', () => {
+  // The follow-up is started by another workflow: its head is the base
+  // branch, it lists no PR and its title names neither the issue nor the PR.
+  const followUp = run(2, {
+    id: 300,
+    name: 'Follow-up',
+    display_title: 'Follow-up',
+    path: '.github/workflows/follow-up.yml',
+    event: 'workflow_run',
+    head_sha: mergeSha,
+    head_branch: 'dev',
+    pull_requests: [],
+  });
+  const earlier = run(2, { status: 'completed', conclusion: 'success' });
+  const links = new Map([[pull.number, { issues: [2] }]]);
+  const observe = (
+    comments: Comment[],
+    runs: Run[] = [earlier, followUp],
+    prs: Pull[] = [pull],
+  ) => {
+    const [quest] = makeQuests(
+      commitTrail,
+      [issue(2)],
+      prs,
+      runs,
+      comments,
+      new Map(),
+      [],
+      links,
+    );
+    const [forge] = makeForges(commitTrail, prs, runs, links, [quest]);
+    return { quest, forge };
+  };
+  const checkpoint = (status: string, extras: Record<string, unknown> = {}) =>
+    comment(2, status, {
+      runId: followUp.id,
+      pullNumber: pull.number,
+      reviewer: 'codex',
+      ...extras,
+    });
+  const activeMembers = ({
+    adventurers = [],
+  }: {
+    adventurers?: Adventurer[];
+  }) =>
+    adventurers
+      .filter(({ active }) => active)
+      .map(({ agent, active }) => [agent, active]);
+
+  const revising = observe([checkpoint('revising')]);
+  assert.equal(revising.quest.stage, 'revising');
+  assert.equal(revising.quest.workActive, true);
+  assert.equal(revising.quest.workPull, pull.number);
+  assert.deepEqual(activeMembers(revising.quest), [['claude', 'develop']]);
+  assert.deepEqual(activeMembers(revising.forge), [['claude', 'develop']]);
+  assert.equal(revising.forge.workActive, true);
+
+  // An engine that records the repair as a phase of development is read alike.
+  const repairing = observe([checkpoint('developing', { phase: 'ci_repair' })]);
+  assert.equal(repairing.quest.stage, 'revising');
+  assert.deepEqual(activeMembers(repairing.forge), [['claude', 'develop']]);
+
+  const reviewing = observe([checkpoint('reviewing')]);
+  assert.equal(reviewing.quest.stage, 'reviewing');
+  assert.deepEqual(activeMembers(reviewing.quest), [['codex', 'review']]);
+  assert.deepEqual(activeMembers(reviewing.forge), [['codex', 'review']]);
+
+  // Without a recorded developer the run itself is shown as working.
+  const unassigned = observe([
+    checkpoint('revising', { developer: undefined }),
+  ]);
+  assert.deepEqual(activeMembers(unassigned.quest), []);
+  assert.equal(unassigned.quest.issueAutomationRun?.url, followUp.html_url);
+  assert.equal(unassigned.forge.automationActive, true);
+
+  // The PR shows the work only while its head is the recorded one.
+  const moved = observe(
+    [checkpoint('revising')],
+    [earlier, followUp],
+    [{ ...pull, head: { ...pull.head, sha: mergeSha } }],
+  );
+  assert.equal(moved.quest.workActive, true);
+  assert.equal(moved.quest.workPull, undefined);
+  assert.deepEqual(activeMembers(moved.forge), []);
+  assert.equal(moved.forge.workActive, undefined);
+
+  const untrusted = {
+    ...checkpoint('revising'),
+    user: { login: 'contributor' },
+  };
+  for (const [label, inactive] of Object.entries({
+    'another attempt': observe(
+      [checkpoint('revising')],
+      [earlier, { ...followUp, run_attempt: 2 }],
+    ),
+    'a finished run': observe(
+      [checkpoint('revising')],
+      [earlier, { ...followUp, status: 'completed', conclusion: 'success' }],
+    ),
+    'an untrusted record': observe([untrusted]),
+    'an unrelated CI run': observe(
+      [checkpoint('revising')],
+      [
+        earlier,
+        run(2, {
+          id: followUp.id,
+          path: '.github/workflows/ci.yml',
+          display_title: 'CI',
+        }),
+      ],
+    ),
+    'a run no checkpoint names': observe([
+      comment(2, 'revising', { pullNumber: pull.number }),
+    ]),
+    'a status that is not work in progress': observe([
+      checkpoint('waiting_ci'),
+    ]),
+  })) {
+    assert.equal(inactive.quest.workActive, undefined, label);
+    assert.deepEqual(activeMembers(inactive.quest), [], label);
+    assert.deepEqual(activeMembers(inactive.forge), [], label);
+    assert.equal(inactive.forge.automationActive, undefined, label);
+  }
 });
 
 test('preview approval requires the current head, successful check and trusted request', () => {

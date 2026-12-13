@@ -196,9 +196,17 @@ export function selectIssueAutomation(
   }
 
   const previewFollowUps = new Map<number, Run>();
+  // Latest attempt of each run that another workflow started. Such a run
+  // carries the default branch and no PR, so only a checkpoint can place it.
+  const followUps = new Map<number, Run>();
   for (const run of runs) {
     const number = runIssue(run);
     if (number !== undefined) forIssue(number).runs.push(run);
+    if (
+      run.event === 'workflow_run' &&
+      run.run_attempt > (followUps.get(run.id)?.run_attempt ?? 0)
+    )
+      followUps.set(run.id, run);
     if (
       run.event === 'workflow_run' &&
       run.path.split('@')[0] ===
@@ -239,6 +247,28 @@ export function selectIssueAutomation(
   }
 
   for (const entry of byIssue.values()) {
+    entry.records.sort(
+      (a, b) =>
+        b.state.runId - a.state.runId ||
+        b.state.attempt - a.state.attempt ||
+        Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at),
+    );
+    // A follow-up run that is revising or reviewing has no issue number in
+    // its title either. The latest checkpoint places it while it names the
+    // same run and attempt and the run is still in progress.
+    const latest = entry.records[0]?.state;
+    const working =
+      latest &&
+      ['revising', 'reviewing'].includes(commonStages[latest.status]) &&
+      followUps.get(latest.runId);
+    if (
+      working &&
+      stateMatchesRun(latest, working) &&
+      working.status === 'in_progress' &&
+      working.conclusion !== 'skipped' &&
+      !entry.runs.includes(working)
+    )
+      entry.runs.push(working);
     const latestAttempts = new Map<number, Run>();
     for (const run of entry.runs) {
       const previous = latestAttempts.get(run.id);
@@ -246,12 +276,6 @@ export function selectIssueAutomation(
         latestAttempts.set(run.id, run);
     }
     const candidates = [...latestAttempts.values()].sort((a, b) => b.id - a.id);
-    entry.records.sort(
-      (a, b) =>
-        b.state.runId - a.state.runId ||
-        b.state.attempt - a.state.attempt ||
-        Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at),
-    );
     // Run IDs reflect trigger order, not when work actually started.
     const active = candidates
       .filter(
