@@ -58,9 +58,21 @@ function* specs(suite, titles = []) {
 const attachmentLimit = {
   count: 2,
   encoded: 256 * 1024,
-  value: 250,
-  total: 500,
+  value: 420,
+  total: 1000,
 };
+
+function smallFields(value, depth = 1) {
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, field]) => {
+      if (JSON.stringify(field).length <= 120) return [[key, field]];
+      if (!depth || !field || typeof field !== 'object' || Array.isArray(field))
+        return [];
+      const nested = smallFields(field, depth - 1);
+      return Object.keys(nested).length ? [[key, nested]] : [];
+    }),
+  );
+}
 
 function measurements(result) {
   const notes = [];
@@ -77,19 +89,29 @@ function measurements(result) {
       continue;
     }
     let value;
+    let parsed;
     try {
-      value = JSON.stringify(
-        JSON.parse(Buffer.from(body, 'base64').toString('utf8')),
-      );
+      parsed = JSON.parse(Buffer.from(body, 'base64').toString('utf8'));
+      value = JSON.stringify(parsed);
     } catch {
       notes.push(`측정 첨부 「${label}」: JSON 형식이 아니어서 생략`);
       continue;
     }
     value = plainText(value, 200_000);
+    // Preserve small fields even when a large geometry array precedes them.
+    const compact =
+      value.length > attachmentLimit.value &&
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed)
+        ? plainText(JSON.stringify(smallFields(parsed)), attachmentLimit.value)
+        : '';
     notes.push(
       `측정 첨부 「${label}」: ${
         value.length > attachmentLimit.value
-          ? `${value.slice(0, attachmentLimit.value)} …(${value.length}자 중 앞부분)`
+          ? compact && compact !== '{}'
+            ? `${compact} …(${value.length}자 중 작은 필드)`
+            : `${value.slice(0, attachmentLimit.value)} …(${value.length}자 중 앞부분)`
           : value
       }`,
     );
@@ -148,21 +170,58 @@ export function repairTargets(failures) {
   return failures.filter((failure) => !failure.flaky);
 }
 
-/** The text after `path:line`, bounded so CI annotations keep the attachments. */
+function shortenAssertion(text, limit) {
+  if (text.length <= limit) return text;
+  const values = text
+    .split('\n')
+    .filter((line) => /^\s*(?:Expected|Received)(?:\s+[^:]*)?:/.test(line));
+  const tail = values.join('\n').slice(0, Math.floor(limit / 2));
+  if (!tail) return text.slice(0, limit);
+  return `${text.slice(0, Math.max(0, limit - tail.length - 2)).trimEnd()}…\n${tail}`;
+}
+
+/** Format one assertion and its attachments within the CI feedback consumer limit. */
 export function failureText({ title, message, attachments = '', flaky }) {
   const text = `${title} — ${flaky ? `재시도에서 통과한 flaky 테스트입니다. 첫 실행 오류: ` : ''}${message}`;
   if (!attachments) return text.slice(0, 1150);
-  return `${text.slice(0, 1150 - attachments.length - 1)}\n${attachments}`;
+  const assertion = shortenAssertion(text, 750);
+  return `${assertion}\n${attachments.slice(0, 1749 - assertion.length)}`;
 }
 
 export function formatFailures(failures, limit = 4000) {
-  return failures
-    .map(
-      (failure) =>
-        `${failure.path ? `${failure.path}:${failure.line} ` : ''}${failureText(failure)}`,
-    )
-    .join('\n')
-    .slice(0, limit);
+  const lines = failures.map(
+    (failure) =>
+      `${failure.path ? `${failure.path}:${failure.line} ` : ''}${failureText(failure)}`,
+  );
+  if (lines.join('\n').length <= limit) return lines.join('\n');
+  const shown = lines.slice(0, 8);
+  const omitted = lines.length - shown.length;
+  const footer = omitted ? `\n… 실패 ${omitted}건 생략` : '';
+  let remaining = Math.max(0, limit - footer.length - shown.length + 1);
+  const allowances = [];
+  const shortestFirst = shown
+    .map((line, index) => ({ length: line.length, index }))
+    .sort((a, b) => a.length - b.length);
+  for (const [position, { length, index }] of shortestFirst.entries()) {
+    allowances[index] = Math.min(
+      length,
+      Math.floor(remaining / (shown.length - position)),
+    );
+    remaining -= allowances[index];
+  }
+  return (
+    shown
+      .map((line, index) => {
+        const perCase = allowances[index];
+        if (!perCase) return '';
+        if (line.length <= perCase) return line;
+        const attachment = line.indexOf('\n측정 첨부 ');
+        if (attachment < 0) return shortenAssertion(line, perCase);
+        const prefix = Math.min(attachment, Math.floor(perCase * 0.55));
+        return `${shortenAssertion(line.slice(0, attachment), prefix)}…${line.slice(attachment, attachment + perCase - prefix - 1)}`;
+      })
+      .join('\n') + footer
+  ).slice(0, limit);
 }
 
 // One sanitized line for the progress comment, matching the completion stage's CI summary.

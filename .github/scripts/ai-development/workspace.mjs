@@ -1,6 +1,7 @@
 import { format } from 'prettier';
 import formatterOptions from '../../../prettier.config.mjs';
 import { execFileSync } from 'node:child_process';
+import { posix } from 'node:path';
 
 const maxFormatPasses = 4;
 const maxBuffer = 8 * 1024 * 1024;
@@ -344,12 +345,47 @@ export function issueSourceContext(body, { files, read }) {
     }
   }
   const excerpts = [];
+  const fixturePaths = new Set();
   for (const [path, line] of [...selected].slice(0, 6)) {
     try {
-      const excerpt = outputPage(read(path), Math.max(1, line - 6), 20).slice(
+      const content = read(path);
+      if (path.startsWith('e2e/') && path.endsWith('.spec.ts')) {
+        for (const [, specifier] of content.matchAll(
+          /\bfrom\s+['"](\.{1,2}\/[^'"\r\n]+)['"]/g,
+        )) {
+          const dependency = posix.join(posix.dirname(path), specifier);
+          const fixture = [dependency, `${dependency}.ts`].find(
+            (candidate) =>
+              candidate.startsWith('e2e/') &&
+              isInspectable(candidate) &&
+              files.get(candidate) === '100644',
+          );
+          if (fixture && !selected.has(fixture)) fixturePaths.add(fixture);
+        }
+      }
+      const excerpt = outputPage(content, Math.max(1, line - 6), 20).slice(
         0,
         1000,
       );
+      if (excerpt) excerpts.push({ path, excerpt });
+    } catch (error) {
+      if (!(error instanceof WorkspaceError)) throw error;
+    }
+  }
+  for (const path of [...fixturePaths].slice(
+    0,
+    Math.min(2, 6 - excerpts.length),
+  )) {
+    try {
+      const content = read(path);
+      const firstExport = content
+        .split('\n')
+        .findIndex((line) => /^export\s/.test(line));
+      const excerpt = outputPage(
+        content,
+        Math.max(1, firstExport + 1),
+        20,
+      ).slice(0, 1000);
       if (excerpt) excerpts.push({ path, excerpt });
     } catch (error) {
       if (!(error instanceof WorkspaceError)) throw error;

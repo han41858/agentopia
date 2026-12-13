@@ -425,3 +425,26 @@ test('issue implementation locations preload bounded, readable HEAD excerpts', (
   assert.match(excerpts[1].excerpt, /20: line 20/);
   assert.deepEqual(issueSourceContext('## 개요\n`src/value.ts`', work), []);
 });
+
+test('issue context includes tracked fixtures directly imported by selected UI specs', () => {
+  const contents = new Map([
+    [
+      'e2e/states.spec.ts',
+      "import { fixture } from './fixtures';\nimport { token } from '../.env';\n",
+    ],
+    ['e2e/fixtures.ts', 'export const fixture = {};'],
+    ['.env', 'SECRET=fixture'],
+  ]);
+  const excerpts = issueSourceContext(
+    '## 구현·테스트 위치\n`e2e/states.spec.ts`',
+    {
+      files: new Map([...contents.keys()].map((path) => [path, '100644'])),
+      read: (path) => contents.get(path),
+    },
+  );
+  assert.deepEqual(
+    excerpts.map(({ path }) => path),
+    ['e2e/states.spec.ts', 'e2e/fixtures.ts'],
+  );
+  assert.match(excerpts[1].excerpt, /export const fixture/);
+});

@@ -1,6 +1,9 @@
+from datetime import date
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
-from automation_report import gate_skipped, report_snapshot
+from automation_report import gate_skipped, period_runs, report_snapshot
 
 
 def run(identifier, issue, conclusion="success"):
@@ -9,6 +12,16 @@ def run(identifier, issue, conclusion="success"):
 
 
 class AutomationReportTest(unittest.TestCase):
+    @patch("automation_report.subprocess.run")
+    def test_kst_window_includes_both_dates(self, gh):
+        gh.return_value.stdout = ""
+        period_runs(date(2026, 12, 9), date(2026, 12, 13), kst=True)
+        query = parse_qs(urlsplit(gh.call_args.args[0][3]).query)
+        self.assertEqual(query["created"], ["2026-12-08T15:00:00Z..2026-12-13T14:59:59Z"])
+        period_runs(date(2026, 12, 9), date(2026, 12, 13))
+        query = parse_qs(urlsplit(gh.call_args.args[0][3]).query)
+        self.assertEqual(query["created"], ["2026-12-09..2026-12-13"])
+
     def test_localized_development_titles_and_sequence_gate(self):
         current = dict(run(10, 1), display_title="AI 자동 개발 · 이슈 #1")
         jobs = [{"steps": [
@@ -55,6 +68,9 @@ class AutomationReportTest(unittest.TestCase):
         self.assertEqual(report["issues"]["current_outcomes"], {
             "manual": 1, "needs_human": 1, "sequence_waiting": 1,
             "missing_journal": 1, "unclassified": 1,
+        })
+        self.assertEqual(report["issue_rows"][1], {
+            "issue": 2, "result": "needs_human", "reason_code": "read_budget",
         })
         self.assertEqual(report["current_blockers"][0]["reason_code"], "read_budget")
         self.assertEqual(report["lifetime_journal_events_for_cohort"], {"manual_resume": 2})

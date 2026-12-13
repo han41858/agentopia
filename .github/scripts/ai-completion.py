@@ -119,7 +119,9 @@ def format_ci_feedback(ci, jobs, read_annotations):
                 location = playwright_eval_location(job, item)
             if location:
                 path, line = location
-                diagnostics.append(f"{path[:250]}:{line} {item['message'][:1200]}")
+                # Preserve the Playwright producer's full diagnostic before applying the shared cap.
+                limit = 1750 if job.get("name") in CI_UI_JOBS else 1200
+                diagnostics.append(f"{path[:250]}:{line} {item['message'][:limit]}")
     feedback = "\n".join(diagnostics).replace("\x00", "")[:4000]
     if feedback:
         return feedback, None
