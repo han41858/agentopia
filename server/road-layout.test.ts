@@ -72,6 +72,28 @@ for (const defaultBranch of ['main', 'develop']) {
     const facilityPath = paths.find(({ pull }) => pull === 7);
     assert.equal(facilityPath?.from, 'feature');
     assert.equal(facilityPath?.d, 'M20 75 C20 85 20 85 20 95');
+
+    const compactArea = {
+      ...area,
+      querySelectorAll: (selector: string) =>
+        selector === '[data-road-pr]'
+          ? [marker(15, 79, { roadPr: '7' })]
+          : area.querySelectorAll(selector),
+    } as unknown as HTMLElement;
+    const compact = measureRoadLayout(compactArea, {
+      ...centers,
+      palaceRoad,
+      visible,
+      roads,
+    });
+    assert.equal(
+      compact.paths.find(({ key }) => key === 'feature')?.d,
+      branchPath.d,
+    );
+    assert.equal(
+      compact.paths.find(({ pull }) => pull === 7)?.d,
+      'M20 75 C20 77 20 77 20 79',
+    );
   });
 }
 
