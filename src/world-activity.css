@@ -476,6 +476,21 @@
     --branch-plaza-gap: var(--branch-single-tier-plaza-gap, 1px);
   }
 }
+.kingdom-area:has(
+    > .branch-roads > .branch-road-tiers > .branch-road-row:only-child
+  ):not(:has(.branch-road-row > [data-road-role='road']:only-child))
+  > .kingdom-workshops {
+  /* The facility row's top margin sets the band below a fan of junctions. */
+  margin-top: var(--branch-single-tier-facility-gap, 5.5px);
+}
+@media (max-width: 640px) {
+  .kingdom-area:has(
+      > .branch-roads > .branch-road-tiers > .branch-road-row:only-child
+    ):not(:has(.branch-road-row > [data-road-role='road']:only-child))
+    > .kingdom-workshops {
+    margin-top: var(--branch-single-tier-facility-gap, 4.5px);
+  }
+}
 .kingdom-area:has(.kingdom-workshops > li:only-child)
   .branch-roads:has(.branch-plaza):has(
     .branch-road-row:only-child > [data-road-role='road']:only-child

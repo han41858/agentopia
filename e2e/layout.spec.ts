@@ -2657,6 +2657,9 @@ for (const width of [1280, 411, 390, 320]) {
                 --branch-default-tier-gap: 5px;
                 --branch-single-tier-plaza-gap: 2px;
               }
+              .kingdom-area {
+                --branch-single-tier-facility-gap: 7px;
+              }
             `,
           });
           const before = await measure();
@@ -3071,6 +3074,9 @@ for (const width of [1280, 411, 390, 320]) {
             .branch-roads {
               --branch-single-tier-plaza-gap: 2px;
             }
+            .kingdom-area {
+              --branch-single-tier-facility-gap: 7px;
+            }
           `,
         });
         const previous = await measure();
@@ -3083,12 +3089,12 @@ for (const width of [1280, 411, 390, 320]) {
           ),
           contentType: 'application/json',
         });
-        const [plazaGap, facilityGap] = current.gaps;
-        expect(plazaGap).toBeGreaterThan(0);
-        expect(plazaGap).toBeLessThan(previous.gaps[0]);
-        // The facility row's own top margin keeps the band below the fan.
-        expect(facilityGap).toBeGreaterThan(plazaGap);
-        expect(facilityGap).toBeCloseTo(previous.gaps[1], 1);
+        for (const [index, gap] of current.gaps.entries()) {
+          expect(gap).toBeGreaterThan(0);
+          expect(gap).toBeLessThan(previous.gaps[index]);
+        }
+        // The band below the fan stays the longer one, so the bend is visible.
+        expect(current.gaps[1]).toBeGreaterThan(current.gaps[0]);
         expect(current.sizes).toEqual(previous.sizes);
         expect(current.endpointErrors.length).toBeGreaterThan(0);
         for (const error of current.endpointErrors)
