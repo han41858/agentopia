@@ -466,16 +466,14 @@
 .branch-roads:has(.branch-plaza):has(.branch-road-row:only-child):where(
     .kingdom-area:has(> .kingdom-workshops > li) > *
   ) {
-  /* Keep a visible bend band between a fan of junctions and its facilities. */
+  /* The facility row's own top margin already sets the band below the fan. */
   --branch-plaza-gap: var(--branch-single-tier-plaza-gap, 1.5px);
-  --branch-facility-gap: var(--branch-single-tier-facility-gap, 2.5px);
 }
 @media (max-width: 640px) {
   .branch-roads:has(.branch-plaza):has(.branch-road-row:only-child):where(
       .kingdom-area:has(> .kingdom-workshops > li) > *
     ) {
     --branch-plaza-gap: var(--branch-single-tier-plaza-gap, 1px);
-    --branch-facility-gap: var(--branch-single-tier-facility-gap, 2px);
   }
 }
 .kingdom-area:has(.kingdom-workshops > li:only-child)

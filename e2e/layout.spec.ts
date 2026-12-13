@@ -2656,7 +2656,6 @@ for (const width of [1280, 411, 390, 320]) {
                 --branch-default-facility-gap: 11px;
                 --branch-default-tier-gap: 5px;
                 --branch-single-tier-plaza-gap: 2px;
-                --branch-single-tier-facility-gap: 3px;
               }
             `,
           });
@@ -2701,6 +2700,12 @@ for (const width of [1280, 411, 390, 320]) {
           expect(
             before.height - afterWithOriginalRoadSpacing.height,
           ).toBeCloseTo(expectedReduction, 0);
+          // The compressed road bands lower the wall as well; a straight
+          // single road already had no band to remove.
+          const roadReduction =
+            afterWithOriginalRoadSpacing.height - after.height;
+          if (await compact.count()) expect(roadReduction).toBeCloseTo(0, 1);
+          else expect(roadReduction).toBeGreaterThan(0);
         }
       });
     }
@@ -2952,6 +2957,143 @@ for (const width of [1280, 411, 390, 320]) {
         await expect(workshops).toHaveCount(0);
         await expect(roads.locator('.branch-road-row')).toHaveCount(0);
         await expect(roads).toHaveCSS('margin-bottom', '0px');
+      }
+    });
+
+    test('한 계층에서 갈라지는 도로는 굽은 구간을 남기며 짧아지고 양 끝이 이어진다', async ({
+      page,
+    }, testInfo) => {
+      const pulls = [
+        { number: 128, base: 'develop', head: 'topic', merged: false },
+        { number: 129, base: 'develop', head: 'alternate', merged: false },
+      ];
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+            (key) => params.has(key),
+          )
+        ) {
+          await route.fallback();
+          return;
+        }
+        const forges: PullQuest[] = pulls.map(({ number }) => ({
+          number,
+          title: `한 계층 분기 PR ${number}`,
+          url: `https://github.com/${alpha}/pull/${number}`,
+          draft: false,
+          stage: 'idle',
+          issues: [],
+          runs: [],
+        }));
+        await route.fulfill({
+          json: {
+            ...alphaReport,
+            quests: [],
+            forges,
+            branchInventory: {
+              defaultBranch: 'develop',
+              names: ['main', 'develop', ...pulls.map(({ head }) => head)],
+              partial: false,
+            },
+            branchPulls: pulls,
+          },
+        });
+      });
+
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const markers = kingdom.locator(
+        '[data-road-role="road"], .facility-marker',
+      );
+      const measure = () =>
+        kingdom.evaluate(async (node) => {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+          const rect = (selector: string) =>
+            node.querySelector(selector)!.getBoundingClientRect();
+          const plaza = rect('.branch-plaza');
+          const row = rect('.branch-road-row');
+          const facilities = rect('.kingdom-workshops');
+          const targets = [
+            rect('[data-road-role="plaza"]'),
+            ...[
+              ...node.querySelectorAll(
+                '.branch-junction, [data-road-role="road"], .facility-marker',
+              ),
+            ].map((element) => element.getBoundingClientRect()),
+          ];
+          const paths = [
+            ...node.querySelectorAll<SVGPathElement>('.branch-road-lines path'),
+          ];
+          // Distance from each path end to the nearest plaza, branch or facility box.
+          const endpointErrors = paths.flatMap((path) => {
+            const matrix = path.getScreenCTM()!;
+            return [0, path.getTotalLength()].map((distance) => {
+              const point = path
+                .getPointAtLength(distance)
+                .matrixTransform(matrix);
+              return Math.min(
+                ...targets.map((box) =>
+                  Math.max(
+                    box.left - point.x,
+                    point.x - box.right,
+                    box.top - point.y,
+                    point.y - box.bottom,
+                    0,
+                  ),
+                ),
+              );
+            });
+          });
+          return {
+            gaps: [row.top - plaza.bottom, facilities.top - row.bottom],
+            endpointErrors,
+            sizes: targets.map(({ width, height }) => [width, height]),
+          };
+        });
+
+      for (const mode of ['world', 'simple']) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        else {
+          await page.reload();
+          await settled(page);
+        }
+        await expect(kingdom.locator('.branch-road-row')).toHaveCount(1);
+        await expect(kingdom.locator('.facility-marker')).toHaveCount(2);
+        await expect(
+          kingdom.locator('.branch-road-lines path').first(),
+        ).toBeAttached();
+        const current = await measure();
+        const baseline = await page.addStyleTag({
+          content: `
+            .branch-roads {
+              --branch-single-tier-plaza-gap: 2px;
+            }
+          `,
+        });
+        const previous = await measure();
+        await baseline.evaluate((node) => node.parentNode?.removeChild(node));
+        await testInfo.attach(`single-tier-fork-${width}-${mode}`, {
+          body: JSON.stringify(
+            { viewportWidth: width, current, previous },
+            null,
+            2,
+          ),
+          contentType: 'application/json',
+        });
+        const [plazaGap, facilityGap] = current.gaps;
+        expect(plazaGap).toBeGreaterThan(0);
+        expect(plazaGap).toBeLessThan(previous.gaps[0]);
+        // The facility row's own top margin keeps the band below the fan.
+        expect(facilityGap).toBeGreaterThan(plazaGap);
+        expect(facilityGap).toBeCloseTo(previous.gaps[1], 1);
+        expect(current.sizes).toEqual(previous.sizes);
+        expect(current.endpointErrors.length).toBeGreaterThan(0);
+        for (const error of current.endpointErrors)
+          expect(error).toBeLessThan(1);
+        expect(overlappingPairs(await boxes(markers))).toEqual([]);
       }
     });
 
