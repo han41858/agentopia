@@ -1462,6 +1462,9 @@ test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정
   await page.goto(`/?${params}`);
   await settled(page);
   expect(await takeReads()).toBeGreaterThan(0);
+  // 글꼴 적용 등으로 크기가 바뀌면 범례 여백 계산이 다음 프레임에 한 번 더
+  // 측정합니다. 첫 로드의 측정이 멎은 뒤를 기준으로 삼습니다.
+  await expect.poll(takeReads).toBe(0);
 
   const refresh = async () => {
     const response = page.waitForResponse(
