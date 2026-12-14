@@ -384,6 +384,45 @@
   flex-shrink: 0;
   color: #b7c5d2;
 }
+.repository-history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 9px 4px;
+  font-size: 12px;
+}
+.repository-history-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.repository-history-row label {
+  flex: 1;
+  min-width: 0;
+}
+.repository-history-forget {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #b7c5d2;
+  cursor: pointer;
+}
+.repository-history-forget:hover,
+.repository-history-forget:focus-visible {
+  background: rgb(255 255 255 / 10%);
+  color: #fff;
+}
+.repository-options + .repository-options,
+.repository-options + p {
+  margin-top: 9px;
+}
 .repository-options label[data-change] small {
   color: #f0d58a;
 }
