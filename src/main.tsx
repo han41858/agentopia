@@ -19,7 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Plus,
+  ListChecks,
   RefreshCw,
   Ticket,
 } from 'lucide-react';
@@ -306,18 +306,31 @@ function App() {
     setSelectedQuest(undefined);
   }, []);
 
-  function removeRegion(region: Region) {
-    saveRepositories(repositories.filter(({ slug }) => slug !== region.slug));
+  function changeRepositories(added: Repository[], removed: string[]) {
+    const dropped = new Set(removed);
+    // Kept kingdoms stay in place and new ones follow them.
+    const kept = repositories.filter(({ slug }) => !dropped.has(slug));
+    const present = new Set(kept.map(({ slug }) => slug));
+    saveRepositories([
+      ...kept,
+      ...added.filter(({ slug }) => !present.has(slug)),
+    ]);
+    if (!dropped.size) return;
     setInspections((current) =>
-      current.filter(({ entry }) => entry.region.slug !== region.slug),
+      current.filter(({ entry }) => !dropped.has(entry.region.slug)),
     );
     setSnapshots((current) => {
       const remaining = { ...current };
-      delete remaining[region.slug];
+      for (const slug of dropped) delete remaining[slug];
       return remaining;
     });
-    setSelected(undefined);
-    setSelectedQuest(undefined);
+    if (selected && dropped.has(selected.slug)) setSelected(undefined);
+    if (selectedQuest && dropped.has(selectedQuest.region.slug))
+      setSelectedQuest(undefined);
+  }
+
+  function removeRegion(region: Region) {
+    changeRepositories([], [region.slug]);
   }
 
   const placementCache = useRef(
@@ -466,13 +479,13 @@ function App() {
               <ModeSwitch />
               <button
                 className="connect add-repository-button"
-                aria-label="저장소 추가"
-                title="저장소 추가"
+                aria-label="저장소 관리"
+                title="저장소 관리"
                 onClick={(event) =>
                   openSettings('repository', event.currentTarget)
                 }
               >
-                <Plus size={19} aria-hidden="true" />
+                <ListChecks size={19} aria-hidden="true" />
               </button>
               <button
                 className="connect ticket-button"
@@ -649,7 +662,7 @@ function App() {
           <RepositoryDialog
             token={token}
             regions={worldRegions}
-            added={(repos) => saveRepositories([...repositories, ...repos])}
+            save={changeRepositories}
             select={select}
             close={() => setShowAdd(false)}
           />

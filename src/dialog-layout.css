@@ -384,7 +384,17 @@
   flex-shrink: 0;
   color: #b7c5d2;
 }
-.repository-add-selected,
+.repository-options label[data-change] small {
+  color: #f0d58a;
+}
+.repository-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.repository-actions,
 .repository-error {
   margin-top: 9px;
 }

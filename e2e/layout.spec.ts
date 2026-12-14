@@ -1173,7 +1173,7 @@ for (const width of [1280, 390, 320]) {
           await bookmark.tap();
         }
 
-        const addRepository = page.getByRole('button', { name: '저장소 추가' });
+        const addRepository = page.getByRole('button', { name: '저장소 관리' });
         if (mobile) await addRepository.tap();
         else await addRepository.click();
         const dialog = page.getByRole('dialog');
@@ -4132,7 +4132,7 @@ for (const width of [1280, 411, 390, 320]) {
             '상단 도구 접기',
             '새로 고침',
             '간단 모드',
-            '저장소 추가',
+            '저장소 관리',
             'GitHub 연결',
             '왕국 순서 조정',
           ].entries()) {
@@ -4337,7 +4337,7 @@ for (const width of [1280, 411, 390, 320]) {
         for (const name of [
           '새로 고침',
           '간단 모드',
-          '저장소 추가',
+          '저장소 관리',
           'GitHub 연결',
         ]) {
           await page.keyboard.press('Tab');
@@ -4350,7 +4350,7 @@ for (const width of [1280, 411, 390, 320]) {
         await expect(open).toBeFocused();
         await expect(refresh).toBeHidden();
 
-        for (const name of ['저장소 추가', 'GitHub 연결']) {
+        for (const name of ['저장소 관리', 'GitHub 연결']) {
           await open.tap();
           await controls.getByRole('button', { name, exact: true }).tap();
           const dialog = page.getByRole('dialog');
@@ -4407,7 +4407,7 @@ for (const width of [1280, 411, 390, 320]) {
         const row = await boxes(buttons);
         for (const [index, name] of [
           '간단 모드',
-          '저장소 추가',
+          '저장소 관리',
           'GitHub 연결',
           '왕국 순서 조정',
           '새로 고침',
