@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { inspect } from 'node:util';
 import { formatChanges } from './workspace.mjs';
 import { config } from './config.mjs';
-import { createModels } from './models.mjs';
+import { createModels, truncatedEditPaths } from './models.mjs';
 
 for (const agent of ['codex', 'claude']) {
   for (const budget of ['per turn', 'total']) {
@@ -1236,3 +1236,14 @@ for (const agent of ['codex', 'claude']) {
     assert.equal(checks, 1);
   });
 }
+
+test('lists the files a truncated development result named', () => {
+  const text =
+    '{"status":"completed","edits":[{"path":"src/a.ts","before":"x"},{"path":"src/a.ts"},{"path":"/etc/passwd"},{"path":"docs/../secret.md"},{"path":"README.md","bef';
+  for (const output of [
+    [{ type: 'text', text }],
+    [{ type: 'message', content: [{ type: 'output_text', text }] }],
+  ])
+    assert.deepEqual(truncatedEditPaths(output), ['src/a.ts', 'README.md']);
+  assert.deepEqual(truncatedEditPaths(undefined), []);
+});
