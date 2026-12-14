@@ -676,6 +676,24 @@ async function main() {
               : ''),
         });
       }
+      if (
+        request.mode === 'development' &&
+        kind === 'output' &&
+        recovery.pending === 'development' &&
+        !state.reviewInProgress
+      ) {
+        // The shorter-edit retries are used up, so another run of the same
+        // request cannot fit either. Hand over instead of asking for a re-run.
+        delete recovery.pending;
+        const paths = error.truncatedPaths ?? [];
+        throw new LimitReached(
+          `개발 변경안이 출력 한도를 넘어 더 짧은 편집으로 다시 작성해도 한 번의 응답에 담기지 않았습니다. 같은 이슈를 다시 실행해도 같은 지점에서 멈추므로, 독립적으로 머지할 수 있는 단위로 이슈를 나누거나 직접 개발하세요.${
+            paths.length
+              ? ` 잘린 변경안이 다루던 파일: ${paths.join(', ')}`
+              : ''
+          }`,
+        );
+      }
       // No publication is attempted by the model client.
       error.eventType ??= 'model_error';
       state.modelRetryRequired = true;

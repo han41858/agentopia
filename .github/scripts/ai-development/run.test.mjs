@@ -318,6 +318,16 @@ function registerRecoveryCase(group, testCase) {
           return Response.json({
             status: 'incomplete',
             incomplete_details: { reason: 'max_output_tokens' },
+            output: [
+              {
+                content: [
+                  {
+                    type: 'output_text',
+                    text: '{"status":"completed","edits":[{"path":"src/main.tsx","before":"a","after":"b"},{"path":"../secret","before":"a"},{"path":"e2e/settings.spec.ts","bef',
+                  },
+                ],
+              },
+            ],
           });
 
         if (scenario === 'development-human') {
@@ -903,11 +913,19 @@ function registerRecoveryCase(group, testCase) {
       return;
     }
     if (scenario === 'output-exhausted') {
-      await assert.rejects(import(runner + '?exhausted'));
+      // A change that does not fit is handed over instead of failing the run.
+      await import(runner + '?exhausted');
+      assert.equal(saved().status, 'needs_human');
       assert.equal(saved().recovery.modelRecoveries, 2);
+      assert.equal(saved().recovery.pending, undefined);
       assert.equal(developmentCalls, 3);
       assert.equal(commits, 0);
-      assert.equal(eventTypes().at(-1), 'model_error');
+      assert.equal(eventTypes().at(-1), 'limit_reached');
+      assert.match(saved().reason, /이슈를 나누거나 직접 개발/);
+      assert.match(
+        saved().reason,
+        /다루던 파일: src\/main\.tsx, e2e\/settings\.spec\.ts$/,
+      );
       return;
     }
     if (scenario === 'publisher-auth') {
