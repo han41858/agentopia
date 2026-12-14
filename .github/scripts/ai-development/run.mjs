@@ -1266,6 +1266,7 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
 제목에는 GitMoji와 한국어로 쓴 영역·요약을 넣으세요. 검사를 실행했다고 주장하지 마세요.`,
                 inspect: work.inspect,
                 missingUiSpec: work.missingUiSpec,
+                provideUiSpec: (paths) => work.provideUiSpec(paths, issue.body),
                 prepareChanges: (edits) =>
                   formatChanges(resolveEdits(edits, work), work),
                 checkChanges: (changes) =>
@@ -1485,6 +1486,8 @@ UI에 영향을 주는 변경은 현재 HEAD의 관련 e2e/*.spec.ts를 직접 �
 중요한 문제마다 위치·영향·근거·수정 방향을 기록하세요. 파일을 편집하지 마세요. 검사를 실행했다고 주장하지 마세요.`,
           inspect: reviewedWork.inspect,
           missingUiSpec: reviewedWork.missingUiSpec,
+          provideUiSpec: (paths) =>
+            reviewedWork.provideUiSpec(paths, issue.body),
         });
         delete state.reviewInProgress;
         delete recovery.pending;

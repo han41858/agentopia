@@ -186,6 +186,34 @@ test('updates existing UI specs without granting access to fixtures or configura
   }
 });
 
+test('serves the spec page the issue names or the changed source appears in', () => {
+  const named = gitSnapshot('HEAD', 'HEAD');
+  const paths = ['server/palace-health.ts'];
+  const fromIssue = named.provideUiSpec(
+    paths,
+    '테스트: `e2e/states.spec.ts:40`, `e2e/missing.spec.ts`',
+  );
+  assert.equal(fromIssue.path, 'e2e/states.spec.ts');
+  assert.match(fromIssue.page, /^30: /);
+  assert.equal(named.missingUiSpec(paths), '');
+  // One page is enough; a second request has nothing to add.
+  assert.equal(named.provideUiSpec(paths, ''), null);
+
+  const searched = gitSnapshot('HEAD', 'HEAD');
+  const fromSource = searched.provideUiSpec(paths);
+  assert.equal(fromSource.path, 'e2e/kingdom.spec.ts');
+  assert.match(fromSource.page, /branchWorkflows/);
+  assert.equal(searched.missingUiSpec(paths), '');
+
+  const unrelated = gitSnapshot('HEAD', 'HEAD');
+  assert.equal(unrelated.provideUiSpec(['docs/development.md']), null);
+  assert.match(unrelated.missingUiSpec(paths), /e2e\//);
+  // An edited spec still has to be read on request.
+  const edited = [...paths, 'e2e/kingdom.spec.ts'];
+  assert.equal(unrelated.provideUiSpec(edited), null);
+  assert.equal(unrelated.missingUiSpec(edited), 'e2e/kingdom.spec.ts');
+});
+
 test('UI checks require an actual spec page independently in development and review', () => {
   const work = gitSnapshot('HEAD', 'HEAD');
   const review = gitSnapshot('HEAD', 'HEAD');

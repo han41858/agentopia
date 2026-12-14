@@ -447,6 +447,57 @@ export function snapshot(base, head) {
       }
       return '';
     },
+    // A fallback for a result that still has no spec read after the reminder:
+    // serves the spec page that most likely covers the change. It only covers
+    // the case where no spec was edited; edited specs must be read on request.
+    provideUiSpec(paths, issueBody = '') {
+      const changed =
+        paths ??
+        git('diff', '--name-only', '--no-renames', '-z', base, head).split(
+          '\0',
+        );
+      if (readUiSpecs.size || changed.some((path) => uiSpecPath.test(path)))
+        return null;
+      const specs = [...files.keys()]
+        .filter((path) => uiSpecPath.test(path) && files.get(path) === '100644')
+        .sort();
+      const serve = (path, line) => {
+        const page = outputPage(read(path), Math.max(1, line - 10), 120);
+        if (!/^\d+: [^\n]*\S/m.test(page)) return null;
+        readUiSpecs.add(path);
+        return { path, line, page };
+      };
+      // The issue names the test to check.
+      for (const [, path, line] of String(issueBody).matchAll(
+        /`(e2e\/[\w.-]+\.spec\.ts)(?::(\d+))?`/g,
+      )) {
+        const served = specs.includes(path) && serve(path, Number(line ?? 1));
+        if (served) return served;
+      }
+      // Otherwise look for what the changed sources export or show.
+      const terms = new Set();
+      for (const path of changed) {
+        if (!/^(?:src|server|api)\/.+\.tsx?$/.test(path)) continue;
+        if (files.get(path) !== '100644') continue;
+        const source = read(path);
+        for (const [, name] of source.matchAll(
+          /^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Za-z_$][\w$]{3,})/gm,
+        ))
+          terms.add(name);
+        for (const [, , text] of source.matchAll(
+          /(['"`])([^'"`\n]*[가-힣]{2,}[^'"`\n]*)\1/g,
+        ))
+          if (text.length <= 40 && !text.includes('${')) terms.add(text);
+        if (terms.size > 200) break;
+      }
+      for (const term of terms)
+        for (const path of specs) {
+          const [hit] = findLines(read(path), term, 1);
+          const served = hit && serve(path, Number.parseInt(hit, 10));
+          if (served) return served;
+        }
+      return null;
+    },
     inspect(name, input) {
       if (name === 'read_diff') return outputPage(diff(), input.line, 120);
       if (name === 'read_file' || name === 'find_in_file') {

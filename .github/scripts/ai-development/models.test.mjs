@@ -827,6 +827,87 @@ for (const [agent, mode] of [
     assert.match(result.summary, /e2e\/kingdom\.spec\.ts/);
     assert.equal(calls, 2);
   });
+
+  for (const found of [true, false]) {
+    test(`${agent} gets the spec page from the harness after ignoring the reminder (found: ${found})`, async () => {
+      let calls = 0;
+      let served = false;
+      const provided = [];
+      const models = createModels({
+        keys: { [agent]: 'mock' },
+        modelNames: { [agent]: 'mock' },
+        log: () => {},
+        request: async (_, options) => {
+          calls++;
+          const body = JSON.parse(options.body);
+          if (calls === 3) {
+            const last = (body.input ?? body.messages).at(-1).content;
+            assert.match(
+              typeof last === 'string' ? last : JSON.stringify(last),
+              /12: await expect\(palace\)/,
+            );
+            assert.equal(
+              agent === 'codex' ? body.tool_choice : body.tool_choice.type,
+              'none',
+            );
+          }
+          const text = JSON.stringify(
+            mode === 'review'
+              ? { status: 'pass', summary: '검토 완료', findings: [] }
+              : {
+                  status: 'completed',
+                  summary: '판정 수정',
+                  title: '🐛 왕궁: 판정 수정',
+                  edits: [
+                    { path: 'server/health.ts', before: 'a', after: 'b' },
+                  ],
+                },
+          );
+          return Response.json(
+            agent === 'codex'
+              ? {
+                  status: 'completed',
+                  output: [
+                    {
+                      type: 'message',
+                      content: [{ type: 'output_text', text }],
+                    },
+                  ],
+                }
+              : { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+          );
+        },
+      });
+      const result = await models.run({
+        agent,
+        mode,
+        instructions: 'Check',
+        context: 'Test',
+        missingUiSpec: () => (served ? '' : '변경 동작에 해당하는 테스트'),
+        provideUiSpec: (paths) => {
+          provided.push(paths);
+          if (!found) return null;
+          served = true;
+          return {
+            path: 'e2e/kingdom.spec.ts',
+            line: 12,
+            page: '12: await expect(palace).toBeVisible();',
+          };
+        },
+      });
+      assert.deepEqual(provided, [
+        mode === 'review' ? undefined : ['server/health.ts'],
+      ]);
+      if (found) {
+        assert.equal(result.status, mode === 'review' ? 'pass' : 'completed');
+        assert.equal(calls, 3);
+      } else {
+        assert.equal(result.status, 'needs_human');
+        assert.match(result.summary, /자동으로 제공할 관련 테스트 구간을 찾지/);
+        assert.equal(calls, 2);
+      }
+    });
+  }
 }
 
 for (const outcome of [
