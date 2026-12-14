@@ -44,8 +44,8 @@ test.describe('저장소 설정', () => {
     await expect(
       page.getByRole('dialog', { name: '왕국 순서 조정' }),
     ).toHaveCount(0);
-    await page.getByRole('button', { name: '저장소 추가' }).click();
-    const dialog = page.getByRole('dialog', { name: '저장소 추가' });
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
@@ -61,25 +61,38 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
   });
 
-  test('계정 이름으로 목록을 열어 골라서 추가한다', async ({ page }) => {
-    await openWorld(page);
-    await page.getByRole('button', { name: '저장소 추가' }).click();
-    const dialog = page.getByRole('dialog', { name: '저장소 추가' });
+  async function openAccountList(page: Page) {
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(owner);
     await dialog.getByRole('button', { name: '목록 보기' }).click();
+    return {
+      dialog,
+      options: dialog.getByRole('group', { name: '저장소 선택' }),
+      save: dialog.getByRole('button', { name: '저장', exact: true }),
+      summary: dialog.getByRole('status'),
+    };
+  }
 
-    // 이미 있는 저장소는 다시 고를 수 없습니다.
-    const options = dialog.getByRole('group', { name: '저장소 선택' });
-    await expect(options.getByLabel(alpha)).toBeDisabled();
+  test('계정 이름으로 목록을 열어 골라서 추가한다', async ({ page }) => {
+    await openWorld(page);
+    const { dialog, options, save, summary } = await openAccountList(page);
+
+    // 이미 있는 저장소는 선택된 상태로 보이고, 바꾸기 전에는 저장할 수 없습니다.
+    await expect(options.getByLabel(alpha)).toBeChecked();
+    await expect(options.getByLabel(alpha)).toBeEnabled();
     await expect(options.getByText('추가됨')).toHaveCount(1);
-    const addSelected = dialog.getByRole('button', {
-      name: '선택한 저장소 추가',
-    });
-    await expect(addSelected).toBeDisabled();
+    await expect(summary).toHaveText('변경 없음');
+    await expect(save).toBeDisabled();
 
     await options.getByLabel(added).check();
     await options.getByLabel(noPlaza).check();
-    await addSelected.click();
+    await expect(options.getByText('추가 예정')).toHaveCount(2);
+    await expect(summary).toHaveText('추가 2개 · 제거 0개');
+    // 저장하기 전에는 지도와 주소가 그대로입니다.
+    await expect(page.getByRole('region', { name: 'added' })).toHaveCount(0);
+    expect(savedRepositories(page)).toEqual([alpha]);
+    await save.click();
 
     await expect(dialog).toBeHidden();
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
@@ -89,10 +102,168 @@ test.describe('저장소 설정', () => {
       .toEqual([alpha, added, noPlaza]);
   });
 
+  test('체크를 해제하고 저장하면 왕국을 제거하고 추가와 함께 반영한다', async ({
+    page,
+  }) => {
+    const github = await openWorld(page, [alpha, noPlaza]);
+    const { dialog, options, save, summary } = await openAccountList(page);
+
+    await options.getByLabel(alpha).uncheck();
+    await options.getByLabel(added).check();
+    await expect(options.getByText('제거 예정')).toHaveCount(1);
+    await expect(summary).toHaveText('추가 1개 · 제거 1개');
+    await expect(page.getByRole('region', { name: 'alpha' })).toBeVisible();
+    expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
+    await save.click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('region', { name: 'alpha' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
+    // 유지한 왕국은 제자리에 두고 새 왕국은 뒤에 붙입니다.
+    await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, added]);
+    // 제거는 접근 확인 요청을 보내지 않습니다.
+    expect(github.count('repository', alpha)).toBe(0);
+    expect(github.count('repository', added)).toBe(1);
+
+    await page.reload();
+    await settled(page);
+    await expect(page.getByRole('region', { name: 'alpha' })).toHaveCount(0);
+    expect(savedRepositories(page)).toEqual([noPlaza, added]);
+  });
+
+  test('되돌린 선택은 변경으로 세지 않고, 닫으면 미저장 변경을 버린다', async ({
+    page,
+  }) => {
+    const github = await openWorld(page, [alpha, noPlaza]);
+    const { dialog, options, save, summary } = await openAccountList(page);
+
+    await options.getByLabel(alpha).uncheck();
+    await options.getByLabel(added).check();
+    await options.getByLabel(alpha).check();
+    await options.getByLabel(added).uncheck();
+    await expect(summary).toHaveText('변경 없음');
+    await expect(save).toBeDisabled();
+    await expect(options.getByText('추가됨')).toHaveCount(2);
+
+    await options.getByLabel(noPlaza).uncheck();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('region', { name: 'noplaza' })).toBeVisible();
+    expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
+    expect(github.count('repository')).toBe(0);
+
+    // 다시 열면 지도 구성 그대로 시작합니다.
+    const reopened = await openAccountList(page);
+    await expect(reopened.options.getByLabel(noPlaza)).toBeChecked();
+    await expect(reopened.save).toBeDisabled();
+  });
+
+  test('검색어를 바꾸거나 다시 조회해도 선택을 잃지 않고 보이지 않는 왕국은 유지한다', async ({
+    page,
+  }) => {
+    // 계정 목록에 없는 왕국(empty)은 어떤 조작으로도 제거되지 않아야 합니다.
+    await openWorld(page, [empty, alpha]);
+    const { dialog, options, save, summary } = await openAccountList(page);
+    await expect(options.getByLabel(empty)).toHaveCount(0);
+
+    await options.getByLabel(alpha).uncheck();
+    await options.getByLabel(added).check();
+    const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+    await input.fill('another');
+    await expect(options).toBeHidden();
+    // 목록이 사라져도 변경 예정 개수와 저장 단추는 남습니다.
+    await expect(summary).toHaveText('추가 1개 · 제거 1개');
+    await expect(save).toBeEnabled();
+
+    await input.fill(owner);
+    await dialog.getByRole('button', { name: '목록 보기' }).click();
+    await expect(options.getByLabel(alpha)).not.toBeChecked();
+    await expect(options.getByLabel(added)).toBeChecked();
+    await save.click();
+
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => savedRepositories(page)).toEqual([empty, added]);
+  });
+
+  test('모두 제거한 빈 구성은 새로고침 뒤에도 유지한다', async ({ page }) => {
+    await openWorld(page);
+    const { dialog, options, save } = await openAccountList(page);
+    await options.getByLabel(alpha).uncheck();
+    await save.click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('region', { name: 'alpha' })).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.getAll('repo')).toEqual(['']);
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'alpha' })).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.getAll('repo')).toEqual(['']);
+  });
+
+  test('접근 확인에 실패한 추가는 사유를 알리고 나머지 변경만 반영한다', async ({
+    page,
+  }) => {
+    await openWorld(page, [alpha, noPlaza]);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('repo') !== added || !params.has('repository'))
+        return route.fallback();
+      return route.fulfill({
+        status: 404,
+        json: { error: '저장소에 접근할 수 없습니다.' },
+      });
+    });
+    const { dialog, options, save, summary } = await openAccountList(page);
+    await options.getByLabel(noPlaza).uncheck();
+    await options.getByLabel(added).check();
+    await save.click();
+
+    await expect(dialog.getByRole('alert')).toContainText(
+      `${added} · 저장소에 접근할 수 없습니다.`,
+    );
+    // 실패한 추가는 제거로 처리하지 않고 다시 시도할 수 있게 선택으로 남깁니다.
+    await expect(page.getByRole('region', { name: 'added' })).toHaveCount(0);
+    await expect.poll(() => savedRepositories(page)).toEqual([alpha]);
+    await expect(options.getByLabel(added)).toBeChecked();
+    await expect(options.getByLabel(noPlaza)).not.toBeChecked();
+    await expect(summary).toHaveText('추가 1개 · 제거 0개');
+  });
+
+  test('키보드로 선택을 바꾸고 저장한다', async ({ page }) => {
+    await openWorld(page);
+    const { dialog, options, save } = await openAccountList(page);
+    await options.getByLabel(added).focus();
+    await page.keyboard.press('Space');
+    await expect(options.getByLabel(added)).toBeChecked();
+    await save.focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
+  });
+
+  test('미저장 선택이 있을 때 직접 입력으로 추가해도 선택을 유지한다', async ({
+    page,
+  }) => {
+    await openWorld(page, [alpha, noPlaza]);
+    const { dialog, options, save, summary } = await openAccountList(page);
+    await options.getByLabel(noPlaza).uncheck();
+    const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+    await input.fill(added);
+    await dialog.getByRole('button', { name: '추가', exact: true }).click();
+
+    // 직접 입력은 바로 추가하고, 저장을 기다리는 체크 변경은 그대로 둡니다.
+    await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(summary).toHaveText('추가 0개 · 제거 1개');
+    expect(savedRepositories(page)).toEqual([alpha, noPlaza, added]);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
+  });
+
   test('이미 있는 저장소를 입력하면 그 왕궁 창을 연다', async ({ page }) => {
     const github = await openWorld(page);
-    await page.getByRole('button', { name: '저장소 추가' }).click();
-    const dialog = page.getByRole('dialog', { name: '저장소 추가' });
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog
       .getByLabel('GitHub 계정 또는 저장소')
       .fill(`https://github.com/${alpha}`);
@@ -105,8 +276,8 @@ test.describe('저장소 설정', () => {
 
   test('잘못된 입력은 요청 없이 안내한다', async ({ page }) => {
     const github = await openWorld(page);
-    await page.getByRole('button', { name: '저장소 추가' }).click();
-    const dialog = page.getByRole('dialog', { name: '저장소 추가' });
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill('a/b/c');
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
@@ -175,7 +346,7 @@ test.describe('GitHub 토큰', () => {
     await connect.getByRole('button', { name: '토큰 연결' }).click();
 
     // 연결 뒤에는 바로 저장소를 고를 수 있게 추가 창이 열립니다.
-    const add = page.getByRole('dialog', { name: '저장소 추가' });
+    const add = page.getByRole('dialog', { name: '저장소 관리' });
     await expect(add).toBeVisible();
     await add.getByRole('button', { name: '닫기' }).click();
     const status = page.getByRole('button', { name: '토큰 접근 확인됨' });
@@ -244,7 +415,7 @@ test.describe('GitHub 토큰', () => {
       const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
       await connect.getByLabel('GitHub 토큰').fill(token);
       await connect.getByRole('button', { name: '토큰 연결' }).click();
-      const add = page.getByRole('dialog', { name: '저장소 추가' });
+      const add = page.getByRole('dialog', { name: '저장소 관리' });
       await add.getByLabel('GitHub 계정 또는 저장소').fill(added);
       await add.getByRole('button', { name: '추가', exact: true }).click();
       await expect(add).toBeHidden();
@@ -328,14 +499,14 @@ test.describe('모바일 팝업의 모의 키보드', () => {
 
   for (const scenario of [
     {
-      title: '저장소 추가',
+      title: '저장소 관리',
       label: 'GitHub 계정 또는 저장소',
       value: owner,
       action: '목록 보기',
       offsetTop: 0,
     },
     {
-      title: '저장소 추가',
+      title: '저장소 관리',
       label: 'GitHub 계정 또는 저장소',
       value: added,
       action: '추가',
@@ -435,7 +606,7 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       } else {
         await expect(dialog).toBeHidden();
         await expect(
-          page.getByRole('dialog', { name: '저장소 추가' }),
+          page.getByRole('dialog', { name: '저장소 관리' }),
         ).toBeVisible();
       }
     });
@@ -1004,7 +1175,7 @@ test('공유 주소를 우선하고 기본 주소에서만 레거시 구성을 �
   await page.getByRole('button', { name: 'GitHub 연결', exact: true }).click();
   await connect.getByLabel('GitHub 토큰').fill(replacement);
   await connect.getByRole('button', { name: '토큰 연결' }).click();
-  await expect(page.getByRole('dialog', { name: '저장소 추가' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '저장소 관리' })).toBeVisible();
   expect(page.url()).toBe(sharedUrl);
 
   await page.goto('/');
@@ -1054,8 +1225,8 @@ test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에�
   await order.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
   await order.getByRole('button', { name: '저장', exact: true }).click();
 
-  await page.getByRole('button', { name: '저장소 추가' }).click();
-  const add = page.getByRole('dialog', { name: '저장소 추가' });
+  await page.getByRole('button', { name: '저장소 관리' }).click();
+  const add = page.getByRole('dialog', { name: '저장소 관리' });
   await add.getByLabel('GitHub 계정 또는 저장소').fill(added);
   await add.getByRole('button', { name: '추가', exact: true }).click();
   await expect

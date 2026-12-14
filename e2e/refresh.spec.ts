@@ -578,7 +578,7 @@ test.describe('갱신 요청 수', () => {
     page,
   }) => {
     const github = await openWorld(page, [alpha], 'simple');
-    await page.getByRole('button', { name: '저장소 추가' }).click();
+    await page.getByRole('button', { name: '저장소 관리' }).click();
     const dialog = page.getByRole('dialog');
     const input = dialog.locator('input').first();
     await input.press('r');

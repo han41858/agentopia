@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { KeyRound, Plus } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import { repositoryInput, repositoryOwner } from '../server/model.ts';
 import type { Region, Repository, RepositoryPage } from '../server/model.ts';
 import { getTokenStatus } from './settings.ts';
@@ -76,24 +76,32 @@ export function TokenDialog({
 export function RepositoryDialog({
   token,
   regions,
-  added,
+  save,
   select,
   close,
 }: {
   token: string;
   regions: Region[];
-  added: (repos: Repository[]) => void;
+  save: (added: Repository[], removed: string[]) => void;
   select: (region: Region) => void;
   close: () => void;
 }) {
   const [value, setValue] = useState('');
   const [page, setPage] = useState<RepositoryPage>();
-  const [checked, setChecked] = useState<Set<string>>(new Set());
+  // Only checkboxes the user set against the map: true adds, false removes.
+  const [changes, setChanges] = useState<Map<string, boolean>>(new Map());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const controller = useRef<AbortController>(null);
   const owner = repositoryOwner(value);
   const existing = new Set(regions.map(({ slug }) => slug));
+  const additions = [...changes].filter(
+    ([slug, selected]) => selected && !existing.has(slug),
+  );
+  const removals = [...changes].filter(
+    ([slug, selected]) => !selected && existing.has(slug),
+  );
+  const changed = additions.length + removals.length > 0;
   useEffect(() => () => controller.current?.abort(), []);
 
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
@@ -134,7 +142,6 @@ export function RepositoryDialog({
         for (const repo of result.repositories) repos.set(repo.slug, repo);
         return { ...result, repositories: [...repos.values()] };
       });
-      if (!cursor) setChecked(new Set());
     });
   }
 
@@ -151,6 +158,11 @@ export function RepositoryDialog({
     }
     const match = regions.find((region) => region.slug === slug);
     if (match) {
+      // Opening the palace would discard the unsaved checkbox changes.
+      if (changed) {
+        setError(`${slug} · 이미 월드맵에 있는 저장소입니다.`);
+        return;
+      }
       select(match);
       close();
       return;
@@ -159,35 +171,63 @@ export function RepositoryDialog({
       const repo = await verify(slug, signal);
       if (signal.aborted) return;
       const duplicate = regions.find((region) => region.slug === repo.slug);
-      if (duplicate) select(duplicate);
-      else added([repo]);
-      close();
-    });
-  }
-
-  function addChecked() {
-    void run(async (signal) => {
-      const verified = new Map<string, Repository>();
-      const errors: string[] = [];
-      for (const slug of checked) {
-        if (existing.has(slug) || signal.aborted) continue;
-        try {
-          const repo = await verify(slug, signal);
-          if (!existing.has(repo.slug)) verified.set(repo.slug, repo);
-        } catch (cause) {
-          if (!signal.aborted)
-            errors.push(`${slug} · ${(cause as Error).message}`);
-        }
+      if (duplicate && !changed) {
+        select(duplicate);
+        close();
+        return;
       }
-      if (signal.aborted) return;
-      if (verified.size) added([...verified.values()]);
-      if (errors.length) setError(errors.join('\n'));
+      if (duplicate) {
+        setError(`${repo.slug} · 이미 월드맵에 있는 저장소입니다.`);
+        return;
+      }
+      save([repo], []);
+      // Keep the dialog open while checkbox changes still wait for 저장.
+      if (changed) setValue('');
       else close();
     });
   }
 
+  function toggle(slug: string, selected: boolean) {
+    setChanges((items) => {
+      const next = new Map(items);
+      if (selected === existing.has(slug)) next.delete(slug);
+      else next.set(slug, selected);
+      return next;
+    });
+  }
+
+  function saveChanges() {
+    void run(async (signal) => {
+      const verified = new Map<string, Repository>();
+      const failed = new Map<string, boolean>();
+      const errors: string[] = [];
+      for (const [slug] of additions) {
+        if (signal.aborted) return;
+        try {
+          const repo = await verify(slug, signal);
+          if (!existing.has(repo.slug)) verified.set(repo.slug, repo);
+        } catch (cause) {
+          if (signal.aborted) return;
+          // A failed check is not a removal: the item stays selected to retry.
+          failed.set(slug, true);
+          errors.push(`${slug} · ${(cause as Error).message}`);
+        }
+      }
+      if (signal.aborted) return;
+      const removed = removals.map(([slug]) => slug);
+      if (verified.size || removed.length)
+        save([...verified.values()], removed);
+      if (!errors.length) {
+        close();
+        return;
+      }
+      setChanges(failed);
+      setError(errors.join('\n'));
+    });
+  }
+
   return (
-    <Dialog title="저장소 추가" className="repository-dialog" close={close}>
+    <Dialog title="저장소 관리" className="repository-dialog" close={close}>
       <form className="token-form" onSubmit={submit} aria-busy={pending}>
         <input
           id="github-repository"
@@ -201,7 +241,6 @@ export function RepositoryDialog({
           onChange={(event) => {
             setValue(event.target.value);
             setPage(undefined);
-            setChecked(new Set());
             setError('');
           }}
           required
@@ -210,65 +249,82 @@ export function RepositoryDialog({
           {owner ? '목록 보기' : '추가'}
         </button>
       </form>
-      {page && (
-        <>
-          {page.repositories.length ? (
-            <fieldset
-              className="repository-options"
-              disabled={pending}
-              aria-label="저장소 선택"
-            >
-              {page.repositories.map((repo) => (
-                <label key={repo.slug}>
+      {page &&
+        (page.repositories.length ? (
+          <fieldset
+            className="repository-options"
+            disabled={pending}
+            aria-label="저장소 선택"
+          >
+            {page.repositories.map((repo) => {
+              const included = existing.has(repo.slug);
+              const selected = changes.get(repo.slug) ?? included;
+              const note =
+                selected !== included
+                  ? selected
+                    ? '추가 예정'
+                    : '제거 예정'
+                  : included
+                    ? '추가됨'
+                    : repo.private
+                      ? '비공개'
+                      : '';
+              return (
+                <label
+                  key={repo.slug}
+                  data-change={
+                    selected === included
+                      ? undefined
+                      : selected
+                        ? 'add'
+                        : 'remove'
+                  }
+                >
                   <input
                     type="checkbox"
-                    disabled={existing.has(repo.slug)}
-                    checked={existing.has(repo.slug) || checked.has(repo.slug)}
-                    onChange={(event) => {
-                      const selected = event.target.checked;
-                      setChecked((items) => {
-                        const next = new Set(items);
-                        if (selected) next.add(repo.slug);
-                        else next.delete(repo.slug);
-                        return next;
-                      });
-                    }}
+                    checked={selected}
+                    onChange={(event) =>
+                      toggle(repo.slug, event.target.checked)
+                    }
                   />
                   <span>{repo.slug}</span>
-                  {(existing.has(repo.slug) || repo.private) && (
-                    <small>
-                      {existing.has(repo.slug) ? '추가됨' : '비공개'}
-                    </small>
-                  )}
+                  {note && <small>{note}</small>}
                 </label>
-              ))}
-            </fieldset>
-          ) : (
-            <p>
-              {page.next
-                ? '이 페이지에 표시할 저장소가 없습니다.'
-                : '조회 가능한 저장소가 없습니다.'}
-            </p>
-          )}
-          {page.next && owner && (
-            <button
-              className="text-button"
-              disabled={pending}
-              onClick={() => void browse(owner, page.next)}
-            >
-              더 보기
-            </button>
-          )}
+              );
+            })}
+          </fieldset>
+        ) : (
+          <p>
+            {page.next
+              ? '이 페이지에 표시할 저장소가 없습니다.'
+              : '조회 가능한 저장소가 없습니다.'}
+          </p>
+        ))}
+      {page?.next && owner && (
+        <button
+          className="text-button"
+          disabled={pending}
+          onClick={() => void browse(owner, page.next)}
+        >
+          더 보기
+        </button>
+      )}
+      {(page || changed) && (
+        <div className="repository-actions">
+          <span role="status">
+            {changed
+              ? `추가 ${additions.length}개 · 제거 ${removals.length}개`
+              : '변경 없음'}
+          </span>
           <button
-            className="primary repository-add-selected"
-            disabled={
-              pending || ![...checked].some((slug) => !existing.has(slug))
-            }
-            onClick={addChecked}
+            className="primary"
+            type="button"
+            disabled={pending || !changed}
+            onClick={saveChanges}
           >
-            <Plus size={16} aria-hidden="true" /> 선택한 저장소 추가
+            저장
           </button>
-        </>
+        </div>
       )}
       {error && (
         <p className="fetch-error repository-error" role="alert">
