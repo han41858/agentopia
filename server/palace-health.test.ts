@@ -111,7 +111,6 @@ test('any workflow on the branch counts, whatever starts it', () => {
     'push',
     'repository_dispatch',
     'workflow_run',
-    'issues',
     'schedule',
     'workflow_dispatch',
   ];
@@ -123,6 +122,74 @@ test('any workflow on the branch counts, whatever starts it', () => {
     assert.deepEqual(
       branchWorkflows([failedDeploy, run(3, { path: deploy, event })]),
       [],
+    );
+  }
+});
+
+test('runs that belong to an issue do not crack the palace', () => {
+  const resumed = run(2, {
+    name: 'AI 자동 개발',
+    display_title: 'AI 자동 개발 · 이슈 #476',
+    event: 'workflow_dispatch',
+    conclusion: 'failure',
+  });
+  assert.deepEqual(failedWorkflows([resumed]), []);
+  assert.deepEqual(branchWorkflows([resumed]), []);
+  for (const event of ['issues', 'issue_comment']) {
+    assert.deepEqual(
+      failedWorkflows([run(2, { event, conclusion: 'failure' })]),
+      [],
+    );
+  }
+});
+
+test('runs that belong to an issue neither override nor clear a failure', () => {
+  const failed = run(1, { conclusion: 'failure' });
+  assert.deepEqual(
+    failedWorkflows([
+      failed,
+      run(2, {
+        event: 'workflow_dispatch',
+        display_title: 'AI 자동 개발 · 이슈 #3',
+      }),
+      run(3, { event: 'issues' }),
+      run(4, { event: 'issue_comment' }),
+    ]),
+    [ci],
+  );
+  // A later issue failure does not hide an earlier success either.
+  assert.deepEqual(
+    failedWorkflows([
+      run(1),
+      run(2, { event: 'issues', conclusion: 'failure' }),
+    ]),
+    [],
+  );
+});
+
+test('push runs and runs without an issue mark still count', () => {
+  assert.deepEqual(
+    failedWorkflows([
+      run(1, { display_title: 'Fix 이슈 #3', conclusion: 'failure' }),
+    ]),
+    [ci],
+  );
+  const events = [
+    'workflow_dispatch',
+    'repository_dispatch',
+    'workflow_run',
+    'schedule',
+  ];
+  for (const event of events) {
+    assert.deepEqual(
+      failedWorkflows([
+        run(1, {
+          event,
+          display_title: 'Production release',
+          conclusion: 'failure',
+        }),
+      ]),
+      [ci],
     );
   }
 });
