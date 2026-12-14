@@ -467,14 +467,18 @@ export function snapshot(base, head) {
         readUiSpecs.add(path);
         return { path, line, page };
       };
-      // The issue names the test to check.
+      // A line the issue gives points at the test itself. A bare path only
+      // narrows the search: its first page may hold nothing but imports.
+      const named = [];
       for (const [, path, line] of String(issueBody).matchAll(
         /`(e2e\/[\w.-]+\.spec\.ts)(?::(\d+))?`/g,
       )) {
-        const served = specs.includes(path) && serve(path, Number(line ?? 1));
+        if (!specs.includes(path)) continue;
+        const served = line && serve(path, Number(line));
         if (served) return served;
+        if (!named.includes(path)) named.push(path);
       }
-      // Otherwise look for what the changed sources export or show.
+      // Look for what the changed sources export or show.
       const terms = new Set();
       for (const path of changed) {
         if (!/^(?:src|server|api)\/.+\.tsx?$/.test(path)) continue;
@@ -490,8 +494,12 @@ export function snapshot(base, head) {
           if (text.length <= 40 && !text.includes('${')) terms.add(text);
         if (terms.size > 200) break;
       }
-      for (const term of terms)
-        for (const path of specs) {
+      const ordered = [
+        ...named,
+        ...specs.filter((path) => !named.includes(path)),
+      ];
+      for (const path of ordered)
+        for (const term of terms) {
           const [hit] = findLines(read(path), term, 1);
           const served = hit && serve(path, Number.parseInt(hit, 10));
           if (served) return served;

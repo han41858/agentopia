@@ -199,6 +199,22 @@ test('serves the spec page the issue names or the changed source appears in', ()
   // One page is enough; a second request has nothing to add.
   assert.equal(named.provideUiSpec(paths, ''), null);
 
+  // A bare path narrows the search instead of serving its import lines.
+  const bare = gitSnapshot('HEAD', 'HEAD');
+  const fromPath = bare.provideUiSpec(paths, '테스트: `e2e/kingdom.spec.ts`');
+  assert.equal(fromPath.path, 'e2e/kingdom.spec.ts');
+  assert.ok(fromPath.line > 100);
+  assert.match(fromPath.page, /branchWorkflows/);
+  const unmatched = gitSnapshot('HEAD', 'HEAD');
+  assert.equal(
+    unmatched.provideUiSpec(
+      ['docs/development.md'],
+      '테스트: `e2e/kingdom.spec.ts`',
+    ),
+    null,
+  );
+  assert.match(unmatched.missingUiSpec(paths), /e2e\//);
+
   const searched = gitSnapshot('HEAD', 'HEAD');
   const fromSource = searched.provideUiSpec(paths);
   assert.equal(fromSource.path, 'e2e/kingdom.spec.ts');
