@@ -4433,3 +4433,54 @@ for (const width of [1280, 411, 390, 320]) {
     }
   });
 }
+
+test.describe('월드 모드의 초원 배경', () => {
+  for (const [width, scale] of [
+    [1280, 1],
+    [390, 0.8],
+    [320, 0.65],
+  ] as const) {
+    test(`${width}px에서 격자 없이 지도 축척을 따르는 초원을 그린다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openWorld(page, [alpha], 'world');
+      const world = page.locator('.world');
+      const background = await world.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return {
+          color: style.backgroundColor,
+          image: style.backgroundImage,
+          size: style.backgroundSize,
+        };
+      });
+      expect(background.color).toBe('rgb(33, 62, 44)');
+      expect(background.image).not.toContain('linear-gradient');
+      expect(background.image.match(/url\(/g)).toHaveLength(2);
+      expect(background.image).toContain('radial-gradient');
+      const sizes = [...background.size.matchAll(/([\d.]+)px ([\d.]+)px/g)].map(
+        (match) => [Number(match[1]), Number(match[2])],
+      );
+      expect(sizes).toHaveLength(2);
+      for (const [index, [tileWidth, tileHeight]] of [
+        [420, 360],
+        [520, 440],
+      ].entries()) {
+        expect(sizes[index][0]).toBeCloseTo(tileWidth * scale, 1);
+        expect(sizes[index][1]).toBeCloseTo(tileHeight * scale, 1);
+      }
+      // 무늬는 배경 이미지뿐이므로 지도 요소를 가리거나 입력을 가로채지 않습니다.
+      await expect(world.locator('[class*="meadow"]')).toHaveCount(0);
+      const facility = page.getByRole('button', { name: /PR #11/ });
+      await facility.click();
+      await expect(page.getByRole('dialog', { name: 'PR #11' })).toBeVisible();
+    });
+  }
+
+  test('간단 모드의 바탕은 무늬 없는 단색으로 유지한다', async ({ page }) => {
+    await openWorld(page, [alpha], 'simple');
+    const world = page.locator('.world');
+    await expect(world).toHaveCSS('background-color', 'rgb(24, 35, 44)');
+    await expect(world).toHaveCSS('background-image', 'none');
+  });
+});
