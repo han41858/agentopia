@@ -485,6 +485,29 @@ test('shows the checked source around the first failing location', () => {
     failureSource('server/model.ts:1 실패', [], work),
     'server/model.ts:1\n1: const head = 1;\n2: export {};\n3: ',
   );
+  // A long test keeps the failing line and drops the farthest rows instead.
+  const long = [
+    "test('긴 테스트', async () => {",
+    ...Array.from(
+      { length: 38 },
+      (_, index) => `  // ${index} ${'x'.repeat(150)}`,
+    ),
+    '  await expect(crack).toBeVisible();',
+    '});',
+  ].join('\n');
+  const kept = failureSource(
+    'e2e/kingdom.spec.ts:40 긴 테스트',
+    [{ path: 'e2e/kingdom.spec.ts', text: long }],
+    work,
+  );
+  assert.match(
+    kept,
+    /\n40:   await expect\(crack\)\.toBeVisible\(\);\n41: \}\);/,
+  );
+  assert.match(kept, /\n39:   \/\/ 37 /);
+  assert.doesNotMatch(kept, /\n1: test\(/);
+  assert.ok(kept.length <= 3000 + 'e2e/kingdom.spec.ts:40\n'.length);
+
   for (const unusable of [
     'Playwright 실행 — 오류',
     'e2e/kingdom.spec.ts:900 줄이 없는 위치',

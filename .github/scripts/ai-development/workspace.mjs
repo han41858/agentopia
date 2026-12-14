@@ -427,11 +427,31 @@ export function failureSource(diagnostic, changes, { files, read }) {
       start = index;
       break;
     }
-  const page = outputPage(text, start, line - start + 11)
-    .split('\n')
-    .filter((row) => !row.startsWith('다음 줄:'))
-    .join('\n')
-    .slice(0, 3000);
+  // Keep the failing line, then spend what is left on the nearest rows.
+  const end = Math.min(lines.length, line + 10);
+  const row = (index) => `${index}: ${lines[index - 1].slice(0, 1500)}`;
+  const rows = [row(line)];
+  let size = rows[0].length;
+  let above = line - 1;
+  let below = line + 1;
+  const take = (index, add) => {
+    const next = row(index);
+    if (size + next.length + 1 > 3000) return false;
+    size += next.length + 1;
+    add(next);
+    return true;
+  };
+  while (above >= start || below <= end) {
+    if (above >= start) {
+      if (take(above, (next) => rows.unshift(next))) above--;
+      else above = start - 1;
+    }
+    if (below <= end) {
+      if (take(below, (next) => rows.push(next))) below++;
+      else below = end + 1;
+    }
+  }
+  const page = rows.join('\n');
   return page ? `${path}:${line}\n${page}` : '';
 }
 
