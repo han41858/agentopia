@@ -86,3 +86,20 @@ export function forgetHistory(slug?: string) {
 export function forgetPrivateHistory() {
   return changeHistory((items) => items.filter((repo) => !repo.private));
 }
+
+/**
+ * Protects the remembered entries that a later report showed to be private.
+ * It never adds an entry, so a deleted one stays deleted.
+ */
+export function protectHistory(slugs: string[]) {
+  const found = new Set(slugs);
+  const exposed = readHistory().some(
+    (repo) => found.has(repo.slug) && !repo.private,
+  );
+  if (!exposed) return;
+  changeHistory((items) =>
+    items.map((repo) =>
+      found.has(repo.slug) ? { slug: repo.slug, private: true } : repo,
+    ),
+  );
+}

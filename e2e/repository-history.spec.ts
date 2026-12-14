@@ -23,6 +23,19 @@ async function storedHistory(page: Page) {
   return stored.items.map(({ slug }) => slug);
 }
 
+async function storedItems(page: Page) {
+  const saved = await page.evaluate(
+    (key) => localStorage.getItem(key),
+    historyKey,
+  );
+  return (JSON.parse(saved ?? '{"items":[]}') as { items: Item[] }).items;
+}
+
+function classify(params: URLSearchParams) {
+  const other = ['owner', 'heritage', 'summary', 'activity', 'repository'];
+  return other.some((name) => params.has(name)) ? 'other' : 'report';
+}
+
 /** 탭의 첫 로드 전에만 이력을 넣어, 새로 고침 뒤에는 앱이 저장한 값을 씁니다. */
 async function seedHistory(page: Page, value: Item[] | string) {
   await page.addInitScript(
@@ -325,6 +338,67 @@ test.describe('최근 사용한 저장소', () => {
     const history = await storedHistory(page);
     expect(history).not.toContain(added);
     expect(history).toContain(alpha);
+  });
+
+  test('갱신에서 비공개 전환을 확인하면 남은 이력만 보호하고 지운 이력은 되살리지 않는다', async ({
+    page,
+  }) => {
+    let isPrivate = false;
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const repo = params.get('repo');
+      if (classify(params) !== 'report' || (repo !== alpha && repo !== noPlaza))
+        return route.fallback();
+      return route.fulfill({
+        json: {
+          ...emptyReport,
+          branchInventory: {
+            defaultBranch: 'main',
+            names: ['main'],
+            partial: false,
+            private: isPrivate,
+          },
+        },
+      });
+    });
+    await page.addInitScript((value) => {
+      if (localStorage.getItem('agentopia.github-settings')) return;
+      localStorage.setItem(
+        'agentopia.github-settings',
+        JSON.stringify({ version: 2, token: value, repositories: [] }),
+      );
+    }, token);
+    const params = new URLSearchParams([
+      ['repo', alpha],
+      ['repo', noPlaza],
+    ]);
+    await page.goto(`/?${params}`);
+    await settled(page);
+    await expect
+      .poll(() => storedItems(page))
+      .toEqual(
+        expect.arrayContaining([
+          { slug: alpha, private: false },
+          { slug: noPlaza, private: false },
+        ]),
+      );
+
+    const { dialog } = await openDialog(page);
+    await dialog.getByRole('button', { name: `${noPlaza} 이력 삭제` }).click();
+    await dialog.getByRole('button', { name: '닫기' }).click();
+    isPrivate = true;
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await expect
+      .poll(() => storedItems(page))
+      .toEqual([{ slug: alpha, private: true }]);
+
+    await page.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+    await page
+      .getByRole('dialog', { name: 'GitHub 연결' })
+      .getByRole('button', { name: '현재 토큰 연결 해제' })
+      .click();
+    await expect.poll(() => storedItems(page)).toEqual([]);
   });
 
   test('이력 형식이 잘못됐거나 저장에 실패해도 검색과 직접 추가는 동작한다', async ({

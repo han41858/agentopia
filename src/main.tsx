@@ -38,7 +38,7 @@ import type { RoadPlacement } from './branch-road-map.tsx';
 import { reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
 import { getTokenStatus, storeToken } from './settings.ts';
-import { recordHistory } from './repository-history.ts';
+import { protectHistory, recordHistory } from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
 import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
@@ -250,23 +250,27 @@ function App() {
   }, [repositories, restoreSettings, token]);
 
   // Record each kingdom once per page load, when its first report confirms
-  // access. A later refresh must not bring back an entry the user deleted.
+  // access. A later refresh must not bring back an entry the user deleted,
+  // but it still protects an entry whose repository became private.
   const recordedHistory = useRef(new Set<string>());
   useEffect(() => {
-    const used = repositories.flatMap((repo) => {
+    const used: Repository[] = [];
+    const hidden: string[] = [];
+    for (const repo of repositories) {
       const report = snapshots[repo.slug]?.report;
-      if (!report || recordedHistory.current.has(repo.slug)) return [];
-      recordedHistory.current.add(repo.slug);
-      return [
-        {
-          slug: repo.slug,
-          // Without a token only public repositories can be read.
-          private:
-            repo.private || (report.branchInventory?.private ?? Boolean(token)),
-        },
-      ];
-    });
+      if (!report) continue;
+      // Without a token only public repositories can be read.
+      const isPrivate =
+        repo.private || (report.branchInventory?.private ?? Boolean(token));
+      if (!recordedHistory.current.has(repo.slug)) {
+        recordedHistory.current.add(repo.slug);
+        used.push({ slug: repo.slug, private: isPrivate });
+      } else if (repo.private || report.branchInventory?.private) {
+        hidden.push(repo.slug);
+      }
+    }
     if (used.length) recordHistory(used);
+    if (hidden.length) protectHistory(hidden);
   }, [repositories, snapshots, token]);
 
   function saveRepositories(next: Repository[]) {
