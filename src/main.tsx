@@ -38,6 +38,7 @@ import type { RoadPlacement } from './branch-road-map.tsx';
 import { reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
 import { getTokenStatus, storeToken } from './settings.ts';
+import { recordHistory } from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
 import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
@@ -248,6 +249,26 @@ function App() {
     return () => window.removeEventListener('popstate', restoreWorld);
   }, [repositories, restoreSettings, token]);
 
+  // Record each kingdom once per page load, when its first report confirms
+  // access. A later refresh must not bring back an entry the user deleted.
+  const recordedHistory = useRef(new Set<string>());
+  useEffect(() => {
+    const used = repositories.flatMap((repo) => {
+      const report = snapshots[repo.slug]?.report;
+      if (!report || recordedHistory.current.has(repo.slug)) return [];
+      recordedHistory.current.add(repo.slug);
+      return [
+        {
+          slug: repo.slug,
+          // Without a token only public repositories can be read.
+          private:
+            repo.private || (report.branchInventory?.private ?? Boolean(token)),
+        },
+      ];
+    });
+    if (used.length) recordHistory(used);
+  }, [repositories, snapshots, token]);
+
   function saveRepositories(next: Repository[]) {
     replaceWorld({ slugs: next.map(({ slug }) => slug), mode });
     setSettings({ token, repositories: next });
@@ -298,6 +319,7 @@ function App() {
       }
     }
     storeToken(value);
+    recordedHistory.current.clear();
     restoreSettings({ token: value, repositories: next });
   }
 
@@ -311,6 +333,11 @@ function App() {
     // Kept kingdoms stay in place and new ones follow them.
     const kept = repositories.filter(({ slug }) => !dropped.has(slug));
     const present = new Set(kept.map(({ slug }) => slug));
+    // An explicit add is recorded again even after its entry was deleted.
+    if (added.length) {
+      for (const { slug } of added) recordedHistory.current.add(slug);
+      recordHistory(added);
+    }
     saveRepositories([
       ...kept,
       ...added.filter(({ slug }) => !present.has(slug)),

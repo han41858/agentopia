@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { KeyRound } from 'lucide-react';
+import { KeyRound, X } from 'lucide-react';
 import { repositoryInput, repositoryOwner } from '../server/model.ts';
 import type { Region, Repository, RepositoryPage } from '../server/model.ts';
 import { getTokenStatus } from './settings.ts';
+import {
+  forgetHistory,
+  historyKey,
+  readHistory,
+} from './repository-history.ts';
 import { request } from './request.ts';
 import { Dialog } from './dialog.tsx';
 
@@ -99,6 +104,21 @@ export function RepositoryDialog({
   useEffect(() => {
     latestSave.current = save;
   }, [save]);
+  // Remembered repositories are listed from storage without a GitHub request.
+  const [history, setHistory] = useState(readHistory);
+  useEffect(() => {
+    function restoreHistory(event: StorageEvent) {
+      if (
+        event.storageArea === localStorage &&
+        (event.key === null || event.key === historyKey)
+      )
+        setHistory(readHistory());
+    }
+    window.addEventListener('storage', restoreHistory);
+    return () => window.removeEventListener('storage', restoreHistory);
+  }, []);
+  // Private entries are not shown without the authentication that read them.
+  const recent = history.filter((repo) => token || !repo.private);
   const owner = repositoryOwner(value);
   const existing = new Set(regions.map(({ slug }) => slug));
   const additions = [...changes].filter(
@@ -187,6 +207,7 @@ export function RepositoryDialog({
         return;
       }
       latestSave.current([repo], []);
+      setHistory(readHistory());
       // Keep the dialog open while checkbox changes still wait for 저장.
       if (changed) setValue('');
       else close();
@@ -223,6 +244,7 @@ export function RepositoryDialog({
       const removed = removals.map(([slug]) => slug);
       if (verified.size || removed.length)
         latestSave.current([...verified.values()], removed);
+      setHistory(readHistory());
       if (!errors.length) {
         close();
         return;
@@ -230,6 +252,39 @@ export function RepositoryDialog({
       setChanges(failed);
       setError(errors.join('\n'));
     });
+  }
+
+  // One row for a search result or a remembered repository. Both lists read
+  // the same pending changes, so a repository shows the same state in each.
+  function option(repo: Repository) {
+    const included = existing.has(repo.slug);
+    const selected = changes.get(repo.slug) ?? included;
+    const note =
+      selected !== included
+        ? selected
+          ? '추가 예정'
+          : '제거 예정'
+        : included
+          ? '추가됨'
+          : repo.private
+            ? '비공개'
+            : '';
+    return (
+      <label
+        key={repo.slug}
+        data-change={
+          selected === included ? undefined : selected ? 'add' : 'remove'
+        }
+      >
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={(event) => toggle(repo.slug, event.target.checked)}
+        />
+        <span>{repo.slug}</span>
+        {note && <small>{note}</small>}
+      </label>
+    );
   }
 
   return (
@@ -255,6 +310,41 @@ export function RepositoryDialog({
           {owner ? '목록 보기' : '추가'}
         </button>
       </form>
+      {recent.length > 0 && (
+        <>
+          <div className="repository-history-heading">
+            <span id="repository-history-title">최근 사용한 저장소</span>
+            <button
+              className="text-button"
+              type="button"
+              disabled={pending}
+              onClick={() => setHistory(forgetHistory())}
+            >
+              전체 삭제
+            </button>
+          </div>
+          <fieldset
+            className="repository-options"
+            disabled={pending}
+            aria-labelledby="repository-history-title"
+          >
+            {recent.map((repo) => (
+              <div key={repo.slug} className="repository-history-row">
+                {option(repo)}
+                <button
+                  className="repository-history-forget"
+                  type="button"
+                  aria-label={`${repo.slug} 이력 삭제`}
+                  title="이력 삭제"
+                  onClick={() => setHistory(forgetHistory(repo.slug))}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        </>
+      )}
       {page &&
         (page.repositories.length ? (
           <fieldset
@@ -262,42 +352,7 @@ export function RepositoryDialog({
             disabled={pending}
             aria-label="저장소 선택"
           >
-            {page.repositories.map((repo) => {
-              const included = existing.has(repo.slug);
-              const selected = changes.get(repo.slug) ?? included;
-              const note =
-                selected !== included
-                  ? selected
-                    ? '추가 예정'
-                    : '제거 예정'
-                  : included
-                    ? '추가됨'
-                    : repo.private
-                      ? '비공개'
-                      : '';
-              return (
-                <label
-                  key={repo.slug}
-                  data-change={
-                    selected === included
-                      ? undefined
-                      : selected
-                        ? 'add'
-                        : 'remove'
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    onChange={(event) =>
-                      toggle(repo.slug, event.target.checked)
-                    }
-                  />
-                  <span>{repo.slug}</span>
-                  {note && <small>{note}</small>}
-                </label>
-              );
-            })}
+            {page.repositories.map(option)}
           </fieldset>
         ) : (
           <p>
@@ -315,7 +370,7 @@ export function RepositoryDialog({
           더 보기
         </button>
       )}
-      {(page || changed) && (
+      {(page || changed || recent.length > 0) && (
         <div className="repository-actions">
           <span role="status">
             {changed

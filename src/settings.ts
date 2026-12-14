@@ -1,5 +1,6 @@
 import { repositorySlug } from '../server/model.ts';
 import type { Repository } from '../server/model.ts';
+import { forgetPrivateHistory } from './repository-history.ts';
 import type { Snapshot } from './snapshot.ts';
 
 export function getTokenStatus(
@@ -92,6 +93,8 @@ export function storeToken(token: string) {
   } catch {
     // Authentication can still change in the current tab.
   }
+  // Private history entries were only confirmed with the previous token.
+  forgetPrivateHistory();
 }
 
 export function readLegacyWorld(token: string) {
