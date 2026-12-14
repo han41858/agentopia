@@ -377,6 +377,19 @@ async function readClaudeStream(events, observe) {
   throw streamError('완료 이벤트 없이 스트림 종료');
 }
 
+// Paths named by a development result that was cut off, in the order written.
+export function truncatedEditPaths(output) {
+  const text = JSON.stringify(output ?? []);
+  const paths = new Set();
+  for (const [, path] of text.matchAll(
+    /\\"path\\"\s*:\s*\\"((?:src|server|api|docs|e2e)\/[\w./-]{1,200}|README\.md)\\"/g,
+  )) {
+    if (!path.split('/').includes('..')) paths.add(path);
+    if (paths.size === 8) break;
+  }
+  return [...paths];
+}
+
 export function createModels({
   keys,
   modelNames,
@@ -704,7 +717,14 @@ export function createModels({
             new ModelError(
               `${agents[agent].name} 응답이 출력 토큰 한도에 도달했습니다.`,
             ),
-            { outputLimitReached: true },
+            {
+              outputLimitReached: true,
+              // The truncated edits are discarded; only the files they named
+              // are kept, to show how large the change is.
+              truncatedPaths: truncatedEditPaths(
+                isCodex ? data.output : data.content,
+              ),
+            },
           );
         let text;
         const output = (isCodex ? data.output : data.content) ?? [];
