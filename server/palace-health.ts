@@ -13,17 +13,28 @@ export type BranchWorkflows = {
 
 const decisive = new Set(['success', 'failure']);
 
-// Every workflow that runs on the branch counts, whatever starts it: push CI,
-// deployments, issue automation, schedules. Runs that check a PR belong to
-// the PR and are left out.
+// Workflows that check or ship the branch count, whatever starts them: push
+// CI, deployments, schedules, manual runs. Runs that check a PR belong to the
+// PR, and runs that work on an issue belong to the issue, so both are left
+// out as if they did not exist.
 const pullEvents = new Set(['pull_request', 'pull_request_target']);
+const issueEvents = new Set(['issues', 'issue_comment']);
+const issueTitle = /이슈 #\d+/;
+
+// A push run is named after its commit message, so an issue mention there
+// does not make it an issue run.
+function belongsToIssue(run: Run): boolean {
+  if (issueEvents.has(run.event)) return true;
+  return run.event !== 'push' && issueTitle.test(run.display_title ?? '');
+}
 
 export function branchWorkflows(runs: readonly Run[]): BranchWorkflows[] {
   const branches = new Map<string, BranchWorkflows>();
   const settled = new Set<string>();
   const latestFirst = [...runs].sort((a, b) => b.id - a.id);
   for (const run of latestFirst) {
-    if (!run.head_branch || pullEvents.has(run.event)) continue;
+    if (!run.head_branch || pullEvents.has(run.event) || belongsToIssue(run))
+      continue;
     const workflow = run.path.split('@')[0];
     const key = JSON.stringify([run.head_branch, workflow]);
     if (settled.has(key)) continue;
