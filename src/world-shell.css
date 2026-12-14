@@ -58,14 +58,16 @@ svg {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   padding-bottom: var(--legend-clearance, 0px);
-  background-color: #152b22;
+  background-color: #213e2c;
+  /* Tile periods differ so the tufts and the colour patches do not repeat together. */
   background-image:
-    linear-gradient(#a9c79813 1px, transparent 1px),
-    linear-gradient(90deg, #a9c79813 1px, transparent 1px),
-    radial-gradient(ellipse at 51% 37%, #324f39, transparent 76%);
+    url('../assets/terrain/meadow-grass.svg'),
+    url('../assets/terrain/meadow-patches.svg'),
+    radial-gradient(ellipse at 51% 37%, #406546, transparent 76%);
+  /* Follow the map's small-screen zoom to keep the grass-to-facility ratio. */
   background-size:
-    36px 36px,
-    36px 36px,
+    calc(420px * var(--map-scale, 1)) calc(360px * var(--map-scale, 1)),
+    calc(520px * var(--map-scale, 1)) calc(440px * var(--map-scale, 1)),
     100% 100%;
 }
 
