@@ -309,9 +309,11 @@ function App() {
   function changeRepositories(added: Repository[], removed: string[]) {
     const dropped = new Set(removed);
     // Kept kingdoms stay in place and new ones follow them.
+    const kept = repositories.filter(({ slug }) => !dropped.has(slug));
+    const present = new Set(kept.map(({ slug }) => slug));
     saveRepositories([
-      ...repositories.filter(({ slug }) => !dropped.has(slug)),
-      ...added,
+      ...kept,
+      ...added.filter(({ slug }) => !present.has(slug)),
     ]);
     if (!dropped.size) return;
     setInspections((current) =>

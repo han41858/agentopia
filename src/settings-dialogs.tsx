@@ -93,6 +93,12 @@ export function RepositoryDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const controller = useRef<AbortController>(null);
+  // An access check can outlive a render, so apply its result to the map as it
+  // is then, not to the one captured when the check started.
+  const latestSave = useRef(save);
+  useEffect(() => {
+    latestSave.current = save;
+  }, [save]);
   const owner = repositoryOwner(value);
   const existing = new Set(regions.map(({ slug }) => slug));
   const additions = [...changes].filter(
@@ -180,7 +186,7 @@ export function RepositoryDialog({
         setError(`${repo.slug} · 이미 월드맵에 있는 저장소입니다.`);
         return;
       }
-      save([repo], []);
+      latestSave.current([repo], []);
       // Keep the dialog open while checkbox changes still wait for 저장.
       if (changed) setValue('');
       else close();
@@ -216,7 +222,7 @@ export function RepositoryDialog({
       if (signal.aborted) return;
       const removed = removals.map(([slug]) => slug);
       if (verified.size || removed.length)
-        save([...verified.values()], removed);
+        latestSave.current([...verified.values()], removed);
       if (!errors.length) {
         close();
         return;

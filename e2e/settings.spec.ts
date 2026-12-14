@@ -228,6 +228,47 @@ test.describe('저장소 설정', () => {
     await expect(summary).toHaveText('추가 1개 · 제거 0개');
   });
 
+  test('접근 확인 중 복원된 왕국 순서를 저장이 덮어쓰지 않는다', async ({
+    page,
+  }) => {
+    await openWorld(page, [alpha, noPlaza]);
+    // 구성원은 같고 순서만 다른 히스토리 항목을 만들고 원래 항목으로 돌아옵니다.
+    await page.evaluate(() => {
+      const next = new URL(location.href);
+      const slugs = next.searchParams.getAll('repo').reverse();
+      next.searchParams.delete('repo');
+      for (const slug of slugs) next.searchParams.append('repo', slug);
+      history.pushState(history.state, '', next);
+      history.back();
+    });
+    await expect.poll(() => savedRepositories(page)).toEqual([alpha, noPlaza]);
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('repo') !== added || !params.has('repository'))
+        return route.fallback();
+      await held;
+      return route.fallback();
+    });
+    const { dialog, options, save } = await openAccountList(page);
+    await options.getByLabel(added).check();
+    await save.click();
+    await expect(save).toBeDisabled();
+
+    await page.evaluate(() => history.forward());
+    await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
+    await expect(dialog).toBeVisible();
+    release();
+
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(() => savedRepositories(page))
+      .toEqual([noPlaza, alpha, added]);
+    await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
+  });
+
   test('키보드로 선택을 바꾸고 저장한다', async ({ page }) => {
     await openWorld(page);
     const { dialog, options, save } = await openAccountList(page);
