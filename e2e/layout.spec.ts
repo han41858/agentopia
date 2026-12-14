@@ -1941,6 +1941,8 @@ for (const width of [1280, 411, 390, 320]) {
           'aria-busy',
           'false',
         );
+        // 웹 글꼴이 늦게 적용되면 제목 너비와 성벽 높이가 측정 도중에 달라집니다.
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
       } else {
         await openWorld(page, [alpha, noPlaza]);
       }
