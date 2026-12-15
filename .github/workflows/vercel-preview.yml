@@ -2,6 +2,8 @@ name: Vercel 프리뷰 배포
 run-name: Vercel 프리뷰 배포
 
 on:
+  repository_dispatch:
+    types: [vercel.deployment.success]
   workflow_run:
     workflows: [Vercel 프리뷰 요청]
     types: [completed]
@@ -13,11 +15,15 @@ permissions:
   issues: read
   pull-requests: read
   statuses: write
+  deployments: write
 
 jobs:
   preview:
     name: 대상 PR 프리뷰 배포 요청
     if: >-
+      (github.event_name == 'repository_dispatch' &&
+       github.event.sender.login == 'vercel[bot]' &&
+       github.event.client_payload.environment == 'preview') ||
       (github.event_name == 'issues' && github.event.label.name == 'preview') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
@@ -38,5 +44,6 @@ jobs:
       - name: 대상 PR 커밋의 프리뷰 요청
         env:
           GH_TOKEN: ${{ github.token }}
+          AI_PREVIEW_HOST: ${{ vars.AI_PREVIEW_HOST }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: python3 .github/scripts/vercel-preview.py
