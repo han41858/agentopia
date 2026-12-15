@@ -27,6 +27,12 @@ import { CheckUnavailable, prepublish } from './prepublish-check.mjs';
 
 const repository = 'han41858/agentopia';
 const developerLabels = { codex: 'ai:develop', claude: 'ai:develop:claude' };
+
+function selectedDeveloper(labels) {
+  if (labels.includes(developerLabels.codex)) return 'codex';
+  if (labels.includes(developerLabels.claude)) return 'claude';
+}
+
 const names = { codex: 'Codex', claude: 'Claude' };
 let developer;
 let reviewer;
@@ -141,9 +147,7 @@ async function guard(identity, initialIssue) {
     (identity && fingerprint(issue.title, issue.body) !== identity) ||
     issue.pull_request ||
     issue.state !== 'open' ||
-    Object.values(developerLabels).filter((label) => labels.includes(label))
-      .length !== 1 ||
-    !labels.includes(developerLabels[developer])
+    selectedDeveloper(labels) !== developer
   ) {
     throw new Stop(
       '이슈 내용, 열린 상태, 개발 담당 라벨 및 ai:stop 라벨을 확인하세요.',
@@ -737,11 +741,14 @@ async function main() {
   let manualRepairStarted = false;
   try {
     const issue = await getIssue();
-    developer =
-      state.developer ??
-      (issue.labels.some(({ name }) => name === developerLabels.claude)
-        ? 'claude'
-        : 'codex');
+    const approved = selectedDeveloper(issue.labels.map(({ name }) => name));
+    if (
+      approved &&
+      env.GITHUB_EVENT_NAME === 'issues' &&
+      event.label.name !== developerLabels[approved]
+    )
+      return;
+    developer = state.developer ?? approved ?? 'codex';
     reviewer = developer === 'claude' ? 'codex' : 'claude';
     state.developer = developer;
     state.reviewer = reviewer;

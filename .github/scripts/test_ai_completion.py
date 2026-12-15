@@ -213,8 +213,11 @@ class CompletionTest(unittest.TestCase):
         with patch.object(completion, "repo", return_value=issue):
             self.assertTrue(completion.eligible(74, "claude"))
             self.assertFalse(completion.eligible(74, "codex"))
-            issue["labels"].append({"name": "ai:stop"})
+            issue["labels"].append({"name": "ai:develop"})
+            self.assertTrue(completion.eligible(74, "codex"))
             self.assertFalse(completion.eligible(74, "claude"))
+            issue["labels"].append({"name": "ai:stop"})
+            self.assertFalse(completion.eligible(74, "codex"))
 
     def test_close_authorization_uses_same_snapshot_as_fingerprint(self):
         opened = {"state": "open", "labels": [{"name": "ai:develop"}]}

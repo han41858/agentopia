@@ -9,10 +9,10 @@ import sys
 import time
 from urllib.parse import urlencode, quote
 
-from issue_journal import REPO, checkpoint, repo
+from issue_journal import DEVELOPMENT_LABELS, selected_development_label, REPO, checkpoint, repo
 
 SEQUENTIAL = "ai:sequential"
-DEVELOPERS = {"ai:develop", "ai:develop:claude"}
+DEVELOPERS = set(DEVELOPMENT_LABELS)
 REPOSITORY_URL = f"https://api.github.com/repos/{REPO}"
 MARKER = re.compile(r"<!-- agentopia-sequence:([A-Za-z0-9+/=]+) -->$")
 WRITE = {"admin", "maintain", "write"}
@@ -257,10 +257,10 @@ def reconcile(number, *, confirm=False, actor=None):
             save_sequence(number, comment, updated, "검증 완료", "모든 직접 서브 이슈의 리뷰·CI와 main 머지를 확인했습니다.")
             return "complete"
         child = target["number"]
-        selected = labels(target) & DEVELOPERS
-        if labels(target) & {"ai:stop", SEQUENTIAL} or len(selected) > 1:
+        selected = selected_development_label(labels(target))
+        if labels(target) & {"ai:stop", SEQUENTIAL}:
             raise Hold(f"서브 이슈 #{child}의 중단 또는 개발 승인 라벨을 확인하세요.")
-        if not selected or not authorized_label(child, next(iter(selected))):
+        if not selected or not authorized_label(child, selected):
             save_sequence(number, comment, updated, "승인 대기", f"서브 이슈 #{child}의 개발 승인을 기다립니다.")
             return "waiting"
         _, execution = checkpoint(child)
@@ -305,9 +305,9 @@ def gate(number, *, initial=False, sequence_parent=None):
         return False, parent_number
     for child in children:
         if child["number"] == number:
-            selected = labels(child) & DEVELOPERS
-            return (len(selected) == 1 and "ai:stop" not in labels(child)
-                    and authorized_label(number, next(iter(selected)))), parent_number
+            selected = selected_development_label(labels(child))
+            return (selected is not None and "ai:stop" not in labels(child)
+                    and authorized_label(number, selected)), parent_number
         if not verified_completion(child):
             break
     return False, parent_number
