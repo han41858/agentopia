@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { format } from 'prettier';
 import formatterOptions from '../../../prettier.config.mjs';
 import {
+  failureSource,
   formatChanges,
   issueSourceContext,
   resolveEdits,
@@ -447,4 +448,72 @@ test('issue context includes tracked fixtures directly imported by selected UI s
     ['e2e/states.spec.ts', 'e2e/fixtures.ts'],
   );
   assert.match(excerpts[1].excerpt, /export const fixture/);
+});
+
+test('shows the checked source around the first failing location', () => {
+  const spec = [
+    "import { test } from './test.ts';",
+    ...Array.from({ length: 60 }, (_, index) => `// filler ${index}`),
+    "test('왕궁에 균열을 겹친다', async ({ page }) => {",
+    '  await page.goto("/");',
+    '  await expect(crack).toBeVisible();',
+    '});',
+    "test('다음 테스트', async () => {});",
+  ].join('\n');
+  const work = {
+    files: new Map([
+      ['e2e/kingdom.spec.ts', '100644'],
+      ['server/model.ts', '100644'],
+    ]),
+    read: (path) =>
+      path === 'server/model.ts' ? 'const head = 1;\nexport {};\n' : 'HEAD',
+  };
+  const diagnostic =
+    'e2e/kingdom.spec.ts:64 왕궁 › 균열 — Error: expect(locator).toBeVisible()\nserver/model.ts:1 다른 실패';
+  // The candidate text is what the check ran, so it wins over the HEAD.
+  const shown = failureSource(
+    diagnostic,
+    [{ path: 'e2e/kingdom.spec.ts', text: spec }],
+    work,
+  );
+  assert.ok(shown.startsWith('e2e/kingdom.spec.ts:64\n62: test('));
+  assert.match(shown, /64:   await expect\(crack\)\.toBeVisible\(\);/);
+  assert.match(shown, /66: test\('다음 테스트'/);
+  assert.doesNotMatch(shown, /filler|다음 줄/);
+
+  assert.equal(
+    failureSource('server/model.ts:1 실패', [], work),
+    'server/model.ts:1\n1: const head = 1;\n2: export {};\n3: ',
+  );
+  // A long test keeps the failing line and drops the farthest rows instead.
+  const long = [
+    "test('긴 테스트', async () => {",
+    ...Array.from(
+      { length: 38 },
+      (_, index) => `  // ${index} ${'x'.repeat(150)}`,
+    ),
+    '  await expect(crack).toBeVisible();',
+    '});',
+  ].join('\n');
+  const kept = failureSource(
+    'e2e/kingdom.spec.ts:40 긴 테스트',
+    [{ path: 'e2e/kingdom.spec.ts', text: long }],
+    work,
+  );
+  assert.match(
+    kept,
+    /\n40:   await expect\(crack\)\.toBeVisible\(\);\n41: \}\);/,
+  );
+  assert.match(kept, /\n39:   \/\/ 37 /);
+  assert.doesNotMatch(kept, /\n1: test\(/);
+  assert.ok(kept.length <= 3000 + 'e2e/kingdom.spec.ts:40\n'.length);
+
+  for (const unusable of [
+    'Playwright 실행 — 오류',
+    'e2e/kingdom.spec.ts:900 줄이 없는 위치',
+    'e2e/missing.spec.ts:3 없는 파일',
+    'playwright.config.ts:3 허용 범위 밖',
+    'src/../.env:1 상위 경로',
+  ])
+    assert.equal(failureSource(unusable, [], work), '');
 });

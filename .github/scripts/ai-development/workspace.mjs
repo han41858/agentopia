@@ -394,6 +394,67 @@ export function issueSourceContext(body, { files, read }) {
   return excerpts;
 }
 
+/**
+ * The checked text around the first failing location of a pre-publication
+ * diagnostic, so that a repair does not spend read calls on finding it.
+ * Reads the candidate when it changes the file, the HEAD otherwise.
+ */
+export function failureSource(diagnostic, changes, { files, read }) {
+  const location =
+    /^((?:src|server|api|e2e)\/[\w./-]+\.(?:ts|tsx)):([1-9]\d*) /m.exec(
+      String(diagnostic ?? ''),
+    );
+  if (!location) return '';
+  const [, path] = location;
+  const line = Number(location[2]);
+  if (path.split('/').includes('..') || !isInspectable(path)) return '';
+  let text = changes?.find((change) => change.path === path)?.text;
+  if (typeof text !== 'string') {
+    if (files.get(path) !== '100644') return '';
+    try {
+      text = read(path);
+    } catch (error) {
+      if (!(error instanceof WorkspaceError)) throw error;
+      return '';
+    }
+  }
+  const lines = text.split('\n');
+  if (line > lines.length) return '';
+  // Start at the enclosing test when it is near, otherwise close to the line.
+  let start = Math.max(1, line - 40);
+  for (let index = line; index >= start; index--)
+    if (/^\s*test(?:\.\w+)?\(/.test(lines[index - 1])) {
+      start = index;
+      break;
+    }
+  // Keep the failing line, then spend what is left on the nearest rows.
+  const end = Math.min(lines.length, line + 10);
+  const row = (index) => `${index}: ${lines[index - 1].slice(0, 1500)}`;
+  const rows = [row(line)];
+  let size = rows[0].length;
+  let above = line - 1;
+  let below = line + 1;
+  const take = (index, add) => {
+    const next = row(index);
+    if (size + next.length + 1 > 3000) return false;
+    size += next.length + 1;
+    add(next);
+    return true;
+  };
+  while (above >= start || below <= end) {
+    if (above >= start) {
+      if (take(above, (next) => rows.unshift(next))) above--;
+      else above = start - 1;
+    }
+    if (below <= end) {
+      if (take(below, (next) => rows.push(next))) below++;
+      else below = end + 1;
+    }
+  }
+  const page = rows.join('\n');
+  return page ? `${path}:${line}\n${page}` : '';
+}
+
 export function snapshot(base, head) {
   const git = (...args) =>
     execFileSync('git', args, { encoding: 'utf8', maxBuffer, timeout: 30_000 });

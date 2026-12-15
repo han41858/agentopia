@@ -17,6 +17,7 @@ import {
   waitForReviewCI,
 } from './review-ci.mjs';
 import {
+  failureSource,
   formatChanges,
   issueSourceContext,
   resolveEdits,
@@ -1286,8 +1287,15 @@ before에는 정확히 한 곳에 일치하는 원문을, after에는 대체할 
                 missingUiSpec: work.missingUiSpec,
                 prepareChanges: (edits) =>
                   formatChanges(resolveEdits(edits, work), work),
-                checkChanges: (changes) =>
-                  checkCandidate(baseSha, head, changes),
+                checkChanges: async (changes) => {
+                  const failed = await checkCandidate(baseSha, head, changes);
+                  return (
+                    failed && {
+                      ...failed,
+                      source: failureSource(failed.diagnostic, changes, work),
+                    }
+                  );
+                },
               });
           delete recovery.pending;
           await checkBase(baseSha);
