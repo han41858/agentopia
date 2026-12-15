@@ -399,6 +399,7 @@ export function createModels({
   log = console.log,
   usageTracker,
 }) {
+  let sessions = 0;
   function verify() {
     if (!keys.codex || !keys.claude)
       throw new ModelError(
@@ -406,7 +407,7 @@ export function createModels({
       );
   }
 
-  async function call(agent, body, mode, turn) {
+  async function call(agent, body, mode, turn, context = {}) {
     const isCodex = agent === 'codex';
     const name = agents[agent].name;
     const endpoint = isCodex
@@ -436,6 +437,7 @@ export function createModels({
         if (data?.usage) observed.usage = modelUsageFields(data.usage);
       };
       const timeout = AbortSignal.timeout(limits.requestTimeout);
+      const startedAt = new Date().toISOString();
       try {
         touch();
         const signal = AbortSignal.any([idle.signal, timeout]);
@@ -484,6 +486,8 @@ export function createModels({
         clearTimeout(timer);
         if (usageTracker) {
           usageTracker.record({
+            ...context,
+            startedAt,
             agent,
             mode,
             requestedModel: body.model,
@@ -559,6 +563,8 @@ export function createModels({
       if (isCodex)
         input.unshift({ role: 'developer', content: taskInstructions });
       let correction;
+      // Tells the conversations of one job apart in the usage records.
+      const session = ++sessions;
       const usedCorrections = new Set();
       let checkRepairs = 0;
       let specReadTurn;
@@ -671,6 +677,7 @@ export function createModels({
               },
           mode,
           turn,
+          { session, correction },
         ).catch((error) => {
           log(
             JSON.stringify({

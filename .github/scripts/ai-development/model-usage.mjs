@@ -139,7 +139,23 @@ function summaryRow(label, rows) {
   ].join(' | ');
 }
 
-export function createModelUsageTracker({ log = console.log } = {}) {
+// GitHub fills these in; they tie a usage record to its run and to the
+// automation code that built the request.
+function runContext(env) {
+  const id = (value, pattern) =>
+    typeof value === 'string' && pattern.test(value) ? value : undefined;
+  return {
+    runId: id(env.GITHUB_RUN_ID, /^\d{1,20}$/),
+    runAttempt: id(env.GITHUB_RUN_ATTEMPT, /^\d{1,6}$/),
+    commit: id(env.GITHUB_SHA, /^[0-9a-f]{40}$/),
+  };
+}
+
+export function createModelUsageTracker({
+  log = console.log,
+  env = process.env,
+} = {}) {
+  const run = runContext(env);
   const rows = [];
   return {
     record({
@@ -153,6 +169,9 @@ export function createModelUsageTracker({ log = console.log } = {}) {
       turn,
       requireResult,
       attempt,
+      session,
+      correction,
+      startedAt,
     }) {
       const raw = modelUsageFields(usage);
       const normalized = normalizeUsage(agent, raw);
@@ -171,7 +190,18 @@ export function createModelUsageTracker({ log = console.log } = {}) {
         httpStatus,
         turn,
         requireResult,
+        // What the request was for: a correction names its kind, otherwise a
+        // forced result or an exploring turn.
+        requestType:
+          typeof correction === 'string'
+            ? correction
+            : requireResult
+              ? 'result'
+              : 'explore',
         attempt,
+        session,
+        startedAt,
+        ...run,
       };
       rows.push(row);
       log(
