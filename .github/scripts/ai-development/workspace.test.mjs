@@ -362,6 +362,37 @@ test('cross-file lookup searches only readable snapshot files and caps literal m
   );
 });
 
+test('a served spec page always shows the matched line', (t) => {
+  const previous = process.cwd();
+  const directory = mkdtempSync(join(tmpdir(), 'agentopia-serve-'));
+  t.after(() => {
+    process.chdir(previous);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  process.chdir(directory);
+  execFileSync('git', ['init', '--quiet']);
+  for (const path of ['src', 'e2e']) mkdirSync(path);
+  writeFileSync('src/a.ts', 'export const moatBridge = 1;\n');
+  // Long fixture rows above the match fill the page before it is reached.
+  writeFileSync(
+    'e2e/long.spec.ts',
+    [
+      "test('해자 다리', () => {",
+      ...Array.from({ length: 12 }, () => `  // ${'x'.repeat(1600)}`),
+      '  expect(moatBridge).toBe(1);',
+      '});',
+      '',
+    ].join('\n'),
+  );
+  execFileSync('git', ['add', '.']);
+  const tree = execFileSync('git', ['write-tree'], { encoding: 'utf8' }).trim();
+  const work = gitSnapshot(tree, tree);
+  const served = work.provideUiSpec(['src/a.ts']);
+  assert.equal(served.line, 14);
+  assert.match(served.page, /^14:   expect\(moatBridge\)\.toBe\(1\);$/m);
+  assert.equal(work.missingUiSpec(['src/a.ts']), '');
+});
+
 test('literal lookup locates UI text without counting as a full UI spec read', (t) => {
   const previous = process.cwd();
   const directory = mkdtempSync(join(tmpdir(), 'agentopia-lookup-'));

@@ -523,8 +523,13 @@ export function snapshot(base, head) {
         .filter((path) => uiSpecPath.test(path) && files.get(path) === '100644')
         .sort();
       const serve = (path, line) => {
-        const page = outputPage(read(path), Math.max(1, line - 10), 120);
-        if (!/^\d+: [^\n]*\S/m.test(page)) return null;
+        // Long rows above can push the line out of the page; start at it then.
+        const source = read(path);
+        const shows = (page) =>
+          new RegExp(`^${line}: [^\\n]*\\S`, 'm').test(page);
+        let page = outputPage(source, Math.max(1, line - 10), 120);
+        if (!shows(page)) page = outputPage(source, line, 120);
+        if (!shows(page)) return null;
         readUiSpecs.add(path);
         return { path, line, page };
       };
