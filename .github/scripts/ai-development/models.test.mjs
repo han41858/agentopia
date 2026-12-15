@@ -1133,6 +1133,7 @@ for (const agent of ['codex', 'claude']) {
       let checks = 0;
       const diagnostic =
         "e2e/layout.spec.ts:7 타입 검사 — TS2339: Property 'remove' does not exist on type 'Node'.";
+      const failingSource = 'e2e/layout.spec.ts:7\n7: node.remove();';
       const models = createModels({
         keys: { [agent]: 'mock' },
         modelNames: { [agent]: 'mock' },
@@ -1146,6 +1147,8 @@ for (const agent of ['codex', 'claude']) {
             const text = typeof note === 'string' ? note : note[0].text;
             assert.match(text, /게시 전 격리 검사\(타입 검사\)/);
             assert.ok(text.includes(JSON.stringify(diagnostic)));
+            // The first check carries the failing source; the second does not.
+            assert.equal(text.includes(failingSource), calls === 2);
           }
           const text = JSON.stringify({
             status: 'completed',
@@ -1181,7 +1184,12 @@ for (const agent of ['codex', 'claude']) {
           checks++;
           return outcome === 'repaired' && checks === 2
             ? null
-            : { summary: '타입 검사', diagnostic, headline: diagnostic };
+            : {
+                summary: '타입 검사',
+                diagnostic,
+                headline: diagnostic,
+                ...(checks === 1 ? { source: failingSource } : {}),
+              };
         },
       });
       if (outcome === 'repaired') {
