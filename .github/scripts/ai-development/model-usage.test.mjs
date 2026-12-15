@@ -126,7 +126,15 @@ test('Claude interrupted stream records latest cumulative usage once', async () 
 
 test('retry and terminal response are separate attempts', async () => {
   const logs = [];
-  const tracker = createModelUsageTracker({ log: (line) => logs.push(line) });
+  const tracker = createModelUsageTracker({
+    log: (line) => logs.push(line),
+    env: {
+      GITHUB_RUN_ID: '49300277938',
+      GITHUB_RUN_ATTEMPT: '2',
+      GITHUB_SHA: 'a'.repeat(40),
+      GITHUB_TOKEN: 'not-recorded',
+    },
+  });
   let requests = 0;
   const models = createModels({
     keys: { codex: 'mock' },
@@ -175,10 +183,31 @@ test('retry and terminal response are separate attempts', async () => {
   assert.equal(JSON.parse(logs[0]).hasUsage, false);
   assert.equal(JSON.parse(logs[0]).requireResult, false);
   assert.equal(JSON.parse(logs[1]).normalized.total, 110);
+  // Each attempt carries what a cache comparison needs to line requests up.
+  const [first, second] = logs.map((line) => JSON.parse(line));
+  for (const record of [first, second]) {
+    assert.equal(record.runId, '49300277938');
+    assert.equal(record.runAttempt, '2');
+    assert.equal(record.commit, 'a'.repeat(40));
+    assert.equal(record.session, 1);
+    assert.equal(record.requestType, 'explore');
+    assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+    assert.equal(JSON.stringify(record).includes('not-recorded'), false);
+  }
+  assert.ok(first.startedAt <= second.startedAt);
   const summary = tracker.summary();
   assert.match(summary, /\| \*\*전체\*\* \| 2 \| 1 \| 1 \| 0 \| 100 \|/);
   assert.match(summary, /\| 110 \| 20.0% \| 0 \|/);
   assert.doesNotMatch(summary, /110 \(부분\)/);
+  // A second conversation in the same job gets its own session number.
+  await models.run({
+    agent: 'codex',
+    mode: 'review',
+    instructions: 'Review',
+    context: 'Test',
+    inspect: () => '',
+  });
+  assert.equal(JSON.parse(logs[2]).session, 2);
 });
 
 test('summary groups different providers and roles without double counting', () => {

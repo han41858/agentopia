@@ -833,10 +833,14 @@ for (const [agent, mode] of [
       let calls = 0;
       let served = false;
       const provided = [];
+      const types = [];
       const models = createModels({
         keys: { [agent]: 'mock' },
         modelNames: { [agent]: 'mock' },
         log: () => {},
+        usageTracker: {
+          record: ({ correction }) => types.push(correction),
+        },
         request: async (_, options) => {
           calls++;
           const body = JSON.parse(options.body);
@@ -898,6 +902,12 @@ for (const [agent, mode] of [
       assert.deepEqual(provided, [
         mode === 'review' ? undefined : ['server/health.ts'],
       ]);
+      // The reminder and the served page are told apart from ordinary turns
+      // in the usage records.
+      assert.deepEqual(
+        types,
+        [undefined, 'ui_spec', 'ui_spec'].slice(0, found ? 3 : 2),
+      );
       if (found) {
         assert.equal(result.status, mode === 'review' ? 'pass' : 'completed');
         assert.equal(calls, 3);
@@ -1134,10 +1144,14 @@ for (const agent of ['codex', 'claude']) {
       const diagnostic =
         "e2e/layout.spec.ts:7 타입 검사 — TS2339: Property 'remove' does not exist on type 'Node'.";
       const failingSource = 'e2e/layout.spec.ts:7\n7: node.remove();';
+      const types = [];
       const models = createModels({
         keys: { [agent]: 'mock' },
         modelNames: { [agent]: 'mock' },
         log: () => {},
+        usageTracker: {
+          record: ({ correction }) => types.push(correction),
+        },
         request: async (_, options) => {
           calls++;
           const body = JSON.parse(options.body);
@@ -1192,6 +1206,11 @@ for (const agent of ['codex', 'claude']) {
               };
         },
       });
+      // Requests answering a failed check are not counted as ordinary turns.
+      assert.equal(types[0], undefined);
+      assert.ok(types.length > 1);
+      for (const type of types.slice(1))
+        assert.equal(type, 'prepublish_repair');
       if (outcome === 'repaired') {
         assert.equal(result.status, 'completed');
         assert.deepEqual(result.changes, [

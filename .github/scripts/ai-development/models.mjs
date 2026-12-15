@@ -399,6 +399,7 @@ export function createModels({
   log = console.log,
   usageTracker,
 }) {
+  let sessions = 0;
   function verify() {
     if (!keys.codex || !keys.claude)
       throw new ModelError(
@@ -406,7 +407,7 @@ export function createModels({
       );
   }
 
-  async function call(agent, body, mode, turn) {
+  async function call(agent, body, mode, turn, context = {}) {
     const isCodex = agent === 'codex';
     const name = agents[agent].name;
     const endpoint = isCodex
@@ -436,6 +437,7 @@ export function createModels({
         if (data?.usage) observed.usage = modelUsageFields(data.usage);
       };
       const timeout = AbortSignal.timeout(limits.requestTimeout);
+      const startedAt = new Date().toISOString();
       try {
         touch();
         const signal = AbortSignal.any([idle.signal, timeout]);
@@ -484,6 +486,8 @@ export function createModels({
         clearTimeout(timer);
         if (usageTracker) {
           usageTracker.record({
+            ...context,
+            startedAt,
             agent,
             mode,
             requestedModel: body.model,
@@ -559,12 +563,17 @@ export function createModels({
       if (isCodex)
         input.unshift({ role: 'developer', content: taskInstructions });
       let correction;
+      // Tells the conversations of one job apart in the usage records.
+      const session = ++sessions;
       const usedCorrections = new Set();
       let checkRepairs = 0;
       let specReadTurn;
       // Set once the harness has looked for a spec page on the model's behalf.
       let specProvided = false;
       let resultAfterSpec = false;
+      // Names a harness follow-up in the usage records only; it never steers
+      // the conversation.
+      let followUp;
       let reviewCanPass = true;
       const missingBlocker =
         '자동화가 사람 확인을 요청했지만 구체적인 중단 사유를 제공하지 않았습니다.';
@@ -671,6 +680,7 @@ export function createModels({
               },
           mode,
           turn,
+          { session, correction: correction ?? followUp },
         ).catch((error) => {
           log(
             JSON.stringify({
@@ -859,6 +869,7 @@ export function createModels({
               specProvided ||= Boolean(canProvide);
               if (provided) {
                 resultAfterSpec = true;
+                followUp = 'ui_spec';
                 input.push(
                   ...(isCodex
                     ? output
@@ -886,6 +897,7 @@ export function createModels({
               };
             }
             specReadTurn = turn + 1;
+            followUp = 'ui_spec';
             input.push(
               ...(isCodex
                 ? output
@@ -922,6 +934,7 @@ export function createModels({
                 summary: `게시 전 검사를 통과하지 못했습니다(수정 ${checkRepairs}/${limit}회). ${failed.headline}`,
               };
             checkRepairs++;
+            followUp = 'prepublish_repair';
             correction = undefined;
             input.push(
               ...(isCodex
