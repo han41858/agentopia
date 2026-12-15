@@ -25,7 +25,7 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 
 아래 경계 주석 안은 [ai-native](https://github.com/han41858/ai-native)의 AGENTS.md에서 가져온 공통 지침입니다. 기준 커밋의 내용을 그대로 유지하고, 프로젝트 고유 지침은 경계 밖에 둡니다. ai-native 문서의 링크만 이 저장소에서 열리도록 기준 커밋의 주소로 바꿨습니다.
 
-<!-- ai-native:begin d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af -->
+<!-- ai-native:begin 547c8ee603024f972183b7f7cae008816f001bbf -->
 
 ## 작업 원칙
 
@@ -52,14 +52,14 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 
 ## AI 개발 자동화
 
-- AI 개발 자동화를 도입·수정·검토할 때는 [ai-native의 AI 개발 자동화 지침](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation.md)과 [체크리스트](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-checklist.md)를 확인합니다.
+- AI 개발 자동화를 도입·수정·검토할 때는 [ai-native의 AI 개발 자동화 지침](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation.md)과 [체크리스트](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-checklist.md)를 확인합니다.
 - 자동화 기능을 새로 구현하기 전에 [ai-dev-workflows](https://github.com/han41858/ai-dev-workflows)에서 재사용할 수 있는 기능을 먼저 확인합니다. 현재 프로젝트의 미충족 항목만 보완하고, 프로젝트 고유 정책과 보호 조건을 유지합니다. 장애 개선을 제안할 저장소는 자동화 지침 §11에 따라 정합니다.
-- 자동 개발 Issue를 작성할 때는 [자동 개발 Issue 작성 기준](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-issues.md)을 확인합니다.
-- 자동화 상태를 기록하거나 읽는 코드를 바꿀 때는 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-state.md)를 따릅니다.
+- 자동 개발 Issue를 작성할 때는 [자동 개발 Issue 작성 기준](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-issues.md)을 확인합니다.
+- 자동화 상태를 기록하거나 읽는 코드를 바꿀 때는 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-state.md)를 따릅니다.
 
 ## CI와 Release
 
-- CI 워크플로, GitHub Release, Tag, Deployment를 추가하거나 바꿀 때는 [CI·Release 기준](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ci-release.md)을 확인합니다.
+- CI 워크플로, GitHub Release, Tag, Deployment를 추가하거나 바꿀 때는 [CI·Release 기준](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ci-release.md)을 확인합니다.
 - 러너에서 실행되는 모든 Job에 `timeout-minutes`를 명시합니다. 재사용 워크플로를 호출하는 Job에는 지정할 수 없으므로 호출되는 워크플로의 Job에 둡니다.
 
 ## 검증과 보고

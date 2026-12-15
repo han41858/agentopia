@@ -746,8 +746,13 @@ async function main() {
       approved &&
       env.GITHUB_EVENT_NAME === 'issues' &&
       event.label.name !== developerLabels[approved]
-    )
+    ) {
+      writeRunSummary(
+        '개발 실행 건너뜀',
+        '우선순위에서 선택되지 않은 개발 승인 라벨입니다.',
+      );
       return;
+    }
     developer = state.developer ?? approved ?? 'codex';
     reviewer = developer === 'claude' ? 'codex' : 'claude';
     state.developer = developer;

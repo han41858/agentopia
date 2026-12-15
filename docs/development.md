@@ -167,7 +167,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 상태 기록 공통 필드
 
-진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
+진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
 
 - 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. 내부 상태에 이슈 번호, 실행 ID, 시도 번호가 없거나 아래 표에 없는 상태이면 `common`을 기록하지 않으며, 그 기록은 구형으로 남습니다.
 - `runId`와 `attempt`는 내부 상태와 같이 이 상태를 소유한 개발 실행입니다. 완료·동기화 단계가 상태를 갱신해도 바뀌지 않습니다.
@@ -304,21 +304,21 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 
 검토한 공통 엔진은 `han41858/ai-dev-workflows@90a27fae1bdfde24d7dc300ac78f9eb54f72169800964aba32ab2d244586b65d`입니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
 
-1. 활성 Ruleset에서 최신 기준 강제와 필수 검사 이름을 확인합니다. 실행 환경의 상태 서명 키와 분리된 게시·머지 자격 증명은 관리자가 확인합니다.
-2. 프로젝트 전용 프리뷰 URL이 현재 커밋의 성공 Deployment로 기록되는지 확인합니다. 엔진이 소비하는 환경 이름과 허용 호스트가 이 결과와 일치해야 합니다.
+1. 공통 엔진의 필수 보호 조건은 아래 적용 기록과 저장소 Ruleset 정의를 확인합니다.
+2. 프리뷰의 운영 점검은 [Vercel 배포](#vercel-배포)를 따릅니다.
 3. 오프라인 검사 이미지에 현재 잠금 파일의 의존성을 준비합니다. 로컬 엔진은 러너의 의존성을 읽기 전용으로 마운트하지만 공통 엔진은 후보와 고정 이미지로 검사하므로 기존 Playwright 이미지 참조만으로는 검사 명령이 실행되지 않습니다.
 4. 승인·보호·복구 규칙의 호환성을 확인합니다. 검토한 공통 엔진에는 `development_note`, `ai:tracking-only`, `ai:verify-api-queries`, 확장자 및 기존 파일 한정 편집 정책과 기존 체크포인트의 서명 호환 경로가 없습니다. 이 기능을 유지할 경로가 필요합니다.
 5. 전환 직전 활성 실행, 미결 작업 PR, 순차 예약, 누적 모델 사용량을 다시 확인합니다. 새 엔진에서 이전 체크포인트를 승인으로 사용하지 않습니다. 새 실행이 상태를 기록하기 전 전환을 되돌려야 한다면 호출부와 설정을 같은 변경에서 복원합니다. 서명된 새 기록이 생겼다면 사람이 각 이슈·PR·HEAD를 대조한 뒤 재개합니다.
 
-두 개발 라벨이 함께 있으면 순차 예약·개발·완료에서 Codex 개발 승인을 우선합니다. 기존 실행이 기록한 개발자와 선택된 라벨이 다르면 해당 실행은 중단합니다. 상위 순차 작업의 개별 승인과 선행 처리 확인은 계속 적용합니다.
+두 개발 라벨이 함께 있으면 순차 예약·개발·완료에서 Codex 개발 승인을 우선합니다. 기존 실행이 기록한 개발자와 선택된 라벨이 다르면 해당 실행은 중단합니다. 기존 Claude 작업을 이어가려면 우선 라벨인 `ai:develop`을 제거하고, 현재 상태와 PR HEAD를 확인한 뒤 수동 재개합니다. 라벨 제거만으로 실행이 시작되지는 않습니다. 상위 순차 작업의 개별 승인과 선행 처리 확인은 계속 적용합니다.
 
 ### 공통 지침 적용 기록
 
-자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
+자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
 
 | 항목                       | 현재 값                                                                                                                                                                                           |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 검토한 ai-native 커밋      | `d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af`                                                                                                                                                        |
+| 검토한 ai-native 커밋      | `547c8ee603024f972183b7f7cae008816f001bbf`                                                                                                                                                        |
 | 자동화 엔진                | 이 저장소의 `.github/scripts/ai-development/`와 `.github/scripts/*.py`. [ai-dev-workflows](https://github.com/han41858/ai-dev-workflows)는 사용하지 않습니다(검토한 커밋 `4556853`, 릴리스 없음). |
 | 프로젝트 설정 위치         | 한도는 `.github/scripts/ai-development/config.mjs`, 모델 이름과 키는 `ai-development` Environment, 필수 검사는 `.github/rulesets/main.json`                                                       |
 | 기준 브랜치                | `main` 하나. 작업 분기 기준이자 PR 대상이며 운영 배포 기준입니다.                                                                                                                                 |
