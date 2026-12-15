@@ -1,0 +1,30 @@
+name: v2 검사용 이미지 검증
+run-name: 'v2 검사용 이미지 검증 · ${{ github.event.pull_request.title || github.ref_name }}'
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/v2-verification/**'
+      - '.github/workflows/v2-verification.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'playwright.config.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    name: 이미지 빌드 및 오프라인 검증
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 검사용 이미지 빌드
+        run: docker build -f .github/v2-verification/Dockerfile -t agentopia-v2-verification .
+      - name: 네트워크 없이 포맷 및 테스트 실행
+        run: bash .github/v2-verification/smoke.sh agentopia-v2-verification
