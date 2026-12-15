@@ -334,7 +334,7 @@ bash .github/v2-verification/smoke.sh agentopia-v2-verification
 - 쓰기 권한자의 개발 승인부터 Draft PR, 독립 리뷰, 필수 CI, 머지 및 이슈 완료까지 확인합니다. 두 개발 라벨이 함께 있으면 Codex가 개발하는지 확인합니다.
 - `preview`의 현재 HEAD에만 `agentopia-preview` Deployment와 성공 상태가 기록되는지, 커밋이 바뀌면 새 프리뷰가 필요해지는지 확인합니다. `ai:manual-merge`에서는 사람이 머지할 때까지 대기하는지 확인합니다.
 - 작업 PR의 기준 브랜치가 갱신됐을 때 다시 검사하는지, 중단·누락 복구와 기존 서명 기록을 사용하는 재개 정책이 적용되는지 확인합니다. 순차 예약, 부모 이슈 종료, API 조회 검증 및 후보 파일 제한도 대조합니다.
-- Vercel 프로젝트에 프리뷰 전용 도메인과 커밋별 하위 도메인에 필요한 DNS·인증서를 준비합니다. GitHub의 `vercel-preview` 환경 변수 `AI_PREVIEW_HOST`에 전용 기본 도메인을 호스트명만 입력합니다. 작업 브랜치에 `preview`를 붙여 `<HEAD SHA>.<AI_PREVIEW_HOST>` 별칭이 해당 커밋을 가리키는지 확인합니다.
+- Vercel 프로젝트에 프리뷰 전용 도메인과 커밋별 하위 도메인에 필요한 DNS·인증서를 준비합니다. GitHub의 `vercel-preview` 환경 변수 `AI_PREVIEW_HOST`에 전용 기본 도메인을 호스트명만 입력합니다. 작업 PR에 `preview` 라벨을 붙여 `<HEAD SHA>.<AI_PREVIEW_HOST>` 별칭이 해당 커밋을 가리키는지 확인합니다.
 
 두 개발 라벨이 함께 있으면 순차 예약·개발·완료에서 Codex 개발 승인을 우선합니다. 기존 실행이 기록한 개발자와 선택된 라벨이 다르면 해당 실행은 중단합니다. 기존 Claude 작업을 이어가려면 우선 라벨인 `ai:develop`을 제거하고, 현재 상태와 PR HEAD를 확인한 뒤 수동 재개합니다. 라벨 제거만으로 실행이 시작되지는 않습니다. 상위 순차 작업의 개별 승인과 선행 처리 확인은 계속 적용합니다.
 
