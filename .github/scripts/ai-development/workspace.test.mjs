@@ -509,6 +509,39 @@ test('issue implementation locations preload bounded, readable HEAD excerpts', (
   assert.deepEqual(issueSourceContext('## 개요\n`src/value.ts`', work), []);
 });
 
+test('issue context centers on the given line or a name the issue quotes', () => {
+  const source = [
+    "import { branchWorkflows } from './palace-health.ts';",
+    ...Array.from({ length: 58 }, (_, index) => `// filler ${index + 2}`),
+    'export function crack() {',
+    '  return branchWorkflows();',
+    '}',
+    ...Array.from(
+      { length: 60 },
+      (_, index) => `// ${'x'.repeat(90)} ${index}`,
+    ),
+  ].join('\n');
+  const work = {
+    files: new Map([['server/model.ts', '100644']]),
+    read: () => source,
+  };
+  const context = (text) =>
+    issueSourceContext(`## 구현·테스트 위치\n${text}`, work)[0].excerpt;
+  // A quoted name is found below the import that also mentions it.
+  const named = context('- `server/model.ts`의 `branchWorkflows()`');
+  assert.match(named, /^51: /);
+  assert.match(named, /^61:   return branchWorkflows\(\);$/m);
+  // A given line gets the same wider page, within its limit.
+  const lined = context('- `server/model.ts:61`');
+  assert.match(lined, /^51: /);
+  assert.match(lined, /^61: /m);
+  assert.ok(lined.length <= 2500 && lined.length > 1000);
+  // Without either, the opening lines keep the shorter limit.
+  const bare = context('- `server/model.ts`, `missingName`');
+  assert.match(bare, /^1: import/);
+  assert.ok(bare.length <= 1000);
+});
+
 test('issue context includes tracked fixtures directly imported by selected UI specs', () => {
   const contents = new Map([
     [
