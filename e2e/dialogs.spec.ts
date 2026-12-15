@@ -2261,11 +2261,11 @@ test.describe('상세 창', () => {
               expect(box.scrollWidth).toBeLessThanOrEqual(box.width);
             }
             expect(name.width).toBeGreaterThan(0);
+            // At 320px, even short names may truncate with wider system fonts.
             if (index === 1) {
               expect(name.left - badge.right).toBeCloseTo(8, 0);
               if (width < 1280)
                 expect(name.scrollWidth).toBeGreaterThan(name.width);
-              // At 320px, even short names may truncate with wider system fonts.
             } else if (width > 320) {
               expect(name.scrollWidth).toBeLessThanOrEqual(name.width);
             }
