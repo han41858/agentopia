@@ -145,6 +145,16 @@ def publish_ready_preview(repo, pull, url, host):
     latest = json.loads(github(f"repos/{repo}/pulls/{pull['number']}"))
     if latest["head"]["sha"] != sha or not eligible(repo, latest):
         return False
+    query = urlencode({"sha": sha, "environment": DEPLOYMENT_ENVIRONMENT, "per_page": 1})
+    existing = json.loads(github(f"repos/{repo}/deployments?{query}"))
+    if existing:
+        latest_release = existing[0]
+        if latest_release.get("sha") == sha and latest_release.get("environment") == DEPLOYMENT_ENVIRONMENT:
+            statuses = json.loads(github(
+                f"repos/{repo}/deployments/{latest_release['id']}/statuses?per_page=1"
+            ))
+            if statuses and statuses[0].get("state") == "success" and statuses[0].get("environment_url") == url:
+                return True
     release = github_post(f"repos/{repo}/deployments", {
         "ref": sha, "environment": DEPLOYMENT_ENVIRONMENT, "auto_merge": False,
         "required_contexts": [], "transient_environment": True,

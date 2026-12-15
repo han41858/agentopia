@@ -69,13 +69,22 @@ class PreviewTest(unittest.TestCase):
                  "readyState": "READY"}
         url = "https://one.preview.example.test"
         with patch.object(preview, "vercel", return_value=ready), patch.object(
-            preview, "github", return_value=json.dumps(self.pull)
+            preview, "github", side_effect=[json.dumps(self.pull), "[]"]
         ), patch.object(preview, "github_post", side_effect=[
             {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {}
         ]) as publish:
             self.assertTrue(preview.publish_ready_preview(REPO, self.pull, url, "preview.example.test"))
         self.assertEqual(publish.call_args_list[0].args[1]["ref"], sha)
         self.assertEqual(publish.call_args_list[1].args[1]["environment_url"], url)
+        with patch.object(preview, "vercel", return_value=ready), patch.object(
+            preview, "github", side_effect=[
+                json.dumps(self.pull),
+                json.dumps([{"id": 42, "sha": sha, "environment": "agentopia-preview"}]),
+                json.dumps([{"state": "success", "environment_url": url}]),
+            ],
+        ), patch.object(preview, "github_post") as publish:
+            self.assertTrue(preview.publish_ready_preview(REPO, self.pull, url, "preview.example.test"))
+        publish.assert_not_called()
         with patch.object(preview, "vercel", return_value={**ready, "gitSource": {"sha": "b" * 40}}), patch.object(
             preview, "github_post"
         ) as publish, self.assertRaises(RuntimeError):
