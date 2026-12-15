@@ -529,6 +529,110 @@ async function expectInVisibleArea(control: Locator, area: VisibleArea) {
     .toBe(true);
 }
 
+async function expectRepositoryFocusOutline(input: Locator) {
+  await expect(input).toBeFocused();
+  const measure = () =>
+    input.evaluate((node) => {
+      const body = node.closest<HTMLElement>('.dialog-body');
+      const viewport = window.visualViewport;
+      if (!body || !viewport) throw new Error('Expected dialog and viewport');
+
+      const style = getComputedStyle(node);
+      const outset =
+        parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const field = node.getBoundingClientRect();
+      const box = body.getBoundingClientRect();
+      const scrolls = getComputedStyle(body).overflowY === 'auto';
+      const width = scrolls ? body.clientWidth : box.width;
+      const height = scrolls ? body.clientHeight : box.height;
+      const outline = {
+        top: field.top - outset,
+        right: field.right + outset,
+        bottom: field.bottom + outset,
+        left: field.left - outset,
+      };
+      const clip = {
+        top: Math.max(box.top, viewport.offsetTop),
+        right: Math.min(box.left + width, viewport.offsetLeft + viewport.width),
+        bottom: Math.min(
+          box.top + height,
+          viewport.offsetTop + viewport.height,
+        ),
+        left: Math.max(box.left, viewport.offsetLeft),
+      };
+      return {
+        focusVisible: node.matches(':focus-visible'),
+        style: style.outlineStyle,
+        color: style.outlineColor,
+        width: style.outlineWidth,
+        offset: style.outlineOffset,
+        outline,
+        clip,
+        contained:
+          outline.top >= clip.top - 0.5 &&
+          outline.right <= clip.right + 0.5 &&
+          outline.bottom <= clip.bottom + 0.5 &&
+          outline.left >= clip.left - 0.5,
+      };
+    });
+  await expect.poll(measure).toMatchObject({
+    focusVisible: true,
+    style: 'solid',
+    color: 'rgb(240, 209, 143)',
+    width: '2px',
+    offset: '4px',
+    contained: true,
+  });
+  console.info('저장소 입력 외곽선과 클리핑 경계', await measure());
+}
+
+for (const mode of ['world', 'simple'] as const) {
+  for (const viewport of [
+    { width: 1280, height: 900 },
+    { width: 1280, height: 400 },
+    { width: 390, height: 844 },
+    { width: 411, height: 844 },
+  ]) {
+    test(`저장소 입력 외곽선: ${mode}, ${viewport.width}×${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await openWorld(page, [alpha], mode);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      const tools = page.getByRole('button', { name: '상단 도구 열기' });
+      if (await tools.isVisible()) await tools.click();
+      await page
+        .getByRole('button', { name: '저장소 관리', exact: true })
+        .click();
+
+      const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+      const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+      const close = dialog.getByRole('button', { name: '닫기' });
+      await expect(dialog.locator('.dialog-body')).toHaveCSS(
+        'overflow-y',
+        'clip',
+      );
+      await close.focus();
+      await page.keyboard.press('Tab');
+      await expectRepositoryFocusOutline(input);
+
+      await input.fill(owner);
+      await dialog.getByRole('button', { name: '목록 보기' }).click();
+      const options = dialog.getByRole('group', { name: '저장소 선택' });
+      await expect(
+        options.getByRole('checkbox', { name: added }),
+      ).toBeVisible();
+      await input.click();
+      await expectRepositoryFocusOutline(input);
+      await close.click();
+      await expect(dialog).toBeHidden();
+    });
+  }
+}
+
 async function tapWithoutAutoScroll(page: Page, control: Locator) {
   const box = await control.boundingBox();
   if (!box) throw new Error('Expected a touch target');
@@ -545,6 +649,15 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       value: owner,
       action: '목록 보기',
       offsetTop: 0,
+      mode: 'world',
+    },
+    {
+      title: '저장소 관리',
+      label: 'GitHub 계정 또는 저장소',
+      value: owner,
+      action: '목록 보기',
+      offsetTop: 0,
+      mode: 'simple',
     },
     {
       title: '저장소 관리',
@@ -552,6 +665,7 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       value: added,
       action: '추가',
       offsetTop: 0,
+      mode: 'world',
     },
     {
       title: 'GitHub 연결',
@@ -559,12 +673,18 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       value: token,
       action: '토큰 연결',
       offsetTop: 110,
+      mode: 'world',
     },
-  ]) {
-    test(`${scenario.action}: 입력과 본문 스크롤, 키보드 닫기 후 복원`, async ({
+  ] as const) {
+    const { mode } = scenario;
+    test(`${scenario.action} (${mode}): 입력과 본문 스크롤, 키보드 닫기 후 복원`, async ({
       page,
     }) => {
-      await openWorld(page);
+      await openWorld(page, [alpha], mode);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
       const toolbar = page.getByRole('button', { name: '상단 도구 열기' });
       if (await toolbar.isVisible()) await toolbar.tap();
       await page
@@ -591,6 +711,9 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       await expectInVisibleArea(heading, area);
       await expectInVisibleArea(close, area);
       await expectInVisibleArea(input, area);
+      if (scenario.title === '저장소 관리') {
+        await expectRepositoryFocusOutline(input);
+      }
       await page.keyboard.insertText(scenario.value);
       await expect(input).toHaveValue(scenario.value);
 
@@ -610,6 +733,9 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       await expect(close).toBeInViewport();
       await expect(input).toHaveValue(scenario.value);
       await expect(input).toBeFocused();
+      if (scenario.title === '저장소 관리') {
+        await expectRepositoryFocusOutline(input);
+      }
 
       await mockKeyboardViewport(page, area);
       await expectInVisibleArea(dialog, area);
@@ -654,6 +780,19 @@ test.describe('모바일 팝업의 모의 키보드', () => {
         const save = dialog.getByRole('button', { name: '저장', exact: true });
         const body = dialog.locator('.dialog-body');
         const results = dialog.locator('.repository-results');
+        await expect(option).toBeVisible();
+        await input.tap();
+        await expectRepositoryFocusOutline(input);
+        // Move only the outline past the upper scrollport edge, not the field.
+        const scrollTop = await body.evaluate((element) => {
+          element.scrollTop += 4;
+          return element.scrollTop;
+        });
+        expect(scrollTop).toBeGreaterThanOrEqual(4);
+        await expectInVisibleArea(input, area);
+        await mockKeyboardViewport(page, area, 'scroll');
+        await expectRepositoryFocusOutline(input);
+
         await option.scrollIntoViewIfNeeded();
         await expectInVisibleArea(option, area);
         await tapWithoutAutoScroll(page, option);
@@ -674,6 +813,8 @@ test.describe('모바일 팝업의 모의 키보드', () => {
         await expectInVisibleArea(input, middle);
         await expectInVisibleArea(action, middle);
         await expectInVisibleArea(save, middle);
+        await tapWithoutAutoScroll(page, input);
+        await expectRepositoryFocusOutline(input);
         await results.evaluate((element) => {
           element.scrollTop = 0;
         });
@@ -706,6 +847,7 @@ test.describe('모바일 팝업의 모의 키보드', () => {
         );
         await expect(body).toHaveCSS('overflow-y', 'clip');
         await expect(input).toBeInViewport();
+        await expectRepositoryFocusOutline(input);
         await expect(save).toBeInViewport();
         await tapWithoutAutoScroll(page, close);
         await expect(dialog).toBeHidden();

@@ -168,16 +168,29 @@ export function Dialog({
           return;
 
         // 페이지는 움직이지 않고, 포커스가 속한 스크롤 영역만 보정합니다.
+        const repositoryBodyScroll =
+          repository && dialog.hasAttribute('data-body-scroll');
         const scroller =
-          repository && !dialog.hasAttribute('data-body-scroll')
+          repository && !repositoryBodyScroll
             ? (focused.closest<HTMLElement>('.repository-results') ?? body)
             : body;
+        let outline = 0;
+        if (
+          repositoryBodyScroll &&
+          focused.matches('.repository-form input:focus-visible')
+        ) {
+          const style = getComputedStyle(focused);
+          outline =
+            parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        }
         const field = focused.getBoundingClientRect();
+        const top = field.top - outline;
+        const bottom = field.bottom + outline;
         const visible = scroller.getBoundingClientRect();
-        if (field.top < visible.top || field.height > visible.height) {
-          scroller.scrollTop += field.top - visible.top;
-        } else if (field.bottom > visible.bottom) {
-          scroller.scrollTop += field.bottom - visible.bottom;
+        if (top < visible.top || bottom - top > visible.height) {
+          scroller.scrollTop += top - visible.top;
+        } else if (bottom > visible.bottom) {
+          scroller.scrollTop += bottom - visible.bottom;
         }
       });
     };
