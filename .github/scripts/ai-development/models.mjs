@@ -571,6 +571,9 @@ export function createModels({
       // Set once the harness has looked for a spec page on the model's behalf.
       let specProvided = false;
       let resultAfterSpec = false;
+      // Names a harness follow-up in the usage records only; it never steers
+      // the conversation.
+      let followUp;
       let reviewCanPass = true;
       const missingBlocker =
         '자동화가 사람 확인을 요청했지만 구체적인 중단 사유를 제공하지 않았습니다.';
@@ -677,7 +680,7 @@ export function createModels({
               },
           mode,
           turn,
-          { session, correction },
+          { session, correction: correction ?? followUp },
         ).catch((error) => {
           log(
             JSON.stringify({
@@ -866,6 +869,7 @@ export function createModels({
               specProvided ||= Boolean(canProvide);
               if (provided) {
                 resultAfterSpec = true;
+                followUp = 'ui_spec';
                 input.push(
                   ...(isCodex
                     ? output
@@ -893,6 +897,7 @@ export function createModels({
               };
             }
             specReadTurn = turn + 1;
+            followUp = 'ui_spec';
             input.push(
               ...(isCodex
                 ? output
@@ -929,6 +934,7 @@ export function createModels({
                 summary: `게시 전 검사를 통과하지 못했습니다(수정 ${checkRepairs}/${limit}회). ${failed.headline}`,
               };
             checkRepairs++;
+            followUp = 'prepublish_repair';
             correction = undefined;
             input.push(
               ...(isCodex

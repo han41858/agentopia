@@ -190,8 +190,8 @@ export function createModelUsageTracker({
         httpStatus,
         turn,
         requireResult,
-        // What the request was for: a correction names its kind, otherwise a
-        // forced result or an exploring turn.
+        // What the request was for: a correction or a harness follow-up names
+        // its kind, otherwise a forced result or an exploring turn.
         requestType:
           typeof correction === 'string'
             ? correction
