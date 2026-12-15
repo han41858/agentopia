@@ -1,0 +1,75 @@
+name: AI 개발 검사용 이미지
+run-name: 'AI 개발 검사용 이미지 · ${{ github.event.pull_request.title || github.ref_name }}'
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/ai-validation/**'
+      - '.github/workflows/ai-validation-image.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'playwright.config.ts'
+      - 'e2e/**'
+      - 'src/**'
+      - 'server/**'
+      - 'assets/**'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 검증한 이미지를 GHCR에 게시
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    name: 이미지 빌드 및 오프라인 검증
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 검사용 이미지 빌드
+        run: docker build -f .github/ai-validation/Dockerfile -t agentopia-ai-validation .
+      - name: 네트워크 없이 포맷 및 테스트 실행
+        run: bash .github/ai-validation/smoke.sh agentopia-ai-validation
+      - name: 검증한 이미지 내보내기
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+        run: docker save agentopia-ai-validation -o "$RUNNER_TEMP/validation-image.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+        with:
+          name: validation-image
+          path: ${{ runner.temp }}/validation-image.tar
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: 검증한 이미지 GHCR 게시
+    needs: image-smoke
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: validation-image
+          path: ${{ runner.temp }}
+      - name: 이미지 게시 및 다이제스트 기록
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/ai-validation"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_ACTOR" --password-stdin
+          docker load -i "$RUNNER_TEMP/validation-image.tar"
+          docker tag agentopia-ai-validation "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA"
+          docker image inspect "$image:$GITHUB_SHA" --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"
