@@ -498,12 +498,22 @@ export function snapshot(base, head) {
         ...named,
         ...specs.filter((path) => !named.includes(path)),
       ];
-      for (const path of ordered)
+      for (const path of ordered) {
+        const source = read(path);
+        // Imports and setup above the first test do not show what is tested.
+        const body =
+          source
+            .split('\n')
+            .findIndex((row) => /^\s*test(?:\.\w+)*\(/.test(row)) + 1;
+        if (!body) continue;
         for (const term of terms) {
-          const [hit] = findLines(read(path), term, 1);
-          const served = hit && serve(path, Number.parseInt(hit, 10));
+          const line = findLines(source, term, 50)
+            .map((hit) => Number.parseInt(hit, 10))
+            .find((hit) => hit >= body);
+          const served = line && serve(path, line);
           if (served) return served;
         }
+      }
       return null;
     },
     inspect(name, input) {

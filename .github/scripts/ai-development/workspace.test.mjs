@@ -215,6 +215,13 @@ test('serves the spec page the issue names or the changed source appears in', ()
   );
   assert.match(unmatched.missingUiSpec(paths), /e2e\//);
 
+  // A name the spec imports is matched in a test, not on the import line.
+  const imported = gitSnapshot('HEAD', 'HEAD');
+  const fromBody = imported.provideUiSpec(['server/model.ts']);
+  assert.equal(fromBody.path, 'e2e/dialogs.spec.ts');
+  assert.ok(fromBody.line > 100);
+  assert.doesNotMatch(fromBody.page, /^\d+: import /m);
+
   const searched = gitSnapshot('HEAD', 'HEAD');
   const fromSource = searched.provideUiSpec(paths);
   assert.equal(fromSource.path, 'e2e/kingdom.spec.ts');
