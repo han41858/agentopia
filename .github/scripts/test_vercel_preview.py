@@ -62,6 +62,33 @@ class PreviewTest(unittest.TestCase):
         self.assertIn("context=Vercel Preview URL", args)
         self.assertIn("target_url=https://example.vercel.app", args)
 
+    def test_only_ready_matching_preview_is_published(self):
+        self.pull["labels"] = [{"name": "preview"}]
+        sha = self.pull["head"]["sha"]
+        ready = {"projectId": preview.settings()["projectId"], "gitSource": {"sha": sha},
+                 "readyState": "READY"}
+        url = "https://one.preview.example.test"
+        with patch.object(preview, "vercel", return_value=ready), patch.object(
+            preview, "github", return_value=json.dumps(self.pull)
+        ), patch.object(preview, "github_post", side_effect=[
+            {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {}
+        ]) as publish:
+            self.assertTrue(preview.publish_ready_preview(REPO, self.pull, url, "preview.example.test"))
+        self.assertEqual(publish.call_args_list[0].args[1]["ref"], sha)
+        self.assertEqual(publish.call_args_list[1].args[1]["environment_url"], url)
+        with patch.object(preview, "vercel", return_value={**ready, "gitSource": {"sha": "b" * 40}}), patch.object(
+            preview, "github_post"
+        ) as publish, self.assertRaises(RuntimeError):
+            preview.publish_ready_preview(REPO, self.pull, url, "preview.example.test")
+        publish.assert_not_called()
+        with patch.object(preview, "vercel", return_value=ready), patch.object(
+            preview, "github", return_value=json.dumps({**self.pull, "head": {**self.pull["head"], "sha": "b" * 40}})
+        ), patch.object(preview, "github_post") as publish:
+            self.assertFalse(preview.publish_ready_preview(REPO, self.pull, url, "preview.example.test"))
+        publish.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            preview.publish_ready_preview(REPO, self.pull, url, "vercel.app")
+
     def test_workflow_run_checks_repository_and_matches_current_head(self):
         run = {"event": "pull_request", "conclusion": "success",
                "head_repository": {"full_name": REPO},

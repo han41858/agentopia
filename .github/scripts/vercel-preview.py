@@ -1,11 +1,13 @@
 """Request a Vercel Git-source preview without checking out the PR."""
 import json
 import os
+import re
+import time
 import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 # The Vercel project and team identifiers are kept in this one file.
@@ -99,6 +101,63 @@ def preview(pull):
     return "https://" + deployment["url"], bool(existing["deployments"])
 
 
+DEPLOYMENT_ENVIRONMENT = "agentopia-preview"
+
+
+def github_post(path, body):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", "--method", "POST", path, "--input", "-"],
+        input=json.dumps(body), text=True, timeout=30,
+    ))
+
+
+def publish_ready_preview(repo, pull, url, host):
+    # The engine accepts an exact host or its subdomains. A shared Vercel
+    # suffix cannot prove that an address belongs to this project.
+    if (not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", host)
+            or host == "vercel.app" or host.count(".") < 1):
+        raise RuntimeError("프로젝트 전용 프리뷰 호스트를 확인하세요.")
+    address = urlsplit(url)
+    if (address.scheme != "https" or not address.hostname
+            or address.netloc != address.hostname or address.query or address.fragment
+            or address.path not in ("", "/")):
+        raise RuntimeError("프리뷰 URL이 올바르지 않습니다.")
+    if address.hostname != host and not address.hostname.endswith("." + host):
+        raise RuntimeError("현재 프리뷰 URL이 프로젝트 전용 허용 호스트에 속하지 않습니다.")
+    sha = pull["head"]["sha"]
+    project = settings()["projectId"]
+    deadline = time.monotonic() + 180
+    while True:
+        deployment = vercel(f"v13/deployments/{address.hostname}", {})
+        metadata = deployment.get("meta", {})
+        source = deployment.get("gitSource") or {}
+        if (deployment.get("projectId") != project
+                or (source.get("sha") or metadata.get("githubCommitSha")) != sha
+                or deployment.get("target") == "production"):
+            raise RuntimeError("프리뷰의 프로젝트·커밋·배포 대상을 확인할 수 없습니다.")
+        state = deployment.get("readyState")
+        if state == "READY":
+            break
+        if state not in {"QUEUED", "INITIALIZING", "BUILDING"} or time.monotonic() >= deadline:
+            raise RuntimeError("현재 커밋의 성공한 프리뷰를 확인할 수 없습니다.")
+        time.sleep(5)
+
+    latest = json.loads(github(f"repos/{repo}/pulls/{pull['number']}"))
+    if latest["head"]["sha"] != sha or not eligible(repo, latest):
+        return False
+    release = github_post(f"repos/{repo}/deployments", {
+        "ref": sha, "environment": DEPLOYMENT_ENVIRONMENT, "auto_merge": False,
+        "required_contexts": [], "transient_environment": True,
+        "production_environment": False,
+    })
+    if release.get("sha") != sha or release.get("environment") != DEPLOYMENT_ENVIRONMENT:
+        raise RuntimeError("GitHub Deployment에 현재 커밋이 기록되지 않았습니다.")
+    github_post(f"repos/{repo}/deployments/{release['id']}/statuses", {
+        "state": "success", "environment_url": url, "auto_inactive": False,
+    })
+    return True
+
+
 def requested_pulls(repo, event):
     if "issue" in event:
         yield from related(repo, event["issue"]["number"], from_issue=True)
@@ -142,6 +201,9 @@ def main():
                        "-f", "context=Vercel Preview URL", "-f", "state=success",
                        "-f", "description=Preview URL assigned", "-f", f"target_url={url}",
                        "--silent")
+                if host := os.environ.get("AI_PREVIEW_HOST"):
+                    if publish_ready_preview(repo, pull, url, host):
+                        summary.append(f"PR #{number} · 현재 커밋의 프리뷰 준비 완료 · {url}")
             else:
                 summary.append(f"PR #{number} · 대상 아님")
         except MissingVercelToken as error:

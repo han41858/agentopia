@@ -13,6 +13,7 @@ permissions:
   issues: read
   pull-requests: read
   statuses: write
+  deployments: write
 
 jobs:
   preview:
@@ -38,5 +39,6 @@ jobs:
       - name: 대상 PR 커밋의 프리뷰 요청
         env:
           GH_TOKEN: ${{ github.token }}
+          AI_PREVIEW_HOST: ${{ vars.AI_PREVIEW_HOST }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: python3 .github/scripts/vercel-preview.py

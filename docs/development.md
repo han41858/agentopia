@@ -348,3 +348,9 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 - 결과에는 근거로 `manualResumes`, `externalCommits`, `manualMerge`, `mergedBy`, `pullNumber`를 함께 기록합니다. 이슈가 다시 열리면 현재 결과를 `outcomeHistory`로 옮기고, 다시 완료되면 새 결과를 판정합니다.
 - 머지와 이슈 종료를 확인한 뒤 판정 근거(진행 댓글·PR 커밋)를 조회하지 못하면 결과를 추정하지 않고 `unclassified`(판정 불가)와 조회 오류를 `reason`에 남깁니다. 이 경우에도 완료 기록과 상위 이슈 인계(`child_closed`)는 그대로 진행합니다.
 - AI PR을 머지하지 않고 이슈를 완료로 종료한 경우는 두 완료 경로가 기록하지 않으므로 판정하지 않습니다.
+
+### 공통 엔진용 프리뷰 결과
+
+기존 Vercel 프리뷰 작업에서 `vercel-preview` 환경 변수 `AI_PREVIEW_HOST`에 프로젝트 전용 HTTPS 호스트의 도메인 부분을 설정하면, 공통 엔진에 전달할 GitHub Deployment를 추가로 기록합니다. 환경 이름은 `agentopia-preview`입니다. Vercel 프로젝트·PR 커밋·프리뷰 준비 상태를 확인하고 작업 PR의 현재 커밋에만 성공 상태와 URL을 기록합니다. `vercel.app`처럼 공유하는 호스트 전체를 허용하지 않습니다. 엔진에 지정할 호스트는 실제 배포마다 제공되는 주소를 해당 프로젝트로 제한할 수 있어야 합니다.
+
+이 연결은 프리뷰 결과를 제공합니다. 이슈의 `preview` 확인 대기와 `ai:manual-merge` 보류는 공통 엔진 전환에서 검증합니다. 운영 배포 작업은 이 결과를 사용하지 않습니다.
