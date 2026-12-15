@@ -95,7 +95,14 @@ export function Dialog({
 
     dialog.showModal();
     const viewport = window.visualViewport;
-    if (!viewport) return;
+    const repository = dialog.classList.contains('repository-dialog');
+    if (!viewport && !repository) return;
+
+    const fixedSections = repository
+      ? dialog.querySelectorAll(
+          '.dialog-heading, .repository-form, .repository-footer',
+        )
+      : [];
 
     function clearViewport(dialog: HTMLDialogElement) {
       dialog.removeAttribute('data-constrained-viewport');
@@ -103,16 +110,42 @@ export function Dialog({
       dialog.style.removeProperty('--dialog-viewport-height');
     }
 
+    function updateRepositoryLayout(visibleHeight: number) {
+      if (!dialog || !body || !repository) return;
+      dialog.toggleAttribute('data-compact-viewport', visibleHeight <= 480);
+      const panel = getComputedStyle(dialog);
+      const content = getComputedStyle(body);
+      const fixedHeight =
+        Array.from(fixedSections).reduce(
+          (height, section) => height + section.getBoundingClientRect().height,
+          0,
+        ) +
+        parseFloat(panel.borderTopWidth) +
+        parseFloat(panel.borderBottomWidth) +
+        parseFloat(content.paddingTop) +
+        parseFloat(content.paddingBottom);
+      // Reserve room for at least one usable list row, including its spacing.
+      dialog.toggleAttribute(
+        'data-body-scroll',
+        parseFloat(panel.maxHeight) - fixedHeight < 52,
+      );
+    }
+
     let frame = 0;
     const scheduleUpdate = () => {
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        const { height, offsetTop, scale } = viewport;
+        const layoutHeight = document.documentElement.clientHeight;
+        const { height, offsetTop, scale } = viewport ?? {
+          height: layoutHeight,
+          offsetTop: 0,
+          scale: 1,
+        };
         const zoomed = Math.abs(scale - 1) > 0.01;
         // 키보드가 레이아웃 뷰포트까지 줄이면 기존 dvh 제한을 사용합니다.
         // 가시 영역만 줄어드는 경우에는 Safari의 위아래 이동도 반영합니다.
-        if (!zoomed && height < document.documentElement.clientHeight - 1) {
+        if (!zoomed && height < layoutHeight - 1) {
           dialog.setAttribute('data-constrained-viewport', '');
           dialog.style.setProperty(
             '--dialog-viewport-center',
@@ -123,6 +156,8 @@ export function Dialog({
           clearViewport(dialog);
         }
 
+        updateRepositoryLayout(zoomed ? layoutHeight : height);
+
         const focused = document.activeElement;
         if (
           zoomed ||
@@ -132,28 +167,37 @@ export function Dialog({
         )
           return;
 
-        // 페이지까지 스크롤시키지 않고 팝업 본문에서만 입력란을 드러냅니다.
+        // 페이지는 움직이지 않고, 포커스가 속한 스크롤 영역만 보정합니다.
+        const scroller =
+          repository && !dialog.hasAttribute('data-body-scroll')
+            ? (focused.closest<HTMLElement>('.repository-results') ?? body)
+            : body;
         const field = focused.getBoundingClientRect();
-        const visible = body.getBoundingClientRect();
+        const visible = scroller.getBoundingClientRect();
         if (field.top < visible.top || field.height > visible.height) {
-          body.scrollTop += field.top - visible.top;
+          scroller.scrollTop += field.top - visible.top;
         } else if (field.bottom > visible.bottom) {
-          body.scrollTop += field.bottom - visible.bottom;
+          scroller.scrollTop += field.bottom - visible.bottom;
         }
       });
     };
 
+    const observer = repository ? new ResizeObserver(scheduleUpdate) : null;
+    fixedSections.forEach((section) => observer?.observe(section));
     scheduleUpdate();
-    viewport.addEventListener('resize', scheduleUpdate);
-    viewport.addEventListener('scroll', scheduleUpdate);
+    viewport?.addEventListener('resize', scheduleUpdate);
+    viewport?.addEventListener('scroll', scheduleUpdate);
     window.addEventListener('resize', scheduleUpdate);
     dialog.addEventListener('focusin', scheduleUpdate);
     return () => {
+      observer?.disconnect();
       window.cancelAnimationFrame(frame);
-      viewport.removeEventListener('resize', scheduleUpdate);
-      viewport.removeEventListener('scroll', scheduleUpdate);
+      viewport?.removeEventListener('resize', scheduleUpdate);
+      viewport?.removeEventListener('scroll', scheduleUpdate);
       window.removeEventListener('resize', scheduleUpdate);
       dialog.removeEventListener('focusin', scheduleUpdate);
+      dialog.removeAttribute('data-compact-viewport');
+      dialog.removeAttribute('data-body-scroll');
       clearViewport(dialog);
     };
   }, []);
