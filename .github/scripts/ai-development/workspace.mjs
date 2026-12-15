@@ -304,6 +304,8 @@ function isInspectable(path) {
   );
 }
 
+const namedExcerptLimit = 2500;
+
 export function issueSourceContext(body, { files, read }) {
   if (typeof body !== 'string') return [];
   const headings = [...body.matchAll(/^#{1,6}\s+([^\r\n]+)$/gm)];
@@ -344,11 +346,38 @@ export function issueSourceContext(body, { files, read }) {
         selected.set(path, line);
     }
   }
+  // Names the issue puts in backticks locate the code in a file it gives
+  // without a line.
+  const names = [
+    ...new Set(
+      [...body.matchAll(/`([A-Za-z_$][\w$]{3,})(?:\(\))?`/g)].map(
+        ([, name]) => name,
+      ),
+    ),
+  ].slice(0, 40);
   const excerpts = [];
   const fixturePaths = new Set();
-  for (const [path, line] of [...selected].slice(0, 6)) {
+  for (const [path, given] of [...selected].slice(0, 6)) {
     try {
       const content = read(path);
+      const rows = content.split('\n');
+      // A line past the end is stale: look the code up as if none was given.
+      let line = given <= rows.length ? given : 1;
+      if (line === 1) {
+        for (const name of names) {
+          const found = rows.findIndex(
+            (row) =>
+              row.includes(name) &&
+              !/^\s*(?:import|export)\b.*\bfrom\b|^\s*[\w$]+,?$|^\}\s*from\b/.test(
+                row,
+              ),
+          );
+          if (found > 0) {
+            line = found + 1;
+            break;
+          }
+        }
+      }
       if (path.startsWith('e2e/') && path.endsWith('.spec.ts')) {
         for (const [, specifier] of content.matchAll(
           /\bfrom\s+['"](\.{1,2}\/[^'"\r\n]+)['"]/g,
@@ -363,10 +392,20 @@ export function issueSourceContext(body, { files, read }) {
           if (fixture && !selected.has(fixture)) fixturePaths.add(fixture);
         }
       }
-      const excerpt = outputPage(content, Math.max(1, line - 6), 20).slice(
+      // A line the issue gives marks the code to change, so it gets more
+      // room than a bare path, whose opening lines are mostly imports.
+      let excerpt = outputPage(content, Math.max(1, line - 6), 20).slice(
         0,
         1000,
       );
+      if (line > 1) {
+        const shows = (page) => new RegExp(`^${line}: `, 'm').test(page);
+        const page = (start) =>
+          outputPage(content, start, 40).slice(0, namedExcerptLimit);
+        const around = page(Math.max(1, line - 10));
+        const wide = shows(around) ? around : page(line);
+        if (shows(wide)) excerpt = wide;
+      }
       if (excerpt) excerpts.push({ path, excerpt });
     } catch (error) {
       if (!(error instanceof WorkspaceError)) throw error;
