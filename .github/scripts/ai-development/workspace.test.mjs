@@ -536,6 +536,12 @@ test('issue context centers on the given line or a name the issue quotes', () =>
   assert.match(lined, /^51: /);
   assert.match(lined, /^61: /m);
   assert.ok(lined.length <= 2500 && lined.length > 1000);
+  // A line past the end of the file falls back instead of dropping the file.
+  assert.match(context('- `server/model.ts:900`'), /^1: import/);
+  assert.match(
+    context('- `server/model.ts:900`의 `branchWorkflows`'),
+    /^61:   return branchWorkflows\(\);$/m,
+  );
   // Without either, the opening lines keep the shorter limit.
   const bare = context('- `server/model.ts`, `missingName`');
   assert.match(bare, /^1: import/);

@@ -360,9 +360,10 @@ export function issueSourceContext(body, { files, read }) {
   for (const [path, given] of [...selected].slice(0, 6)) {
     try {
       const content = read(path);
-      let line = given;
+      const rows = content.split('\n');
+      // A line past the end is stale: look the code up as if none was given.
+      let line = given <= rows.length ? given : 1;
       if (line === 1) {
-        const rows = content.split('\n');
         for (const name of names) {
           const found = rows.findIndex(
             (row) =>
@@ -401,8 +402,9 @@ export function issueSourceContext(body, { files, read }) {
         const shows = (page) => new RegExp(`^${line}: `, 'm').test(page);
         const page = (start) =>
           outputPage(content, start, 40).slice(0, namedExcerptLimit);
-        excerpt = page(Math.max(1, line - 10));
-        if (!shows(excerpt)) excerpt = page(line);
+        const around = page(Math.max(1, line - 10));
+        const wide = shows(around) ? around : page(line);
+        if (shows(wide)) excerpt = wide;
       }
       if (excerpt) excerpts.push({ path, excerpt });
     } catch (error) {
