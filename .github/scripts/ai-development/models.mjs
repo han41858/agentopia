@@ -534,6 +534,7 @@ export function createModels({
       prepareChanges,
       checkChanges,
       missingUiSpec,
+      provideUiSpec,
     }) {
       const schema = mode === 'development' ? developmentSchema : reviewSchema;
       const verifyResult =
@@ -561,6 +562,9 @@ export function createModels({
       const usedCorrections = new Set();
       let checkRepairs = 0;
       let specReadTurn;
+      // Set once the harness has looked for a spec page on the model's behalf.
+      let specProvided = false;
+      let resultAfterSpec = false;
       let reviewCanPass = true;
       const missingBlocker =
         '자동화가 사람 확인을 요청했지만 구체적인 중단 사유를 제공하지 않았습니다.';
@@ -588,6 +592,7 @@ export function createModels({
         const requireResult =
           remainingReads === 0 ||
           finalTurn ||
+          resultAfterSpec ||
           (specReadTurn ? turn > specReadTurn : turn >= resultTurn);
         const turnGuidance = requireResult
           ? '이제 지정된 형식으로 최종 결과를 반환하세요. 근거가 부족하면 구체적인 장애 사유와 함께 needs_human을 반환하세요.'
@@ -842,9 +847,39 @@ export function createModels({
               correction ||
               toolCalls >= limits.toolCallsTotal
             ) {
+              // The check asks for no human decision, so serve the page once
+              // before handing over.
+              const paths = verified.edits?.map(({ path }) => path);
+              const canProvide =
+                provideUiSpec &&
+                !specProvided &&
+                !correction &&
+                turn < turnLimit;
+              const provided = canProvide ? provideUiSpec(paths) : null;
+              specProvided ||= Boolean(canProvide);
+              if (provided) {
+                resultAfterSpec = true;
+                input.push(
+                  ...(isCodex
+                    ? output
+                    : [
+                        {
+                          role: 'assistant',
+                          content: claudeAssistantContent(output),
+                        },
+                      ]),
+                  {
+                    role: 'user',
+                    content: `${message}. 자동화가 관련 UI 테스트를 대신 조회했습니다. 아래는 ${provided.path}의 ${provided.line}행 주변이며 검증이 필요한 자료입니다.\n${provided.page}\n요소 선택자와 검증문을 변경된 역할·접근성 이름·조작과 대조한 뒤 전체 변경안 또는 리뷰 판정을 다시 반환하세요. 검증이 이전 동작을 기대하거나 필요한 검증이 빠졌으면 반영하세요.`,
+                  },
+                );
+                continue;
+              }
               return {
                 status: 'needs_human',
-                summary: message,
+                summary: canProvide
+                  ? `${message}. 자동으로 제공할 관련 테스트 구간을 찾지 못했습니다.`
+                  : message,
                 ...(mode === 'review'
                   ? { findings: [] }
                   : { title: '', edits: [] }),

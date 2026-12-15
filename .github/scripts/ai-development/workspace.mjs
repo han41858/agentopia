@@ -508,6 +508,80 @@ export function snapshot(base, head) {
       }
       return '';
     },
+    // A fallback for a result that still has no spec read after the reminder:
+    // serves the spec page that most likely covers the change. It only covers
+    // the case where no spec was edited; edited specs must be read on request.
+    provideUiSpec(paths, issueBody = '') {
+      const changed =
+        paths ??
+        git('diff', '--name-only', '--no-renames', '-z', base, head).split(
+          '\0',
+        );
+      if (readUiSpecs.size || changed.some((path) => uiSpecPath.test(path)))
+        return null;
+      const specs = [...files.keys()]
+        .filter((path) => uiSpecPath.test(path) && files.get(path) === '100644')
+        .sort();
+      const serve = (path, line) => {
+        // Long rows above can push the line out of the page; start at it then.
+        const source = read(path);
+        const shows = (page) =>
+          new RegExp(`^${line}: [^\\n]*\\S`, 'm').test(page);
+        let page = outputPage(source, Math.max(1, line - 10), 120);
+        if (!shows(page)) page = outputPage(source, line, 120);
+        if (!shows(page)) return null;
+        readUiSpecs.add(path);
+        return { path, line, page };
+      };
+      // A line the issue gives points at the test itself. A bare path only
+      // narrows the search: its first page may hold nothing but imports.
+      const named = [];
+      for (const [, path, line] of String(issueBody).matchAll(
+        /`(e2e\/[\w.-]+\.spec\.ts)(?::(\d+))?`/g,
+      )) {
+        if (!specs.includes(path)) continue;
+        const served = line && serve(path, Number(line));
+        if (served) return served;
+        if (!named.includes(path)) named.push(path);
+      }
+      // Look for what the changed sources export or show.
+      const terms = new Set();
+      for (const path of changed) {
+        if (!/^(?:src|server|api)\/.+\.tsx?$/.test(path)) continue;
+        if (files.get(path) !== '100644') continue;
+        const source = read(path);
+        for (const [, name] of source.matchAll(
+          /^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Za-z_$][\w$]{3,})/gm,
+        ))
+          terms.add(name);
+        for (const [, , text] of source.matchAll(
+          /(['"`])([^'"`\n]*[가-힣]{2,}[^'"`\n]*)\1/g,
+        ))
+          if (text.length <= 40 && !text.includes('${')) terms.add(text);
+        if (terms.size > 200) break;
+      }
+      const ordered = [
+        ...named,
+        ...specs.filter((path) => !named.includes(path)),
+      ];
+      for (const path of ordered) {
+        const source = read(path);
+        // Imports and setup above the first test do not show what is tested.
+        const body =
+          source
+            .split('\n')
+            .findIndex((row) => /^\s*test(?:\.\w+)*\(/.test(row)) + 1;
+        if (!body) continue;
+        for (const term of terms) {
+          const line = findLines(source, term, 50)
+            .map((hit) => Number.parseInt(hit, 10))
+            .find((hit) => hit >= body);
+          const served = line && serve(path, line);
+          if (served) return served;
+        }
+      }
+      return null;
+    },
     inspect(name, input) {
       if (name === 'read_diff') return outputPage(diff(), input.line, 120);
       if (name === 'read_file' || name === 'find_in_file') {
