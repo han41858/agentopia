@@ -51,7 +51,7 @@ Vercel의 프로젝트·팀 식별자는 [`.github/vercel-project.json`](../.git
 
 ### 공통 엔진용 프리뷰 결과
 
-기존 Vercel 프리뷰 작업에서 `vercel-preview` 환경 변수 `AI_PREVIEW_HOST`에 프로젝트 전용 HTTPS 호스트의 도메인 부분을 설정하면, 공통 엔진에 전달할 GitHub Deployment를 추가로 기록합니다. 환경 이름은 `agentopia-preview`입니다. Vercel 프로젝트·PR 커밋·프리뷰 준비 상태를 확인하고 작업 PR의 현재 커밋에만 성공 상태와 URL을 기록합니다. `vercel.app`처럼 공유하는 호스트 전체를 허용하지 않습니다. 엔진에 지정할 호스트는 실제 배포마다 제공되는 주소를 해당 프로젝트로 제한할 수 있어야 합니다.
+기존 Vercel 프리뷰 작업에서 `vercel-preview` 환경 변수 `AI_PREVIEW_HOST`에 프로젝트 전용 HTTPS 호스트의 도메인 부분을 설정하면, 공통 엔진에 전달할 GitHub Deployment를 추가로 기록합니다. 환경 이름은 `agentopia-preview`입니다. Vercel 프로젝트·PR 커밋·프리뷰 준비 상태를 확인하고 작업 PR의 현재 커밋에만 성공 상태와 URL을 기록합니다. `vercel.app`처럼 공유하는 호스트 전체를 허용하지 않습니다. Vercel 기본 주소가 허용 호스트 밖이면 검증한 배포에 커밋별 별칭을 할당하므로, 해당 Vercel 프로젝트가 전용 도메인에서 별칭을 만들 수 있어야 합니다. 빌드 대기는 실패로 기록하지 않으며 Vercel 성공 통지에서 현재 PR을 다시 확인합니다. 이전 커밋의 Deployment는 배포 기록으로 유지하며, 공통 엔진은 현재 SHA의 기록만 조회합니다.
 
 이 연결은 프리뷰 결과를 제공합니다. 이슈의 `preview` 확인 대기와 `ai:manual-merge` 보류는 공통 엔진 전환에서 검증합니다. 운영 배포 작업은 이 결과를 사용하지 않습니다.
 
@@ -90,6 +90,8 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 - 필수 검사는 CI Job의 `name`이며 Ruleset의 필수 상태 검사와 같아야 합니다.
 - Step 이름은 개발 Job의 Step `name`입니다. 자동화 결과 집계가 이 세 Step의 결과로 순서 대기 실행을 구분합니다.
 - 실행 제목은 워크플로의 `run-name`입니다. 코드는 `이슈 #<번호>` 부분에서 이슈 번호를 읽으므로 이 부분만 고정하고, 앞의 표현은 워크플로가 정합니다.
+
+GitHub Deployment 환경 이름 `agentopia-preview`는 `vercel-preview.py`가 기록하며, 공통 엔진 전환 시 `preview.environment`에 같은 값을 사용합니다. `preview.host`는 `AI_PREVIEW_HOST`와 대조합니다.
 
 ## 자동 개발 이슈 작성 기준
 

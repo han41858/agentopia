@@ -98,6 +98,51 @@ class PreviewTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             preview.publish_ready_preview(REPO, self.pull, url, "vercel.app")
 
+    def test_ready_git_source_gets_a_commit_specific_alias(self):
+        self.pull["labels"] = [{"name": "preview"}]
+        sha = self.pull["head"]["sha"]
+        host = "preview.example.test"
+        alias = f"{sha}.{host}"
+        ready = {"id": "dpl_123", "projectId": preview.settings()["projectId"],
+                 "gitSource": {"sha": sha}, "readyState": "READY"}
+        with patch.object(preview, "vercel", side_effect=[ready, {"alias": alias}]) as api, patch.object(
+            preview, "github", side_effect=[json.dumps(self.pull), "[]"]
+        ), patch.object(preview, "github_post", side_effect=[
+            {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {}
+        ]) as publish:
+            self.assertTrue(preview.publish_ready_preview(REPO, self.pull, "https://build.vercel.app", host))
+        self.assertEqual(api.call_args.args, ("v2/deployments/dpl_123/aliases", {}, {"alias": alias}))
+        self.assertEqual(publish.call_args.args[1]["environment_url"], f"https://{alias}")
+
+    def test_waiting_build_defers_publication_and_production_is_rejected(self):
+        sha = self.pull["head"]["sha"]
+        pending = {"projectId": preview.settings()["projectId"], "gitSource": {"sha": sha},
+                   "readyState": "BUILDING"}
+        with patch.object(preview.time, "monotonic", side_effect=[0, 181]), patch.object(
+            preview, "vercel", return_value=pending
+        ), patch.object(preview, "github_post") as publish:
+            self.assertIsNone(preview.publish_ready_preview(
+                REPO, self.pull, "https://build.vercel.app", "preview.example.test"))
+        publish.assert_not_called()
+        for data in ({**pending, "target": "production"}, {**pending, "projectId": "other"}):
+            with self.subTest(data=data), patch.object(preview, "vercel", return_value=data), patch.object(
+                preview, "github_post"
+            ) as publish, self.assertRaises(RuntimeError):
+                preview.publish_ready_preview(REPO, self.pull, "https://build.vercel.app", "preview.example.test")
+            publish.assert_not_called()
+
+    def test_vercel_callback_reuses_existing_preview_only(self):
+        payload = {"project": {"id": preview.settings()["projectId"]}, "environment": "preview",
+                   "git": {"sha": self.pull["head"]["sha"]}}
+        event = {"sender": {"login": "vercel[bot]"}, "client_payload": payload}
+        with patch.object(preview, "github", return_value=json.dumps([self.pull])) as gh:
+            self.assertEqual(list(preview.requested_pulls(REPO, event)), [10])
+            self.assertEqual(list(preview.requested_pulls(REPO, {**event, "sender": {"login": "other"}})), [])
+            gh.assert_called_once()
+        with patch.object(preview, "vercel", return_value={"deployments": []}) as api:
+            self.assertEqual(preview.preview(self.pull, reuse_only=True), (None, False))
+            api.assert_called_once()
+
     def test_workflow_run_checks_repository_and_matches_current_head(self):
         run = {"event": "pull_request", "conclusion": "success",
                "head_repository": {"full_name": REPO},
