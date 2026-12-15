@@ -34,7 +34,8 @@ for check in 'npm test' 'npm run build' 'npm run test:ui -- --workers=2'; do
     cmp package-lock.json /opt/agentopia/package-lock.json
     cp -R . /tmp/project
     cd /tmp/project
-    cp -R /opt/agentopia/node_modules .
+    # Keep executables in the image because the runner mounts /tmp with noexec.
+    cp -Rs /opt/agentopia/node_modules .
     /bin/sh -ec "$1"
   ' "$check"
 done
