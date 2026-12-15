@@ -21,6 +21,7 @@
   padding-block: 10px;
 }
 .repository-dialog {
+  box-sizing: border-box;
   width: min(393px, calc(100% - 32px));
 }
 .dialog::backdrop {
@@ -362,12 +363,57 @@
     font-size: 16px;
   }
 }
+.repository-dialog .dialog-body {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
+.repository-dialog .repository-form {
+  flex: none;
+  margin: 0;
+}
+.repository-form input {
+  min-width: 0;
+}
+.repository-form .primary {
+  min-height: 44px;
+}
+.repository-results {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 7px;
+  padding: 2px;
+}
+.repository-results:empty {
+  display: none;
+}
+.repository-footer {
+  display: flow-root;
+  flex: none;
+}
+.repository-dialog[data-compact-viewport] .dialog-heading {
+  padding-block: 8px;
+}
+.repository-dialog[data-compact-viewport] .dialog-body {
+  padding-bottom: 10px;
+}
+@media (min-width: 300px) {
+  .repository-dialog[data-compact-viewport] .repository-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+.repository-dialog[data-body-scroll] .dialog-body {
+  display: block;
+  overflow: auto;
+}
+.repository-dialog[data-body-scroll] .repository-results {
+  overflow: visible;
+}
 .repository-options {
   display: grid;
   gap: 4px;
-  max-height: min(37dvh, 260px);
   min-width: 0;
-  overflow-y: auto;
   padding: 6px 9px 9px;
   border: 1px solid var(--rim);
   border-radius: 7px;
@@ -433,12 +479,14 @@
   gap: 8px;
   font-size: 12px;
 }
-.repository-actions,
-.repository-error {
+.repository-actions {
   margin-top: 9px;
 }
 .repository-error {
   white-space: pre-line;
+}
+.repository-error:not(:last-child) {
+  margin-bottom: 9px;
 }
 .primary {
   display: flex;

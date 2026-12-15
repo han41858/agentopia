@@ -55,6 +55,8 @@ async function seedHistory(page: Page, value: Item[] | string) {
 }
 
 async function openDialog(page: Page) {
+  const toolbar = page.getByRole('button', { name: '상단 도구 열기' });
+  if (await toolbar.isVisible()) await toolbar.click();
   await page.getByRole('button', { name: '저장소 관리' }).click();
   const dialog = page.getByRole('dialog', { name: '저장소 관리' });
   const recent = dialog.getByRole('group', { name: '최근 사용한 저장소' });
@@ -185,6 +187,173 @@ test.describe('최근 사용한 저장소', () => {
     const reopened = await openDialog(page);
     await expect(reopened.option(added)).not.toBeChecked();
   });
+
+  for (const { width, height, mode } of [
+    { width: 1280, height: 900, mode: 'world' },
+    { width: 1280, height: 400, mode: 'simple' },
+    { width: 390, height: 844, mode: 'world' },
+    { width: 320, height: 400, mode: 'simple' },
+  ] as const) {
+    test(`${width}×${height} ${mode}: 긴 이력과 검색 결과만 스크롤한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await seedHistory(page, [
+        { slug: added, private: false },
+        ...Array.from({ length: 27 }, (_, index) => ({
+          slug: `${owner}/recent-${index}`,
+          private: false,
+        })),
+      ]);
+      await openWorld(page, [alpha], mode);
+      let attempts = 0;
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        const account = params.get('owner');
+        if (!account) return route.fallback();
+        if (account === 'empty-account') {
+          if (++attempts === 1) {
+            return route.fulfill({
+              status: 503,
+              json: { error: '저장소 목록을 불러오지 못했습니다.' },
+            });
+          }
+          return route.fulfill({ json: { repositories: [] } });
+        }
+        if (params.get('cursor') === 'next-page') {
+          return route.fulfill({
+            json: { repositories: [{ slug: noPlaza, private: false }] },
+          });
+        }
+        return route.fulfill({
+          json: {
+            repositories: [
+              ...Array.from({ length: 28 }, (_, index) => ({
+                slug: `${owner}/result-${index}`,
+                private: false,
+              })),
+              { slug: added, private: false },
+            ],
+            next: 'next-page',
+          },
+        });
+      });
+
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      const { dialog, recent, option, save, summary } = await openDialog(page);
+      const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+      const browse = dialog.getByRole('button', { name: '목록 보기' });
+      const clear = dialog.getByRole('button', { name: '전체 삭제' });
+      const results = dialog.locator('.repository-results');
+      const body = dialog.locator('.dialog-body');
+      const found = dialog.getByRole('group', { name: '저장소 선택' });
+
+      await input.fill(owner);
+      await browse.click();
+      await expect(found.getByRole('checkbox')).toHaveCount(29);
+      await expect(save).toBeDisabled();
+      await option(added).check();
+      await expect(found.getByRole('checkbox', { name: added })).toBeChecked();
+      await expect(summary).toHaveText('추가 1개 · 제거 0개');
+      expect(savedRepositories(page)).toEqual([alpha]);
+
+      await expect(body).toHaveCSS('overflow-y', 'clip');
+      await expect(results).toHaveCSS('overflow-y', 'auto');
+      await expect(recent).toHaveCSS('overflow-y', 'visible');
+      await expect(found).toHaveCSS('overflow-y', 'visible');
+      await results.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await expect(clear).toBeInViewport({ ratio: 1 });
+      const fixed = [
+        dialog.getByRole('heading', { name: '저장소 관리' }),
+        dialog.getByRole('button', { name: '닫기' }),
+        input,
+        browse,
+        summary,
+        save,
+      ];
+      for (const control of fixed) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+      const positions = () => fixed.map((control) => control.boundingBox());
+      const before = await Promise.all(positions());
+      const scroll = await results.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+        const { top, bottom } = element.getBoundingClientRect();
+        return {
+          top,
+          bottom,
+          scrollTop: element.scrollTop,
+          clientHeight: element.clientHeight,
+          scrollHeight: element.scrollHeight,
+        };
+      });
+      const after = await Promise.all(positions());
+      expect(after).toEqual(before);
+      expect(scroll.scrollTop).toBeGreaterThan(0);
+      expect(scroll.clientHeight).toBeGreaterThan(0);
+      expect(await body.evaluate((element) => element.scrollTop)).toBe(0);
+      const [, , inputBox, browseBox, , saveBox] = after;
+      if (!inputBox || !browseBox || !saveBox) {
+        throw new Error('고정 조작 영역의 위치를 확인할 수 없습니다.');
+      }
+      expect(inputBox.y + inputBox.height).toBeLessThanOrEqual(scroll.top);
+      expect(browseBox.y + browseBox.height).toBeLessThanOrEqual(scroll.top);
+      expect(saveBox.y).toBeGreaterThanOrEqual(scroll.bottom);
+      if (height === 400) {
+        expect(Math.abs(inputBox.y - browseBox.y)).toBeLessThanOrEqual(1);
+        expect(inputBox.x + inputBox.width).toBeLessThan(browseBox.x);
+        expect(browseBox.height).toBeGreaterThanOrEqual(44);
+      }
+      console.info('저장소 관리 스크롤 전후 배치', {
+        width,
+        height,
+        mode,
+        before,
+        after,
+        scroll,
+      });
+
+      await expect(clear).not.toBeInViewport();
+      const more = dialog.getByRole('button', { name: '더 보기' });
+      await expect(more).toBeInViewport({ ratio: 1 });
+      await more.click();
+      await expect(found.getByRole('checkbox', { name: noPlaza })).toHaveCount(
+        1,
+      );
+      await expect(more).toHaveCount(0);
+
+      await input.fill('empty-account');
+      await browse.click();
+      const alert = dialog.getByRole('alert');
+      await expect(alert).toHaveText('저장소 목록을 불러오지 못했습니다.');
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await browse.click();
+      await expect(alert).toHaveCount(0);
+      const empty = dialog.getByText('조회 가능한 저장소가 없습니다.');
+      await empty.scrollIntoViewIfNeeded();
+      await expect(empty).toBeInViewport({ ratio: 1 });
+      await clear.click();
+      await expect(recent).toHaveCount(0);
+      const short = await results.evaluate((element) => ({
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      }));
+      expect(short.scrollHeight).toBe(short.clientHeight);
+      expect(short.clientHeight).toBeLessThan(scroll.clientHeight);
+      console.info('저장소 관리 빈 결과 배치', { width, height, mode, short });
+      await expect(summary).toHaveText('추가 1개 · 제거 0개');
+      expect(savedRepositories(page)).toEqual([alpha]);
+      await save.click();
+      await expect(dialog).toBeHidden();
+      await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
+    });
+  }
 
   test('왕국을 제거해도 이력에 남아 다시 고를 수 있다', async ({ page }) => {
     const github = await openWorld(page, [alpha, noPlaza]);

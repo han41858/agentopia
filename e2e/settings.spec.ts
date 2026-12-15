@@ -618,17 +618,29 @@ test.describe('모바일 팝업의 모의 키보드', () => {
         name: scenario.action,
         exact: true,
       });
-      const scrolled = await action.evaluate((button) => {
-        const body = button.closest<HTMLElement>('.dialog-body');
-        if (!body) throw new Error('Expected a scrollable dialog body');
-        const before = body.scrollTop;
-        body.scrollTop +=
-          button.getBoundingClientRect().bottom -
-          body.getBoundingClientRect().bottom +
-          2;
-        return body.scrollTop > before;
-      });
-      expect(scrolled).toBe(true);
+      if (scenario.action === '토큰 연결') {
+        const scrolled = await action.evaluate((button) => {
+          const body = button.closest<HTMLElement>('.dialog-body');
+          if (!body) throw new Error('Expected a scrollable dialog body');
+          const before = body.scrollTop;
+          body.scrollTop +=
+            button.getBoundingClientRect().bottom -
+            body.getBoundingClientRect().bottom +
+            2;
+          return body.scrollTop > before;
+        });
+        expect(scrolled).toBe(true);
+      } else {
+        await expect(dialog.locator('.dialog-body')).toHaveCSS(
+          'overflow-y',
+          'auto',
+        );
+        await expect(dialog.locator('.repository-results')).toHaveCSS(
+          'overflow-y',
+          'visible',
+        );
+        await expectInVisibleArea(input, area);
+      }
       await expect(input).toBeFocused();
       await expectInVisibleArea(heading, area);
       await expectInVisibleArea(close, area);
@@ -636,9 +648,65 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       await tapWithoutAutoScroll(page, action);
 
       if (scenario.action === '목록 보기') {
-        await expect(
-          dialog.getByRole('group', { name: '저장소 선택' }),
-        ).toBeVisible();
+        const option = dialog
+          .getByRole('group', { name: '저장소 선택' })
+          .getByRole('checkbox', { name: added });
+        const save = dialog.getByRole('button', { name: '저장', exact: true });
+        const body = dialog.locator('.dialog-body');
+        const results = dialog.locator('.repository-results');
+        await option.scrollIntoViewIfNeeded();
+        await expectInVisibleArea(option, area);
+        await tapWithoutAutoScroll(page, option);
+        await expect(option).toBeChecked();
+        await save.scrollIntoViewIfNeeded();
+        await expectInVisibleArea(save, area);
+        await expect(save).toBeEnabled();
+        expect(
+          await body.evaluate((element) => element.scrollTop),
+        ).toBeGreaterThan(0);
+        expect(savedRepositories(page)).toEqual([alpha]);
+
+        const middle = { height: 270, offsetTop: 40 };
+        await mockKeyboardViewport(page, middle);
+        await expect(body).toHaveCSS('overflow-y', 'clip');
+        await expect(results).toHaveCSS('overflow-y', 'auto');
+        await expectInVisibleArea(dialog, middle);
+        await expectInVisibleArea(input, middle);
+        await expectInVisibleArea(action, middle);
+        await expectInVisibleArea(save, middle);
+        await results.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        const before = await Promise.all([
+          input.boundingBox(),
+          save.boundingBox(),
+        ]);
+        const scroll = await results.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+          return { top: element.scrollTop, height: element.clientHeight };
+        });
+        expect(scroll.top).toBeGreaterThan(0);
+        expect(scroll.height).toBeGreaterThan(0);
+        const after = await Promise.all([
+          input.boundingBox(),
+          save.boundingBox(),
+        ]);
+        expect(after).toEqual(before);
+        console.info('모의 키보드 저장소 관리 배치', {
+          middle,
+          scroll,
+          before,
+          after,
+        });
+
+        await mockKeyboardViewport(page, null);
+        await expect(dialog).not.toHaveAttribute(
+          'data-constrained-viewport',
+          '',
+        );
+        await expect(body).toHaveCSS('overflow-y', 'clip');
+        await expect(input).toBeInViewport();
+        await expect(save).toBeInViewport();
         await tapWithoutAutoScroll(page, close);
         await expect(dialog).toBeHidden();
       } else if (scenario.action === '추가') {

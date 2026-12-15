@@ -97,7 +97,21 @@ export function RepositoryDialog({
   const [changes, setChanges] = useState<Map<string, boolean>>(new Map());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const resultsRef = useRef<HTMLDivElement>(null);
   const controller = useRef<AbortController>(null);
+  useEffect(() => {
+    const results = resultsRef.current;
+    if (!error || !results) return;
+
+    // Show the start of the error without moving focus or scrolling the map.
+    const body = results.closest<HTMLElement>('.dialog-body');
+    if (body && getComputedStyle(body).overflowY === 'auto') {
+      body.scrollTop +=
+        results.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    } else {
+      results.scrollTop = 0;
+    }
+  }, [error]);
   // An access check can outlive a render, so apply its result to the map as it
   // is then, not to the one captured when the check started.
   const latestSave = useRef(save);
@@ -289,7 +303,11 @@ export function RepositoryDialog({
 
   return (
     <Dialog title="저장소 관리" className="repository-dialog" close={close}>
-      <form className="token-form" onSubmit={submit} aria-busy={pending}>
+      <form
+        className="token-form repository-form"
+        onSubmit={submit}
+        aria-busy={pending}
+      >
         <input
           id="github-repository"
           aria-label="GitHub 계정 또는 저장소"
@@ -310,88 +328,92 @@ export function RepositoryDialog({
           {owner ? '목록 보기' : '추가'}
         </button>
       </form>
-      {recent.length > 0 && (
-        <>
-          <div className="repository-history-heading">
-            <span id="repository-history-title">최근 사용한 저장소</span>
-            <button
-              className="text-button"
-              type="button"
+      <div className="repository-results" ref={resultsRef}>
+        {error && (
+          <p className="fetch-error repository-error" role="alert">
+            {error}
+          </p>
+        )}
+        {recent.length > 0 && (
+          <>
+            <div className="repository-history-heading">
+              <span id="repository-history-title">최근 사용한 저장소</span>
+              <button
+                className="text-button"
+                type="button"
+                disabled={pending}
+                onClick={() => setHistory(forgetHistory())}
+              >
+                전체 삭제
+              </button>
+            </div>
+            <fieldset
+              className="repository-options"
               disabled={pending}
-              onClick={() => setHistory(forgetHistory())}
+              aria-labelledby="repository-history-title"
             >
-              전체 삭제
+              {recent.map((repo) => (
+                <div key={repo.slug} className="repository-history-row">
+                  {option(repo)}
+                  <button
+                    className="repository-history-forget"
+                    type="button"
+                    aria-label={`${repo.slug} 이력 삭제`}
+                    title="이력 삭제"
+                    onClick={() => setHistory(forgetHistory(repo.slug))}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </fieldset>
+          </>
+        )}
+        {page &&
+          (page.repositories.length ? (
+            <fieldset
+              className="repository-options"
+              disabled={pending}
+              aria-label="저장소 선택"
+            >
+              {page.repositories.map(option)}
+            </fieldset>
+          ) : (
+            <p>
+              {page.next
+                ? '이 페이지에 표시할 저장소가 없습니다.'
+                : '조회 가능한 저장소가 없습니다.'}
+            </p>
+          ))}
+        {page?.next && owner && (
+          <button
+            className="text-button"
+            disabled={pending}
+            onClick={() => void browse(owner, page.next)}
+          >
+            더 보기
+          </button>
+        )}
+      </div>
+      <div className="repository-footer">
+        {(page || changed || recent.length > 0) && (
+          <div className="repository-actions">
+            <span role="status">
+              {changed
+                ? `추가 ${additions.length}개 · 제거 ${removals.length}개`
+                : '변경 없음'}
+            </span>
+            <button
+              className="primary"
+              type="button"
+              disabled={pending || !changed}
+              onClick={saveChanges}
+            >
+              저장
             </button>
           </div>
-          <fieldset
-            className="repository-options"
-            disabled={pending}
-            aria-labelledby="repository-history-title"
-          >
-            {recent.map((repo) => (
-              <div key={repo.slug} className="repository-history-row">
-                {option(repo)}
-                <button
-                  className="repository-history-forget"
-                  type="button"
-                  aria-label={`${repo.slug} 이력 삭제`}
-                  title="이력 삭제"
-                  onClick={() => setHistory(forgetHistory(repo.slug))}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
-            ))}
-          </fieldset>
-        </>
-      )}
-      {page &&
-        (page.repositories.length ? (
-          <fieldset
-            className="repository-options"
-            disabled={pending}
-            aria-label="저장소 선택"
-          >
-            {page.repositories.map(option)}
-          </fieldset>
-        ) : (
-          <p>
-            {page.next
-              ? '이 페이지에 표시할 저장소가 없습니다.'
-              : '조회 가능한 저장소가 없습니다.'}
-          </p>
-        ))}
-      {page?.next && owner && (
-        <button
-          className="text-button"
-          disabled={pending}
-          onClick={() => void browse(owner, page.next)}
-        >
-          더 보기
-        </button>
-      )}
-      {(page || changed || recent.length > 0) && (
-        <div className="repository-actions">
-          <span role="status">
-            {changed
-              ? `추가 ${additions.length}개 · 제거 ${removals.length}개`
-              : '변경 없음'}
-          </span>
-          <button
-            className="primary"
-            type="button"
-            disabled={pending || !changed}
-            onClick={saveChanges}
-          >
-            저장
-          </button>
-        </div>
-      )}
-      {error && (
-        <p className="fetch-error repository-error" role="alert">
-          {error}
-        </p>
-      )}
+        )}
+      </div>
     </Dialog>
   );
 }
