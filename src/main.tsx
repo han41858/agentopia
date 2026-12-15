@@ -19,7 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  ListChecks,
+  LibraryBig,
   RefreshCw,
   Ticket,
 } from 'lucide-react';
@@ -516,7 +516,7 @@ function App() {
                   openSettings('repository', event.currentTarget)
                 }
               >
-                <ListChecks size={19} aria-hidden="true" />
+                <LibraryBig size={19} aria-hidden="true" />
               </button>
               <button
                 className="connect ticket-button"
