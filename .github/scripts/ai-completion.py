@@ -10,7 +10,7 @@ import sys
 import time
 
 from issue_journal import (REPO, GitHubError, api, checkpoint, classify_completion, event_id, outcome_text,
-                           record_event, repo)
+                           record_event, repo, selected_development_label)
 from sequential_development import gate
 
 
@@ -36,9 +36,9 @@ def eligible(issue, developer=None, *, snapshot=None):
     data = snapshot if snapshot is not None else repo(f"issues/{issue}")
     labels = {label["name"] for label in data["labels"]}
     roles = {"codex": "ai:develop", "claude": "ai:develop:claude"}
-    selected = labels.intersection(roles.values())
-    return (data["state"] == "open" and "ai:stop" not in labels and len(selected) == 1
-            and (developer is None or roles.get(developer) in selected))
+    selected = selected_development_label(labels)
+    return (data["state"] == "open" and "ai:stop" not in labels and selected is not None
+            and (developer is None or roles.get(developer) == selected))
 
 
 def fingerprint(*parts):

@@ -80,6 +80,17 @@ class SequenceTest(unittest.TestCase):
         child.update(state="closed", state_reason="completed")
         self.complete.add(number)
 
+    def test_both_child_labels_require_codex_approval(self):
+        self.approve_first()
+        self.children[0]["labels"].append({"name": "ai:develop"})
+        self.assertEqual(sequence.reconcile(10), "waiting")
+        self.dispatch.assert_not_called()
+        self.accepted[21] = "ai:develop"
+        self.assertEqual(sequence.reconcile(10), "active")
+        self.dispatch.assert_called_once_with(21, 10)
+        self.assertEqual(sequence.gate(21, sequence_parent=10), (True, 10))
+        self.assertEqual(sequence.gate(20), (False, 10))
+
     def test_follows_github_order_without_skipping_unapproved_first(self):
         self.assertEqual(sequence.gate(99, initial=True), (True, None))
         self.assertEqual(sequence.gate(20, initial=True), (False, 10))

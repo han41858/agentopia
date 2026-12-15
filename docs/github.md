@@ -78,7 +78,7 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 
 ### 상태 기록의 구분
 
-`github-actions[bot]`이 이슈 댓글 끝에 남긴 `<!-- <저장소 이름>-ai-state:<Base64 JSON> -->` 표식을 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/d9d2c7c77c9a03f5ae0b57bf3fc65f9e3d5656af/docs/ai-automation-state.md) 기준으로 둘 중 하나로 구분합니다.
+`github-actions[bot]`이 이슈 댓글 끝에 남긴 `<!-- <저장소 이름>-ai-state:<Base64 JSON> -->` 표식을 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/547c8ee603024f972183b7f7cae008816f001bbf/docs/ai-automation-state.md) 기준으로 둘 중 하나로 구분합니다.
 
 | 구분   | 조건                                                                                              | 처리                                                                |
 | ------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |

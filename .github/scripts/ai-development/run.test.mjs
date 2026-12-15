@@ -68,6 +68,9 @@ const recoveryCases = {
     'review-no-change',
     'review-human',
     'claude-label',
+    'both-developer-labels',
+    'lower-priority-label-event',
+    'developer-priority-changed',
     'completion-dispatch',
     'blocked-ci',
     'blocked-ci-drift',
@@ -212,9 +215,13 @@ function registerRecoveryCase(group, testCase) {
         }),
       );
     }
-    const claudeDeveloper = scenario === 'claude-label';
+    const developerChanged = scenario === 'developer-priority-changed';
+    const claudeDeveloper = scenario === 'claude-label' || developerChanged;
+    const lowerPriorityEvent = scenario === 'lower-priority-label-event';
+    const bothLabels =
+      scenario === 'both-developer-labels' || lowerPriorityEvent;
     const branch = claudeDeveloper ? 'ai/issue-15-claude' : 'ai/issue-15-codex';
-    if (claudeDeveloper) {
+    if (claudeDeveloper || bothLabels) {
       process.env.GITHUB_EVENT_NAME = 'issues';
       writeFileSync(
         event,
@@ -222,7 +229,12 @@ function registerRecoveryCase(group, testCase) {
           repository: { full_name: repository },
           sender: { login: 'tester' },
           action: 'labeled',
-          label: { name: 'ai:develop:claude' },
+          label: {
+            name:
+              claudeDeveloper || lowerPriorityEvent
+                ? 'ai:develop:claude'
+                : 'ai:develop',
+          },
           issue: { number: 15 },
         }),
       );
@@ -604,6 +616,8 @@ function registerRecoveryCase(group, testCase) {
               : 'open',
           labels: [
             { name: claudeDeveloper ? 'ai:develop:claude' : 'ai:develop' },
+            ...(bothLabels ? [{ name: 'ai:develop:claude' }] : []),
+            ...(developerChanged && resumed ? [{ name: 'ai:develop' }] : []),
             ...(blocked ? [{ name: 'ai:stop' }] : []),
           ],
         });
@@ -980,6 +994,37 @@ function registerRecoveryCase(group, testCase) {
     )
       await assert.rejects(import(runner + '?first'));
     else await import(runner + '?first');
+    if (lowerPriorityEvent) {
+      assert.equal(last, undefined);
+      assert.equal(developmentCalls, 0);
+      assert.match(
+        readFileSync(stepSummary, 'utf8'),
+        /선택되지 않은 개발 승인 라벨/,
+      );
+      return;
+    }
+    if (bothLabels || developerChanged) {
+      assert.equal(saved().status, 'ready');
+      assert.equal(saved().developer, developerChanged ? 'claude' : 'codex');
+      assert.equal(developmentCalls, 1);
+      if (developerChanged) {
+        resumed = true;
+        process.env.GITHUB_RUN_ID = '2';
+        process.env.GITHUB_EVENT_NAME = 'workflow_dispatch';
+        writeFileSync(
+          event,
+          JSON.stringify({
+            repository: { full_name: repository },
+            sender: { login: 'tester' },
+          }),
+        );
+        await import(runner + '?changed-developer');
+        assert.equal(developmentCalls, 1);
+        assert.equal(saved().status, 'needs_human');
+        assert.match(saved().reason, /개발 담당 라벨/);
+      }
+      return;
+    }
     if (manualCi) {
       const preReview =
         scenario === 'manual-ci-pre-review' || manualCiBaseShift;

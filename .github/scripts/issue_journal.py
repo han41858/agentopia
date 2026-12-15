@@ -86,6 +86,14 @@ def checkpoint(issue):
     return None, None
 
 
+# Ordered by the common v2 policy when both approvals are present.
+DEVELOPMENT_LABELS = ("ai:develop", "ai:develop:claude")
+
+
+def selected_development_label(labels):
+    return next((label for label in DEVELOPMENT_LABELS if label in labels), None)
+
+
 OUTCOMES = {"autonomous": "무개입 완료", "resumed": "재개 후 자동 완료", "manual": "수동 완료",
             "unclassified": "판정 불가"}
 ACTIONS_GIT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
