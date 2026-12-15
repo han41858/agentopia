@@ -363,10 +363,21 @@
     font-size: 16px;
   }
 }
+.repository-dialog {
+  /* Move existing heading space inside the clip edge (2px outline + 4px offset). */
+  --repository-focus-clearance: 6px;
+}
+.repository-dialog .dialog-heading {
+  padding-bottom: calc(14px - var(--repository-focus-clearance));
+}
+.repository-dialog[data-constrained-viewport] .dialog-heading {
+  padding-bottom: calc(10px - var(--repository-focus-clearance));
+}
 .repository-dialog .dialog-body {
   display: flex;
   flex-direction: column;
   overflow: clip;
+  padding-top: var(--repository-focus-clearance);
 }
 .repository-dialog .repository-form {
   flex: none;
@@ -393,7 +404,7 @@
   flex: none;
 }
 .repository-dialog[data-compact-viewport] .dialog-heading {
-  padding-block: 8px;
+  padding-block: 8px calc(8px - var(--repository-focus-clearance));
 }
 .repository-dialog[data-compact-viewport] .dialog-body {
   padding-bottom: 10px;
