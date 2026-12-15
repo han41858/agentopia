@@ -348,3 +348,10 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 - 결과에는 근거로 `manualResumes`, `externalCommits`, `manualMerge`, `mergedBy`, `pullNumber`를 함께 기록합니다. 이슈가 다시 열리면 현재 결과를 `outcomeHistory`로 옮기고, 다시 완료되면 새 결과를 판정합니다.
 - 머지와 이슈 종료를 확인한 뒤 판정 근거(진행 댓글·PR 커밋)를 조회하지 못하면 결과를 추정하지 않고 `unclassified`(판정 불가)와 조회 오류를 `reason`에 남깁니다. 이 경우에도 완료 기록과 상위 이슈 인계(`child_closed`)는 그대로 진행합니다.
 - AI PR을 머지하지 않고 이슈를 완료로 종료한 경우는 두 완료 경로가 기록하지 않으므로 판정하지 않습니다.
+
+### 공통 엔진 전환 전 저장소 설정 점검
+
+- `main` Ruleset의 필수 검사 이름은 **테스트 및 빌드**, **UI 테스트**입니다. `.github/rulesets/main.json`은 두 이름을 유지하며 최신 기준 브랜치 반영을 요구합니다. 관리자가 활성 Ruleset에도 이 값을 적용해야 합니다. 저장소 파일을 머지해도 GitHub Ruleset이 자동으로 갱신되지는 않습니다.
+- GitHub에서 squash 머지 허용과 `ai-development` 환경의 배포 브랜치가 `main` 하나인 것을 확인했습니다.
+- 개발·보류 라벨 정의는 `ai:develop`, `ai:develop:claude`, `ai:sequential`, `preview`, `ai:manual-merge`, `ai:stop`입니다.
+- 관리자는 `ai-development` 환경에서 `AI_STATE_KEY`, `AI_PUBLISH_TOKEN`, `AI_MERGE_TOKEN`, 두 공급자 API 키와 모델 변수를 확인합니다. 게시·머지 토큰을 서로 분리하고 보호 규칙 우회 권한을 부여하지 않습니다. 환경 비밀과 변수의 목록은 이 점검에 사용한 연결 권한으로 조회할 수 없었습니다.
