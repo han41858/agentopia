@@ -320,16 +320,16 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 
 #### 검사용 이미지와 전환 검증
 
-`.github/v2-verification/Dockerfile`은 현재 잠금 파일로 Node 의존성과 Chromium headless shell을 이미지에 준비합니다. `v2 검사용 이미지 검증` 워크플로는 이미지 구성이나 잠금 파일이 바뀌는 PR에서 이미지를 빌드하고, 네트워크를 차단한 컨테이너에서 포맷·Node 테스트·빌드·UI 테스트를 실행합니다. 로컬에서도 커밋한 후보에서 같은 검사를 실행할 수 있습니다.
+`.github/ai-validation/Dockerfile`은 현재 잠금 파일로 Node 의존성과 Chromium headless shell을 이미지에 준비합니다. `AI 개발 검사용 이미지` 워크플로는 이미지 구성, 잠금 파일, 제품 코드나 UI 테스트가 바뀌는 PR에서 이미지를 빌드하고, 네트워크를 차단한 컨테이너에서 포맷·Node 테스트·빌드·UI 테스트를 실행합니다. 로컬에서도 커밋한 후보에서 같은 검사를 실행할 수 있습니다.
 
 ```sh
-docker build -f .github/v2-verification/Dockerfile -t agentopia-v2-verification .
-bash .github/v2-verification/smoke.sh agentopia-v2-verification
+docker build -f .github/ai-validation/Dockerfile -t agentopia-ai-validation .
+bash .github/ai-validation/smoke.sh agentopia-ai-validation
 ```
 
-워크플로는 이미지를 빌드하고 검사합니다. 전환용 이미지를 게시할 때는 GitHub 호스팅 러너가 인증 없이 내려받을 수 있는 레지스트리의 이미지 다이제스트를 설정에 고정합니다. 이미지와 후보의 `package.json` 또는 `package-lock.json`이 달라지면 새 이미지로 다시 검증합니다. 잠금 파일을 바꾸는 PR은 새 이미지가 준비된 뒤 공통 엔진으로 검사할 수 있습니다.
+이미지를 게시할 때는 `main`의 워크플로를 `publish` 입력으로 수동 실행합니다. 검증이 끝난 이미지가 재빌드 없이 GHCR에 게시되고 실행 요약에 다이제스트가 기록됩니다. 공통 엔진을 전환하기 전에 해당 패키지를 인증 없이 내려받을 수 있는지 확인한 뒤 다이제스트를 설정에 고정합니다. 후보의 `package.json` 또는 `package-lock.json`이 이미지와 달라지면 새 이미지로 다시 검증합니다. 공통 엔진 설정을 추가하는 PR에서는 `smoke.sh`가 설정에 들어 있는 포맷·검사 명령을 실행하도록 맞춥니다.
 
-운영 엔진 전환 전에는 다음 결과를 기록합니다.
+운영 엔진 전환 PR의 검증 섹션에 다음 결과와 Actions 실행 링크를 남깁니다.
 
 - 쓰기 권한자의 개발 승인부터 Draft PR, 독립 리뷰, 필수 CI, 머지 및 이슈 완료까지 확인합니다. 두 개발 라벨이 함께 있으면 Codex가 개발하는지 확인합니다.
 - `preview`의 현재 HEAD에만 `agentopia-preview` Deployment와 성공 상태가 기록되는지, 커밋이 바뀌면 새 프리뷰가 필요해지는지 확인합니다. `ai:manual-merge`에서는 사람이 머지할 때까지 대기하는지 확인합니다.
