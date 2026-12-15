@@ -7,7 +7,7 @@ import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 # The Vercel project and team identifiers are kept in this one file.
@@ -100,7 +100,7 @@ def preview(pull, *, reuse_only=False):
                           "ref": head["ref"], "sha": head["sha"]},
             "meta": {"agentopiaPreview": key},
         })
-    return "https://" + deployment["url"], bool(existing["deployments"])
+    return deployment["url"], bool(existing["deployments"])
 
 
 DEPLOYMENT_ENVIRONMENT = "agentopia-preview"
@@ -113,22 +113,19 @@ def github_post(path, body):
     ))
 
 
-def publish_ready_preview(repo, pull, url, host):
-    # The engine accepts an exact host or its subdomains. A shared Vercel
-    # suffix cannot prove that an address belongs to this project.
-    if (not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
-            or host == "vercel.app"):
-        raise RuntimeError("프로젝트 전용 프리뷰 호스트를 확인하세요.")
-    address = urlsplit(url)
-    if (address.scheme != "https" or not address.hostname
-            or address.netloc != address.hostname or address.query or address.fragment
-            or address.path not in ("", "/")):
-        raise RuntimeError("프리뷰 URL이 올바르지 않습니다.")
+def vercel_preview_host(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9-]+\.vercel\.app", value):
+        raise RuntimeError("Vercel 배포 주소를 확인할 수 없습니다.")
+    return value
+
+
+def publish_ready_preview(repo, pull, deployment_host):
+    deployment_host = vercel_preview_host(deployment_host)
     sha = pull["head"]["sha"]
     project = settings()["projectId"]
     deadline = time.monotonic() + 180
     while True:
-        deployment = vercel(f"v13/deployments/{address.hostname}", {})
+        deployment = vercel(f"v13/deployments/{deployment_host}", {})
         metadata = deployment.get("meta", {})
         source = deployment.get("gitSource") or {}
         if (deployment.get("projectId") != project
@@ -147,18 +144,8 @@ def publish_ready_preview(repo, pull, url, host):
     latest = json.loads(github(f"repos/{repo}/pulls/{pull['number']}"))
     if latest["head"]["sha"] != sha or not eligible(repo, latest):
         return False
-    # Do not use a branch alias: it can move to a different commit after the
-    # reviewer sees it. The SHA-specific alias only serves this result.
-    if address.hostname != host and not address.hostname.endswith("." + host):
-        deployment_id = deployment.get("id")
-        if not isinstance(deployment_id, str) or not re.fullmatch(r"dpl_[A-Za-z0-9]+", deployment_id):
-            raise RuntimeError("프리뷰 배포의 식별자를 확인할 수 없습니다.")
-        alias = f"{sha}.{host}"
-        if alias not in (deployment.get("alias") or []):
-            assigned = vercel(f"v2/deployments/{deployment_id}/aliases", {}, {"alias": alias})
-            if assigned.get("alias") != alias:
-                raise RuntimeError("현재 커밋의 전용 프리뷰 주소를 확인할 수 없습니다.")
-        url = "https://" + alias
+    # Use the deployment's canonical URL, even when lookup used an alias.
+    url = "https://" + vercel_preview_host(deployment.get("url"))
     query = urlencode({"sha": sha, "environment": DEPLOYMENT_ENVIRONMENT, "per_page": 1})
     existing = json.loads(github(f"repos/{repo}/deployments?{query}"))
     if existing:
@@ -168,7 +155,7 @@ def publish_ready_preview(repo, pull, url, host):
                 f"repos/{repo}/deployments/{latest_release['id']}/statuses?per_page=1"
             ))
             if statuses and statuses[0].get("state") == "success" and statuses[0].get("environment_url") == url:
-                return True
+                return url
     release = github_post(f"repos/{repo}/deployments", {
         "ref": sha, "environment": DEPLOYMENT_ENVIRONMENT, "auto_merge": False,
         "required_contexts": [], "transient_environment": True,
@@ -179,7 +166,7 @@ def publish_ready_preview(repo, pull, url, host):
     github_post(f"repos/{repo}/deployments/{release['id']}/statuses", {
         "state": "success", "environment_url": url, "auto_inactive": False,
     })
-    return True
+    return url
 
 
 def requested_pulls(repo, event):
@@ -234,24 +221,22 @@ def main():
                 continue
             if eligible(repo, pull):
                 callback = "client_payload" in event
-                host = os.environ.get("AI_PREVIEW_HOST")
-                if callback and not host:
-                    continue
-                url, reused = preview(pull, reuse_only=True) if callback else preview(pull)
-                if url is None:
+                deployment_host, reused = preview(pull, reuse_only=callback)
+                if deployment_host is None:
                     continue
                 summary.append(f"PR #{number} · " + ("기존 프리뷰 재사용" if reused else "신규 프리뷰 요청"))
-                print(f"PR #{number} · {url}", flush=True)
-                github("--method", "POST", f"repos/{repo}/statuses/{pull['head']['sha']}",
-                       "-f", "context=Vercel Preview URL", "-f", "state=success",
-                       "-f", "description=Preview URL assigned", "-f", f"target_url={url}",
-                       "--silent")
-                if host:
-                    published = publish_ready_preview(repo, pull, url, host)
-                    if published is None:
-                        summary.append(f"PR #{number} · 프리뷰 빌드 대기")
-                    elif published:
-                        summary.append(f"PR #{number} · 현재 커밋의 프리뷰 준비 완료")
+                url = publish_ready_preview(repo, pull, deployment_host)
+                if url is None:
+                    summary.append(f"PR #{number} · 프리뷰 빌드 대기")
+                elif url:
+                    print(f"PR #{number} · {url}", flush=True)
+                    github("--method", "POST", f"repos/{repo}/statuses/{pull['head']['sha']}",
+                           "-f", "context=Vercel Preview URL", "-f", "state=success",
+                           "-f", "description=Preview ready", "-f", f"target_url={url}",
+                           "--silent")
+                    summary.append(f"PR #{number} · 현재 커밋의 프리뷰 준비 완료")
+                else:
+                    summary.append(f"PR #{number} · 현재 커밋의 프리뷰 게시 조건 변경")
             else:
                 summary.append(f"PR #{number} · 대상 아님")
         except MissingVercelToken as error:
