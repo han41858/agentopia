@@ -1,4 +1,5 @@
 name: AI 개발 진단 · 이슈 516
+run-name: AI 개발 진단 · 이슈 #516
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnose:
+    name: 이슈 516 실행 진단
     if: github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' && inputs.issue == '516' && inputs.resume
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -37,16 +39,20 @@ jobs:
           ENGINE_SHA: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
         run: |
           set -euo pipefail
+          pins=$(grep -oE 'han41858/ai-dev-workflows@[[:xdigit:]]+' .github/workflows/ai-development.yml | sort -u)
+          test "$pins" = "han41858/ai-dev-workflows@$ENGINE_SHA"
           engine="$RUNNER_TEMP/agentopia-engine"
           git init --quiet --object-format=sha256 "$engine"
           git -C "$engine" fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$ENGINE_SHA"
           git -C "$engine" checkout --quiet --detach FETCH_HEAD
           test "$(git -C "$engine" rev-parse HEAD)" = "$ENGINE_SHA"
-          git -C "$engine" apply --check "$GITHUB_WORKSPACE/.github/ai-validation/516-execution-diagnostic.patch"
-          git -C "$engine" apply "$GITHUB_WORKSPACE/.github/ai-validation/516-execution-diagnostic.patch"
+          git -C "$engine" apply --check "$GITHUB_WORKSPACE/.github/diagnostics/516-execution-diagnostic.patch"
+          git -C "$engine" apply "$GITHUB_WORKSPACE/.github/diagnostics/516-execution-diagnostic.patch"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
+      - name: 진단 필터 검증
+        run: node --test "$RUNNER_TEMP/agentopia-engine/test/execution-diagnostic.test.mjs"
       - name: 이슈 516 개발 단계 재개
         env:
           AI_STAGE: develop

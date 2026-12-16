@@ -22,9 +22,24 @@
        halt &&
 --- /dev/null
 +++ b/src/execution-diagnostic.ts
-@@ -0,0 +1,46 @@
-+const locations =
-+  /\/(workspace\.ts|development\.ts|pipeline\.ts|session\.ts|github\/client\.ts):(\d{1,6}):(\d{1,5})\)?$/u;
+@@ -0,0 +1,64 @@
++const locations = /\/src\/([a-z/-]+\.(?:ts|mjs)):(\d{1,6}):(\d{1,5})\)?$/u;
++const files = new Set([
++  'cli.ts',
++  'dependencies.ts',
++  'development.ts',
++  'github/client.ts',
++  'github/journal.ts',
++  'model/model-usage.mjs',
++  'model/models.mjs',
++  'pipeline.ts',
++  'policy.ts',
++  'preview.ts',
++  'reconcile.ts',
++  'session.ts',
++  'verified-deployment.ts',
++  'workspace.ts',
++]);
 +const codes = new Set([
 +  'ECONNRESET',
 +  'ETIMEDOUT',
@@ -57,21 +72,24 @@
 +          ? 'SyntaxError'
 +          : 'Error';
 +  const code = errorCode(error) ?? errorCode(error.cause);
-+  const location = (error.stack ?? '')
++  const frames = (error.stack ?? '')
 +    .split('\n')
 +    .slice(1)
 +    .filter((line) => /^\s+at /u.test(line))
 +    .map((line) => locations.exec(line))
-+    .find(Boolean);
++    .flatMap((match) =>
++      match && files.has(match[1]) ? [`${match[1]}:${match[2]}:${match[3]}`] : [],
++    )
++    .slice(0, 5);
 +  return {
 +    type,
 +    ...(code ? { code } : {}),
-+    ...(location ? { frame: `${location[1]}:${location[2]}:${location[3]}` } : {}),
++    ...(frames.length ? { frames } : {}),
 +  };
 +}
 --- /dev/null
 +++ b/test/execution-diagnostic.test.mjs
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,46 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +import { executionDiagnostic } from '../src/execution-diagnostic.ts';
@@ -85,7 +103,7 @@
 +  assert.deepEqual(executionDiagnostic(error), {
 +    type: 'TypeError',
 +    code: 'UND_ERR_SOCKET',
-+    frame: 'github/client.ts:29:5',
++    frames: ['github/client.ts:29:5'],
 +  });
 +});
 +
@@ -96,4 +114,25 @@
 +  assert.deepEqual(executionDiagnostic({ token: 'secret' }), {
 +    type: 'UnknownError',
 +  });
++});
++
++test('retains up to five allowlisted frames in error order', () => {
++  const error = new Error('ignored');
++  error.stack = [
++    'Error: ignored',
++    '    at f (file:///private/src/github/journal.ts:29:5)',
++    '    at f (file:///private/src/model/models.mjs:11:2)',
++    '    at f (file:///private/src/customer.ts:1:2)',
++    ...Array.from(
++      { length: 5 },
++      (_, i) => `    at f (file:///private/src/workspace.ts:${i + 1}:2)`,
++    ),
++  ].join('\n');
++  assert.deepEqual(executionDiagnostic(error).frames, [
++    'github/journal.ts:29:5',
++    'model/models.mjs:11:2',
++    'workspace.ts:1:2',
++    'workspace.ts:2:2',
++    'workspace.ts:3:2',
++  ]);
 +});
