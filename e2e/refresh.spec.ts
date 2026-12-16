@@ -1,3 +1,4 @@
+import { openKingdomOrder } from './settings-helpers.ts';
 import type { Report } from '../server/model.ts';
 import { alpha, alphaReport, empty, emptyReport, noPlaza } from './fixtures.ts';
 import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
@@ -1049,8 +1050,8 @@ for (const width of [1280, 320, 411]) {
       await expect(page.getByRole('dialog')).toHaveCount(0);
 
       await setTools(true);
-      await page.getByRole('button', { name: '왕국 순서 조정' }).click();
-      const order = page.getByRole('dialog', { name: '왕국 순서 조정' });
+      await openKingdomOrder(page);
+      const order = page.getByRole('dialog', { name: '저장소 관리' });
       const card = order.locator('.kingdom-order-card').first();
       await card.scrollIntoViewIfNeeded();
       const box = await card.boundingBox();
