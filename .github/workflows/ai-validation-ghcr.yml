@@ -1,0 +1,29 @@
+name: AI 개발 검사 이미지 접근 확인
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ai-validation-ghcr.yml'
+  workflow_dispatch:
+
+permissions:
+  packages: read
+
+jobs:
+  pull:
+    name: GHCR 다이제스트 읽기
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 게시된 이미지 확인
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/han41858/agentopia/ai-validation@sha256:0f07d855b28a190b5da94e823f8285dac2fac1723b3af4e88449991e5731f5c8
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/agentopia-ghcr"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username x-access-token --password-stdin
+          docker pull "$IMAGE"
+          docker image inspect "$IMAGE" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -Fx -- "$IMAGE"
+          printf '%s\n' "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
