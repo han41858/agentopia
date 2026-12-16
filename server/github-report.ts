@@ -4,7 +4,12 @@ import { indexPulls } from './pull-index.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
 import { preferredPalaceBranches } from './branch-roads.ts';
 import type { BranchInventory } from './branch-roads.ts';
-import { branchWorkflows } from './palace-health.ts';
+import {
+  branchWorkflows,
+  withoutRemovedWorkflows,
+  workflowFileBranches,
+  type BranchWorkflows,
+} from './palace-health.ts';
 import { observeGitHub } from './github-query.ts';
 import {
   makeForges,
@@ -599,7 +604,11 @@ export async function getReport(
           ]
         : [],
     ),
-    branchWorkflows: branchWorkflows(runs),
+    branchWorkflows: await readCurrentBranchWorkflows(
+      get,
+      branchWorkflows(runs),
+      listTtl,
+    ),
     releases,
     tags: tags.map(({ name, committedAt }) => ({ name, committedAt })),
     tagsPartial: tagResult?.partial,
@@ -607,6 +616,89 @@ export async function getReport(
     warnings: [...warnings].sort(),
     unverified,
   };
+}
+
+type ContentRow = { path: string; type: string };
+const contentListLimit = 1000;
+
+// The workflow files of a branch, or nothing when they cannot be confirmed.
+// GitHub also answers 404 for content the token may not read, so a missing
+// directory counts only when a listing of its parent succeeds without it.
+async function readWorkflowFiles(
+  get: ReturnType<typeof client>,
+  branch: string,
+  ttl: number,
+): Promise<Set<string> | undefined> {
+  const ref = `?ref=${encodeURIComponent(branch)}`;
+  const list = async (directory: string) => {
+    try {
+      const rows = await get<ContentRow[]>(
+        `/contents${directory && `/${directory}`}${ref}`,
+        undefined,
+        ttl,
+      );
+      // A listing at the API limit may be cut off and proves no absence.
+      return Array.isArray(rows) && rows.length < contentListLimit
+        ? rows
+        : undefined;
+    } catch (error) {
+      return error instanceof GitHubError && error.status === 404
+        ? 'missing'
+        : undefined;
+    }
+  };
+  const absentFrom = (rows: ContentRow[], path: string) =>
+    rows.some((row) => row.path === path) ? undefined : new Set<string>();
+
+  const workflows = await list('.github/workflows');
+  if (!workflows) return undefined;
+  if (workflows !== 'missing')
+    return new Set(
+      workflows.filter(({ type }) => type === 'file').map(({ path }) => path),
+    );
+  const parent = await list('.github');
+  if (!parent) return undefined;
+  if (parent !== 'missing') return absentFrom(parent, '.github/workflows');
+  const root = await list('');
+  return root && root !== 'missing' ? absentFrom(root, '.github') : undefined;
+}
+
+// Reads workflow files only while a branch that may be the palace shows a
+// failure, so an ordinary refresh adds no request. A failed read keeps the
+// failure: it must not hide a real one.
+async function readCurrentBranchWorkflows(
+  get: ReturnType<typeof client>,
+  entries: BranchWorkflows[],
+  ttl: number,
+): Promise<BranchWorkflows[]> {
+  if (
+    !workflowFileBranches(
+      entries,
+      entries.map(({ branch }) => branch),
+    ).length
+  )
+    return entries;
+  try {
+    const repository = await get<{ default_branch?: string }>(
+      '',
+      undefined,
+      10 * 60_000,
+    );
+    const branches = workflowFileBranches(entries, [
+      ...preferredPalaceBranches,
+      ...(repository.default_branch ? [repository.default_branch] : []),
+    ]);
+    const files = new Map<string, Set<string>>();
+    await Promise.all(
+      branches.map(async (branch) => {
+        const existing = await readWorkflowFiles(get, branch, ttl);
+        if (existing) files.set(branch, existing);
+      }),
+    );
+    return withoutRemovedWorkflows(entries, files);
+  } catch {
+    return entries;
+  }
 }
 
 export function regionReport(

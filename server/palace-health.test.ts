@@ -6,6 +6,8 @@ import {
   branchWorkflows,
   palaceWorkflowFailures,
   retainBranchWorkflows,
+  withoutRemovedWorkflows,
+  workflowFileBranches,
 } from './palace-health.ts';
 
 const ci = '.github/workflows/ci.yml';
@@ -305,4 +307,45 @@ test('the palace reads its own branch and keeps the last state when Actions cann
   assert.equal(palaceWorkflowFailures(unread.report).length, 1);
   const recovered = reportSnapshot(report({ branchWorkflows: [] }), unread);
   assert.deepEqual(palaceWorkflowFailures(recovered.report), []);
+});
+
+test('a workflow file that left the branch no longer cracks it', () => {
+  const removed = '.github/workflows/diagnose.yml';
+  const managed = 'dynamic/github-code-scanning/codeql';
+  const entries = branchWorkflows([
+    run(1, { conclusion: 'failure' }),
+    run(2, { path: removed, conclusion: 'failure' }),
+    run(3, { path: managed, conclusion: 'failure' }),
+    run(4, { path: lint, conclusion: 'cancelled', run_attempt: 2 }),
+    run(5, { path: removed, conclusion: 'failure', head_branch: 'dev' }),
+    run(6, { path: removed, conclusion: 'failure', head_branch: 'topic' }),
+    run(7, { path: managed, conclusion: 'failure', head_branch: 'master' }),
+  ]);
+  assert.deepEqual(workflowFileBranches(entries, ['main', 'master', 'dev']), [
+    'dev',
+    'main',
+  ]);
+
+  const kept = withoutRemovedWorkflows(
+    entries,
+    new Map([
+      ['main', new Set([ci])],
+      ['dev', new Set<string>()],
+    ]),
+  );
+  const main = kept.find(({ branch }) => branch === 'main');
+  assert.deepEqual(
+    main?.failures.map(({ workflow }) => workflow),
+    [managed, ci],
+  );
+  assert.deepEqual(main?.pending, []);
+  assert.equal(
+    kept.some(({ branch }) => branch === 'dev'),
+    false,
+  );
+  assert.equal(
+    kept.find(({ branch }) => branch === 'topic')?.failures.length,
+    1,
+  );
+  assert.deepEqual(withoutRemovedWorkflows(entries, new Map()), entries);
 });

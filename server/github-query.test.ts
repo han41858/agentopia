@@ -284,6 +284,122 @@ test('a permission 403 does not suppress other public repositories and is distin
   assert.equal(githubDebugSnapshot(credentialScope(token)).core?.remaining, 0);
 });
 
+test('workflow files are read only for a failing palace candidate and an unconfirmed removal keeps the failure', async (context) => {
+  const removed = '.github/workflows/diagnose.yml';
+  const kept = '.github/workflows/ci.yml';
+  const workflowRun = (id: number, path: string, head_branch: string) => ({
+    id,
+    run_attempt: 1,
+    name: 'Workflow',
+    display_title: 'Workflow',
+    path,
+    event: 'push',
+    html_url: `https://github.com/example/app/actions/runs/${id}`,
+    status: 'completed',
+    conclusion: 'failure',
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:01:00Z',
+    head_branch,
+    head_sha: 'a'.repeat(40),
+    pull_requests: [],
+  });
+  const missing = () =>
+    Response.json({ message: 'Not Found' }, { status: 404 });
+  // What each repository answers for the workflow directory, its parent and
+  // the root. A missing entry answers 404.
+  const contents: Record<string, Record<string, Response | undefined>> = {
+    'workflow-removed': {
+      '/.github/workflows': Response.json([
+        { path: kept, type: 'file' },
+        { path: '.github/workflows/shared', type: 'dir' },
+      ]),
+    },
+    'workflow-unreadable': {
+      '/.github/workflows': Response.json(
+        { message: 'Server Error' },
+        { status: 500 },
+      ),
+    },
+    'workflow-directory-removed': {
+      '/.github': Response.json([{ path: '.github/CODEOWNERS', type: 'file' }]),
+    },
+    'workflow-github-removed': {
+      '': Response.json([{ path: 'README.md', type: 'file' }]),
+    },
+    'workflow-forbidden': {},
+    'workflow-truncated': {
+      '/.github': Response.json(
+        Array.from({ length: 1000 }, (_, index) => ({
+          path: `.github/file-${index}`,
+          type: 'file',
+        })),
+      ),
+    },
+    'workflow-hidden': {
+      '/.github': Response.json([{ path: '.github/workflows', type: 'dir' }]),
+    },
+    'workflow-parent-hidden': {
+      '': Response.json([{ path: '.github', type: 'dir' }]),
+    },
+  };
+  const calls: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    const [, repo, rest = ''] =
+      /^\/repos\/example\/([^/]+)(.*)$/.exec(url.pathname) ?? [];
+    if (rest === '/actions/runs')
+      return Response.json({
+        workflow_runs:
+          repo === 'workflow-healthy'
+            ? []
+            : [
+                workflowRun(1, kept, 'main'),
+                workflowRun(2, removed, 'main'),
+                workflowRun(3, removed, 'topic'),
+              ],
+      });
+    if (rest === '') return Response.json({ default_branch: 'main' });
+    if (rest.startsWith('/contents')) {
+      const directory = rest.slice('/contents'.length);
+      calls.push(`${repo}:${url.searchParams.get('ref')}:${directory}`);
+      return contents[repo]?.[directory]?.clone() ?? missing();
+    }
+    return Response.json([]);
+  });
+  const failed = async (repo: string) => {
+    const slug = `example/${repo}`;
+    const report = await getReport({ slug, name: slug });
+    return Object.fromEntries(
+      report.branchWorkflows?.map(({ branch, failures }) => [
+        branch,
+        failures.map(({ workflow }) => workflow),
+      ]) ?? [],
+    );
+  };
+  const everything = { topic: [removed], main: [removed, kept] };
+
+  assert.deepEqual(await failed('workflow-healthy'), {});
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await failed('workflow-removed'), {
+    topic: [removed],
+    main: [kept],
+  });
+  assert.deepEqual(calls, ['workflow-removed:main:/.github/workflows']);
+  assert.deepEqual(await failed('workflow-unreadable'), everything);
+
+  // A removed directory is confirmed by a listing of its parent.
+  for (const repo of ['workflow-directory-removed', 'workflow-github-removed'])
+    assert.deepEqual(await failed(repo), { topic: [removed] });
+  // A 404 the token causes or a listing at the API limit is not a removal.
+  for (const repo of [
+    'workflow-forbidden',
+    'workflow-truncated',
+    'workflow-hidden',
+    'workflow-parent-hidden',
+  ])
+    assert.deepEqual(await failed(repo), everything);
+});
+
 test('popup counts request only their GitHub resources and keep unknown counts distinct from zero', async (context) => {
   const root = 'https://api.github.com/repos/example/popup-counts';
   const calls: string[] = [];
