@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Region } from '../server/model.ts';
-import { Dialog } from './dialog.tsx';
 import { KingdomOrderName } from './kingdom-order-name.tsx';
 import { kingdomTheme } from './map-markers.tsx';
 import { WorldArt } from './world-art.tsx';
@@ -46,16 +45,17 @@ function positionDragCard(overlay: HTMLDivElement, active: Gesture) {
   overlay.style.translate = `${x}px ${y}px`;
 }
 
-export function KingdomOrderDialog({
+export function KingdomOrderPanel({
   regions,
-  close,
+  setPanelStatus,
   apply,
 }: {
   regions: Region[];
-  close: () => void;
+  setPanelStatus: (status: { dirty: boolean; busy: boolean }) => void;
   apply: (slugs: string[]) => void;
 }) {
   const [draft, setDraft] = useState(regions);
+  const [gesturing, setGesturing] = useState(false);
   const [dragging, setDragging] = useState<string>();
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
@@ -74,6 +74,10 @@ export function KingdomOrderDialog({
   const changed = draft.some(
     ({ slug }, index) => slug !== regions[index]?.slug,
   );
+
+  useLayoutEffect(() => {
+    setPanelStatus({ dirty: changed, busy: gesturing });
+  }, [changed, gesturing, setPanelStatus]);
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
@@ -211,6 +215,7 @@ export function KingdomOrderDialog({
     const cardBox = event.currentTarget.getBoundingClientRect();
     const origin =
       list.getBoundingClientRect().left + list.clientLeft - list.scrollLeft;
+    setGesturing(true);
     gesture.current = {
       id: event.pointerId,
       slug,
@@ -265,6 +270,7 @@ export function KingdomOrderDialog({
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
     gesture.current = null;
+    setGesturing(false);
     cancelAnimationFrame(frame.current);
     setDragging(undefined);
     if (!cancelled) {
@@ -294,11 +300,7 @@ export function KingdomOrderDialog({
   }
 
   return (
-    <Dialog
-      title="왕국 순서 조정"
-      close={close}
-      className="kingdom-order-dialog"
-    >
+    <>
       <p>왕궁을 좌우로 드래그하여 배치 순서를 변경하세요.</p>
       <div
         className="kingdom-order-strip"
@@ -424,6 +426,6 @@ export function KingdomOrderDialog({
           저장
         </button>
       </div>
-    </Dialog>
+    </>
   );
 }

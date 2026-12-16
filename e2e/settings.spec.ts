@@ -10,6 +10,7 @@ import {
 } from './fixtures.ts';
 import { mockGitHub, openWorld, settled } from './github.ts';
 import { expect, test } from './test.ts';
+import { openKingdomOrder } from './settings-helpers.ts';
 
 const token = 'github_pat_ui_test';
 
@@ -22,29 +23,8 @@ test.describe('저장소 설정', () => {
     page,
   }) => {
     const github = await openWorld(page);
-    const order = page.getByRole('button', { name: '왕국 순서 조정' });
-    await expect(order).toBeDisabled();
-    const border = await order.evaluate(
-      (button) => getComputedStyle(button).borderColor,
-    );
-    const box = (await order.boundingBox())!;
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    await page.mouse.move(x, y);
-    const cursor = await page.evaluate(
-      ({ x, y }) => {
-        const target = document.elementFromPoint(x, y);
-        return target ? getComputedStyle(target).cursor : undefined;
-      },
-      { x, y },
-    );
-    expect(cursor).toBe('not-allowed');
-    await expect(order).toHaveCSS('border-color', border);
-    await page.mouse.click(x, y);
-    await expect(
-      page.getByRole('dialog', { name: '왕국 순서 조정' }),
-    ).toHaveCount(0);
     await page.getByRole('button', { name: '저장소 관리' }).click();
+    await expect(page.getByRole('tab', { name: '순서 조정' })).toBeDisabled();
     const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
@@ -53,8 +33,9 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
     expect(github.count('repository', added)).toBe(1);
     await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
-    await expect(order).toBeEnabled();
-    await expect(order).toHaveCSS('cursor', 'pointer');
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    await expect(page.getByRole('tab', { name: '순서 조정' })).toBeEnabled();
+    await dialog.getByRole('button', { name: '닫기' }).click();
 
     await page.reload();
     await settled(page);
@@ -367,7 +348,8 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'alpha' })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'noplaza' })).toBeVisible();
     await expect.poll(() => savedRepositories(page)).toEqual([noPlaza]);
-    const order = page.getByRole('button', { name: '왕국 순서 조정' });
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const order = page.getByRole('tab', { name: '순서 조정' });
     await expect(order).toBeDisabled();
     await expect(order).toHaveCSS('cursor', 'not-allowed');
   });
@@ -616,6 +598,10 @@ for (const mode of ['world', 'simple'] as const) {
         'clip',
       );
       await close.focus();
+      await page.keyboard.press('Tab');
+      await expect(
+        dialog.getByRole('tab', { name: '저장소 선택' }),
+      ).toBeFocused();
       await page.keyboard.press('Tab');
       await expectRepositoryFocusOutline(input);
 
@@ -922,8 +908,8 @@ for (const width of [411, 1280]) {
     await page.setViewportSize({ width, height: 850 });
     const github = await openWorld(page, [alpha, noPlaza]);
     const tools = page.getByRole('button', { name: '상단 도구 열기' });
-    const trigger = page.getByRole('button', { name: '왕국 순서 조정' });
-    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    const trigger = page.getByRole('button', { name: '저장소 관리' });
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     const actions = dialog.locator('.kingdom-order-actions');
     const save = actions.getByRole('button', { name: '저장', exact: true });
     const cards = dialog
@@ -938,7 +924,7 @@ for (const width of [411, 1280]) {
 
     async function openOrder() {
       await openTools();
-      await trigger.click();
+      await openKingdomOrder(page);
       await expect(actions.getByRole('button')).toHaveCount(1);
       await expect(save).toBeDisabled();
     }
@@ -1072,8 +1058,8 @@ for (const grab of [-24, 24]) {
     await openWorld(page, [alpha, noPlaza, empty, denied, added]);
     const tools = page.getByRole('button', { name: '상단 도구 열기' });
     if (await tools.isVisible()) await tools.click();
-    await page.getByRole('button', { name: '왕국 순서 조정' }).click();
-    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    await openKingdomOrder(page);
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     const strip = dialog.getByRole('group', { name: '왕국 목록' });
     const cards = strip.getByRole('button');
     const preview = dialog.locator('.kingdom-order-drag-card');
@@ -1140,8 +1126,8 @@ test('마우스로 넘치는 목록의 가장자리 카드를 잡고 있으면 �
   await openWorld(page, [alpha, noPlaza, empty, denied, added]);
   const tools = page.getByRole('button', { name: '상단 도구 열기' });
   if (await tools.isVisible()) await tools.click();
-  await page.getByRole('button', { name: '왕국 순서 조정' }).click();
-  const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+  await openKingdomOrder(page);
+  const dialog = page.getByRole('dialog', { name: '저장소 관리' });
   const strip = dialog.getByRole('group', { name: '왕국 목록' });
   const cards = strip.getByRole('button');
   await expect(cards).toHaveCount(5);
@@ -1192,7 +1178,7 @@ test.describe('터치 왕국 순서 조정', () => {
   }) => {
     await openWorld(page, [alpha, noPlaza, empty, denied, added]);
     await page.getByRole('button', { name: '상단 도구 열기' }).tap();
-    await page.getByRole('button', { name: '왕국 순서 조정' }).tap();
+    await openKingdomOrder(page, 'tap');
     const strip = page.getByRole('group', { name: '왕국 목록' });
     const cards = strip.getByRole('button');
     const touch = await context.newCDPSession(page);
@@ -1273,7 +1259,7 @@ test.describe('터치 왕국 순서 조정', () => {
     await openWorld(page, [alpha, noPlaza]);
     const tools = page.getByRole('button', { name: '상단 도구 열기' });
     if (await tools.isVisible()) await tools.tap();
-    await page.getByRole('button', { name: '왕국 순서 조정' }).tap();
+    await openKingdomOrder(page, 'tap');
     const strip = page.getByRole('group', { name: '왕국 목록' });
     const cards = strip.getByRole('button');
     await expect(cards).toHaveCount(2);
@@ -1326,10 +1312,8 @@ test('다른 탭의 순서 저장·모드 변경은 현재 탭의 구성과 초�
   ]);
   await other.goto(`/?${params}`);
   await settled(other);
-  const order = '왕국 순서 조정';
-  for (const tab of [page, other]) {
-    await tab.getByRole('button', { name: order }).click();
-  }
+  const order = '저장소 관리';
+  for (const tab of [page, other]) await openKingdomOrder(tab);
   const dialog = page.getByRole('dialog', { name: order });
   await dialog.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
   const otherDialog = other.getByRole('dialog', { name: order });
@@ -1465,14 +1449,16 @@ test('마지막 왕국을 제거하면 빈 주소 구성을 새로고침해도 �
   await expect(page.locator('.kingdom-region')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '새로 고침' })).toBeDisabled();
   expect(savedRepositories(page)).toEqual(['']);
+  await page.getByRole('button', { name: '저장소 관리' }).click();
+  await expect(page.getByRole('tab', { name: '순서 조정' })).toBeDisabled();
 });
 
 test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에도 상대 순서는 유지된다', async ({
   page,
 }) => {
   await openWorld(page, [alpha, noPlaza, empty]);
-  await page.getByRole('button', { name: '왕국 순서 조정' }).click();
-  const order = page.getByRole('dialog', { name: '왕국 순서 조정' });
+  await openKingdomOrder(page);
+  const order = page.getByRole('dialog', { name: '저장소 관리' });
   await order.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
   await order.getByRole('button', { name: '저장', exact: true }).click();
 
@@ -1502,7 +1488,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(`드래그 대상 카드의 이동 효과 (${reducedMotion})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
     await openWorld(page, [alpha, noPlaza]);
-    await page.getByRole('button', { name: '왕국 순서 조정' }).click();
+    await openKingdomOrder(page);
     const strip = page.getByRole('group', { name: '왕국 목록' });
     const source = strip.getByRole('button', { name: /alpha,/ });
     const target = strip.getByRole('button', { name: /noplaza,/ });
@@ -1751,8 +1737,8 @@ for (const mode of ['world', 'simple'] as const) {
       [alpha, `owner/${longKingdom}`, `owner/${otherLongKingdom}`],
       mode,
     );
-    await page.getByRole('button', { name: '왕국 순서 조정' }).click();
-    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    await openKingdomOrder(page);
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     const card = dialog.getByRole('button', { name: `${longKingdom}, 2/3` });
     const name = card.locator('.kingdom-name-static');
     const marquee = card.locator('[data-marquee]');
@@ -1841,8 +1827,8 @@ test.describe('긴 왕국 이름 터치', () => {
       `owner/${otherLongKingdom}`,
     ]);
     await page.getByRole('button', { name: '상단 도구 열기' }).tap();
-    await page.getByRole('button', { name: '왕국 순서 조정' }).tap();
-    const dialog = page.getByRole('dialog', { name: '왕국 순서 조정' });
+    await openKingdomOrder(page, 'tap');
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     const card = dialog.getByRole('button', { name: `${longKingdom}, 1/3` });
     const name = card.locator('.kingdom-order-name');
     const tooltip = dialog.locator('.kingdom-name-tooltip');
@@ -1900,4 +1886,60 @@ test.describe('긴 왕국 이름 터치', () => {
     await expect(label).toHaveText(truncated);
     expect(await orderCardLayout(card)).toEqual(before);
   });
+});
+
+test('저장소 탭 전환은 순서 초안을 확인하고 취소하면 유지한다', async ({
+  page,
+}) => {
+  const github = await openWorld(page, [alpha, noPlaza]);
+  await openKingdomOrder(page);
+  const order = page.getByRole('tab', { name: '순서 조정' });
+  const selection = page.getByRole('tab', { name: '저장소 선택' });
+  const calls = github.calls.length;
+  await page.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
+  await expect(page.getByRole('button', { name: /alpha, 2/ })).toBeFocused();
+  page.once('dialog', (confirmation) => confirmation.dismiss());
+  await selection.click();
+  await expect(order).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: /alpha, 2/ })).toBeVisible();
+  expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
+
+  page.once('dialog', (confirmation) => confirmation.accept());
+  await selection.click();
+  await expect(selection).toHaveAttribute('aria-selected', 'true');
+  await selection.press('ArrowRight');
+  await expect(order).toBeFocused();
+  await order.press('Enter');
+  await expect(page.getByRole('button', { name: /alpha, 1/ })).toBeVisible();
+  expect(github.calls).toHaveLength(calls);
+
+  await page.keyboard.press('Escape');
+  const trigger = page.getByRole('button', { name: '저장소 관리' });
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(selection).toHaveAttribute('aria-selected', 'true');
+});
+
+test('저장소 선택 탭의 체크 초안은 승인한 뒤에만 버린다', async ({ page }) => {
+  await openWorld(page, [alpha, noPlaza]);
+  await page.getByRole('button', { name: '저장소 관리' }).click();
+  const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+  const selection = dialog.getByRole('tab', { name: '저장소 선택' });
+  const order = dialog.getByRole('tab', { name: '순서 조정' });
+  await dialog.getByLabel('GitHub 계정 또는 저장소').fill(owner);
+  await dialog.getByRole('button', { name: '목록 보기' }).click();
+  const checkbox = dialog
+    .getByRole('group', { name: '저장소 선택' })
+    .getByLabel(alpha);
+  await checkbox.uncheck();
+  page.once('dialog', (confirmation) => confirmation.dismiss());
+  await order.click();
+  await expect(selection).toHaveAttribute('aria-selected', 'true');
+  await expect(checkbox).not.toBeChecked();
+  page.once('dialog', (confirmation) => confirmation.accept());
+  await order.click();
+  await expect(order).toHaveAttribute('aria-selected', 'true');
+  await selection.click();
+  await expect(dialog.getByLabel('GitHub 계정 또는 저장소')).toHaveValue('');
+  expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
 });
