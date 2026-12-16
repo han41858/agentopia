@@ -599,6 +599,10 @@ for (const mode of ['world', 'simple'] as const) {
       );
       await close.focus();
       await page.keyboard.press('Tab');
+      await expect(
+        dialog.getByRole('tab', { name: '저장소 선택' }),
+      ).toBeFocused();
+      await page.keyboard.press('Tab');
       await expectRepositoryFocusOutline(input);
 
       await input.fill(owner);
@@ -1445,6 +1449,8 @@ test('마지막 왕국을 제거하면 빈 주소 구성을 새로고침해도 �
   await expect(page.locator('.kingdom-region')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '새로 고침' })).toBeDisabled();
   expect(savedRepositories(page)).toEqual(['']);
+  await page.getByRole('button', { name: '저장소 관리' }).click();
+  await expect(page.getByRole('tab', { name: '순서 조정' })).toBeDisabled();
 });
 
 test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에도 상대 순서는 유지된다', async ({
