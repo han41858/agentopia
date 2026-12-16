@@ -56,11 +56,15 @@ jobs:
           test "$(git -C "$engine" rev-parse HEAD)" = "$ENGINE_SHA"
           git -C "$engine" apply --check "$GITHUB_WORKSPACE/.github/diagnostics/516-read-timeout.patch"
           git -C "$engine" apply "$GITHUB_WORKSPACE/.github/diagnostics/516-read-timeout.patch"
+          git -C "$engine" apply "$GITHUB_WORKSPACE/.github/diagnostics/merged-head-ci.patch"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
       - name: 조회 재시도 범위 검증
-        run: node --test "$RUNNER_TEMP/agentopia-engine/test/agentopia-516-timeout.test.mjs"
+        run: |
+          cp .github/scripts/test-merged-head-ci.mjs "$RUNNER_TEMP/agentopia-engine/test/"
+          node --test "$RUNNER_TEMP/agentopia-engine/test/agentopia-516-timeout.test.mjs" \
+            "$RUNNER_TEMP/agentopia-engine/test/test-merged-head-ci.mjs"
       - name: 이슈 516 선택 단계 재개
         env:
           AI_STAGE: ${{ inputs.stage }}
