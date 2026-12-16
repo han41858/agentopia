@@ -52,13 +52,22 @@ def verify_queries():
     return f"https://github.com/{REPO}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}"
 
 
+def can_close_v2_sequence(number):
+    verifier = Path(__file__).with_name("verify-v2-parent.mjs")
+    result = subprocess.check_output(["node", str(verifier), str(number)], text=True)
+    return result.strip() == "true"
+
+
 def reconcile(number, evidence):
     first = snapshot(number)
     if not first:
         return
     content, labels, children = first
-    if SEQUENTIAL in labels and not can_close_sequence(number):
-        return
+    if SEQUENTIAL in labels:
+        allowed = (can_close_v2_sequence(number) if os.environ.get("AI_ENGINE_CHECKOUT")
+                   else can_close_sequence(number))
+        if not allowed:
+            return
     automatic_check = "ai:verify-api-queries" in labels
     if automatic_check or "ai:tracking-only" not in labels:
         revision = os.environ.get("GITHUB_SHA", "")
@@ -84,6 +93,8 @@ def reconcile(number, evidence):
                 return
             api(f"issues/{number}/comments", "-f", f"body=부모 통합 검증 완료 · {evidence}\n\n{marker}")
     if snapshot(number) == first:
+        if SEQUENTIAL in labels and os.environ.get("AI_ENGINE_CHECKOUT") and not can_close_v2_sequence(number):
+            return
         api(f"issues/{number}", "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
         return True
 
@@ -105,7 +116,26 @@ def reconcile_chain(number, evidence):
         evidence = ""
 
 
+def reconcile_completed_parents():
+    pages = api("issues?state=open&per_page=100", "--paginate", "--slurp")
+    failures = []
+    for page in pages:
+        for issue in page:
+            summary = issue.get("sub_issues_summary") or {}
+            if issue.get("pull_request") or not summary.get("total") or summary["total"] != summary.get("completed"):
+                continue
+            try:
+                reconcile_chain(issue["number"], "")
+            except (RuntimeError, subprocess.CalledProcessError):
+                failures.append(issue["number"])
+    if failures:
+        raise RuntimeError(f"부모 이슈 검증 실패: {failures}")
+
+
 if __name__ == "__main__":
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        reconcile_completed_parents()
+        raise SystemExit(0)
     number = int(os.environ["ISSUE"])
     if number < 1:
         raise ValueError("양의 이슈 번호가 필요합니다.")

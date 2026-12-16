@@ -1,0 +1,76 @@
+{
+  "version": 2,
+  "repository": "han41858/agentopia",
+  "base": "main",
+  "preview": {
+    "environment": "agentopia-preview",
+    "vercel": {
+      "project": "agentopia",
+      "scope": "han41858",
+      "publisher": {
+        "workflow": "vercel-preview.yml",
+        "projectId": "prj_37j31S7uKMYN4GZuhHrVJoqAkqy0"
+      }
+    }
+  },
+  "allow": ["src/", "server/", "api/", "docs/", "e2e/", "README.md"],
+  "protect": [],
+  "image": "ghcr.io/han41858/agentopia/ai-validation@sha256:0f07d855b28a190b5da94e823f8285dac2fac1723b3af4e88449991e5731f5c8",
+  "format": {
+    "name": "format",
+    "command": "cmp package.json /opt/agentopia/package.json && cmp package-lock.json /opt/agentopia/package-lock.json && /opt/agentopia/node_modules/.bin/prettier --write -- \"$@\"",
+    "timeoutSeconds": 60
+  },
+  "checks": [
+    {
+      "name": "node-test",
+      "command": "sh .github/ai-validation/prepare.sh && npm test",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "build",
+      "command": "sh .github/ai-validation/prepare.sh && npm run build",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "ui-test",
+      "command": "sh .github/ai-validation/prepare.sh && npm run test:ui -- --workers=2",
+      "timeoutSeconds": 600
+    }
+  ],
+  "ci": {
+    "workflow": "ci.yml",
+    "jobs": ["테스트 및 빌드", "UI 테스트"]
+  },
+  "sequential": true,
+  "closeParent": false,
+  "dependencies": {
+    "body": true,
+    "githubCompletion": true,
+    "previousBases": ["dev"]
+  },
+  "edits": {
+    "extensions": [".md", ".ts", ".tsx", ".css"],
+    "existingOnly": ["api/", "e2e/"],
+    "patterns": {
+      "e2e/": ["*.spec.ts"]
+    },
+    "strictNames": true,
+    "maxPathLength": 250
+  },
+  "limits": {
+    "turns": 15,
+    "reviewTurns": 15,
+    "outputTokens": 12000,
+    "inputBytes": 350000,
+    "edits": 25,
+    "idleTimeout": 120000,
+    "requestTimeout": 180000,
+    "requests": 55,
+    "repairs": 4,
+    "stageRepairs": 2,
+    "refreshes": 2,
+    "attempts": 10,
+    "minutes": 65
+  }
+}

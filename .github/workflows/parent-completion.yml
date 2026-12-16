@@ -1,6 +1,8 @@
 name: 부모 이슈 검증 및 종료
-run-name: '부모 이슈 검증 및 종료 · 이슈 #${{ inputs.issue || github.event.issue.number }}'
+run-name: "부모 이슈 검증 및 종료 · ${{ github.event_name == 'schedule' && '주기 대조' || format('이슈 #{0}', inputs.issue || github.event.issue.number) }}"
 on:
+  schedule:
+    - cron: '27,57 * * * *'
   issues:
     types: [closed, reopened, labeled, unlabeled]
   workflow_dispatch:
@@ -12,9 +14,6 @@ on:
       mode:
         type: choice
         options: [parent, child]
-      confirm_sequence:
-        description: '변경된 순차 계획을 운영자가 재확인'
-        type: boolean
       evidence:
         description: '통합 검증 결과 GitHub 링크 (검증 완료 후 입력)'
         type: string
@@ -24,10 +23,11 @@ jobs:
     name: 부모 이슈 검증 및 상태 반영
     if: >-
       github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
         github.event.action == 'reopened' ||
         contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))
     runs-on: ubuntu-latest
+    environment: ai-development
     timeout-minutes: 15
     concurrency:
       group: parent-issue-completion
@@ -37,9 +37,10 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-      actions: write # Read required CI evidence and dispatch the reserved child.
+      actions: read
     steps:
-      - name: 검증 대상 부모 이슈 확인
+      - if: github.event_name != 'schedule'
+        name: 검증 대상 부모 이슈 확인
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,32 +63,27 @@ jobs:
           printf '이벤트 `%s` · 자식 `%s` · 부모 `%s` · 자식 종료 시각 `%s` (조회 시점)\n' \
             "$GITHUB_EVENT_NAME" "$child" "${ISSUE:-—}" "$closed_at" >> "$GITHUB_STEP_SUMMARY"
           echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"
-      - if: steps.target.outputs.issue != ''
+      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - if: steps.target.outputs.issue != ''
-        name: Reconcile sequential development
-        id: sequence
-        run: python3 .github/scripts/sequential_development.py
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AI_ISSUE: ${{ steps.target.outputs.issue }}
-          CONFIRM_SEQUENCE: ${{ inputs.confirm_sequence }}
-      - if: >-
-          steps.sequence.outputs.sequence == 'complete' ||
-          (steps.sequence.outputs.sequence == 'independent' &&
-            (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' || github.event.action == 'reopened'))
+      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: han41858/ai-dev-workflows
+          ref: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
+          path: .common-engine
+          persist-credentials: false
+      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-      - if: >-
-          steps.sequence.outputs.sequence == 'complete' ||
-          (steps.sequence.outputs.sequence == 'independent' &&
-            (github.event_name == 'workflow_dispatch' || github.event.action == 'closed' || github.event.action == 'reopened'))
+      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         run: python3 .github/scripts/parent-completion.py
         env:
           GH_TOKEN: ${{ github.token }}
+          AI_STATE_KEY: ${{ secrets.AI_STATE_KEY }}
+          AI_ENGINE_CHECKOUT: .common-engine
           ISSUE: ${{ steps.target.outputs.issue }}
           EVIDENCE: ${{ inputs.evidence }}

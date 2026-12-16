@@ -20,6 +20,29 @@ class ParentCompletionTest(unittest.TestCase):
                 parents.reconcile(1, "")
                 self.assertEqual(api.called, allowed)
 
+    def test_v2_sequence_rechecks_after_integration_evidence(self):
+        snapshot = ("body", {"ai:verify-api-queries", "ai:sequential"}, {2: "completed"})
+        for current in (True, False):
+            with self.subTest(current=current), patch.dict(parents.os.environ, {"AI_ENGINE_CHECKOUT": "engine"}), patch.object(
+                parents, "snapshot", return_value=snapshot
+            ), patch.object(parents, "can_close_v2_sequence", side_effect=[True, current]) as check, patch.object(
+                parents, "verify_queries", return_value="https://github.com/han41858/agentopia/actions/runs/1"
+            ) as verify, patch.object(parents, "api", return_value=[]) as api:
+                parents.reconcile(1, "")
+                verify.assert_called_once()
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(any("PATCH" in call.args for call in api.call_args_list), current)
+
+    def test_schedule_finds_complete_open_parents_without_a_child_event(self):
+        issues = [
+            {"number": 1, "sub_issues_summary": {"total": 2, "completed": 2}},
+            {"number": 2, "sub_issues_summary": {"total": 2, "completed": 1}},
+            {"number": 3},
+        ]
+        with patch.object(parents, "api", return_value=[issues]), patch.object(parents, "reconcile_chain") as reconcile:
+            parents.reconcile_completed_parents()
+        reconcile.assert_called_once_with(1, "")
+
     def test_tracking_requires_complete_consistent_children(self):
         for total, states, close in [
             (0, [], False), (2, ["completed"], False),

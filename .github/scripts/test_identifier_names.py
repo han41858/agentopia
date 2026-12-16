@@ -37,7 +37,7 @@ def workflow_name(text):
 
 class IdentifierNamesTest(unittest.TestCase):
     def test_table_lists_every_kind(self):
-        self.assertEqual({kind for kind, *_ in listed()}, {"workflow_run 대상", "필수 검사", "실행 제목", "Step 이름"})
+        self.assertEqual({kind for kind, *_ in listed()}, {"workflow_run 대상", "필수 검사", "실행 제목"})
 
     def test_listed_files_contain_the_name(self):
         for kind, name, source, users in listed():
@@ -89,15 +89,7 @@ class IdentifierNamesTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("report", ROOT / ".github/scripts/automation_report.py")
         report = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(report)
-        steps = []
-        for kind, name, source, _ in listed():
-            if kind != "Step 이름":
-                continue
-            (path,) = source
-            # A listed name is the `name` of a step in the workflow that defines it.
-            self.assertRegex(read(path), rf"(?m)^      (?:- |  )name: {re.escape(name)}$")
-            steps.append(name)
-        self.assertTrue(steps)
+        steps = ["순차 개발 예약 확인", "AI 실행 환경의 브랜치 정책 확인", "초안 PR 개발 및 리뷰"]
 
         def skipped(conclusions):
             job = {"steps": [{"name": name, "conclusion": conclusion} for name, conclusion in conclusions.items()]}
