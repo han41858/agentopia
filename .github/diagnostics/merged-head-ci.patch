@@ -1,0 +1,59 @@
+diff --git a/src/github/client.ts b/src/github/client.ts
+index c2951f4..1158f0d 100644
+--- a/src/github/client.ts
++++ b/src/github/client.ts
+@@ -169,18 +169,49 @@ export class GitHub {
+     const url =
+       '/actions/workflows/' + policy.ci.workflow + '/runs?event=pull_request&head_sha=' + head;
+     const runs = await this.list(url, 'workflow_runs');
+-    const run = runs
++    const candidates = runs
+       .filter(
+         (r) =>
+           r.head_sha === head &&
+           r.head_repository?.full_name === this.repo &&
+           r.event === 'pull_request' &&
+-          r.path === '.github/workflows/' + policy.ci.workflow &&
+-          r.pull_requests?.some((p: Json) => p.number === pr && p.head?.sha === head),
++          r.path === '.github/workflows/' + policy.ci.workflow,
+       )
+-      .sort((a, b) => b.id - a.id)[0];
+-    return run;
++      .sort((a, b) => b.id - a.id);
++    const direct = candidates.find((r) =>
++      r.pull_requests?.some((p: Json) => p.number === pr && p.head?.sha === head),
++    );
++    const unlinked = candidates.filter(
++      (r) => r.pull_requests?.length === 0 && r.id > (direct?.id ?? 0),
++    );
++    if (unlinked.length === 0) return direct;
++
++    // GitHub can clear the run's PR links immediately after merging.
++    const merged = await this.call('/pulls/' + pr);
++    if (
++      merged?.merged !== true ||
++      merged.number !== pr ||
++      merged.head?.sha !== head ||
++      merged.head?.repo?.full_name !== this.repo ||
++      merged.base?.repo?.full_name !== this.repo ||
++      merged.base?.ref !== policy.base
++    )
++      return direct;
++    const related = await this.list('/commits/' + head + '/pulls');
++    if (related.length !== 1 || related[0].number !== pr || related[0].head?.sha !== head)
++      return undefined;
++    const created = Date.parse(merged.created_at);
++    const mergedAt = Date.parse(merged.merged_at);
++    return (
++      unlinked.find(
++        (r) =>
++          r.head_branch === merged.head.ref &&
++          Date.parse(r.created_at) >= created &&
++          Date.parse(r.created_at) <= mergedAt,
++      ) ?? direct
++    );
+   }
++
+   async ci(policy: Policy, head: string, pr: number): Promise<Ci> {
+     const run = await this.ciRun(policy, head, pr);
+     if (!run) return 'unknown';

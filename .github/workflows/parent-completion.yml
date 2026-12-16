@@ -77,6 +77,7 @@ jobs:
           git -C .common-engine fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$ENGINE_SHA"
           git -C .common-engine checkout --quiet --detach FETCH_HEAD
           test "$(git -C .common-engine rev-parse HEAD)" = "$ENGINE_SHA"
+          git -C .common-engine apply "$GITHUB_WORKSPACE/.github/diagnostics/merged-head-ci.patch"
       - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
