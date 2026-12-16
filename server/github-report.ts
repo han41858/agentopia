@@ -619,6 +619,7 @@ export async function getReport(
 }
 
 type ContentRow = { path: string; type: string };
+const contentListLimit = 1000;
 
 // The workflow files of a branch, or nothing when they cannot be confirmed.
 // GitHub also answers 404 for content the token may not read, so a missing
@@ -636,7 +637,10 @@ async function readWorkflowFiles(
         undefined,
         ttl,
       );
-      return Array.isArray(rows) ? rows : undefined;
+      // A listing at the API limit may be cut off and proves no absence.
+      return Array.isArray(rows) && rows.length < contentListLimit
+        ? rows
+        : undefined;
     } catch (error) {
       return error instanceof GitHubError && error.status === 404
         ? 'missing'

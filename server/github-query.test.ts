@@ -327,6 +327,14 @@ test('workflow files are read only for a failing palace candidate and an unconfi
       '': Response.json([{ path: 'README.md', type: 'file' }]),
     },
     'workflow-forbidden': {},
+    'workflow-truncated': {
+      '/.github': Response.json(
+        Array.from({ length: 1000 }, (_, index) => ({
+          path: `.github/file-${index}`,
+          type: 'file',
+        })),
+      ),
+    },
     'workflow-hidden': {
       '/.github': Response.json([{ path: '.github/workflows', type: 'dir' }]),
     },
@@ -382,9 +390,10 @@ test('workflow files are read only for a failing palace candidate and an unconfi
   // A removed directory is confirmed by a listing of its parent.
   for (const repo of ['workflow-directory-removed', 'workflow-github-removed'])
     assert.deepEqual(await failed(repo), { topic: [removed] });
-  // A 404 the token causes is not a removal.
+  // A 404 the token causes or a listing at the API limit is not a removal.
   for (const repo of [
     'workflow-forbidden',
+    'workflow-truncated',
     'workflow-hidden',
     'workflow-parent-hidden',
   ])
