@@ -1,29 +1,8 @@
---- a/src/pipeline.ts
-+++ b/src/pipeline.ts
-@@ -3,6 +3,7 @@
- import { Development, type Hooks } from './development.ts';
- import { planFor, start, type Runtime, type Session } from './session.ts';
- 
-+import { executionDiagnostic } from './execution-diagnostic.ts';
- import { previewReady } from './preview.ts';
- async function finish(ctx: Session, pr: Json) {
-   const { s, repo } = ctx;
-@@ -265,6 +266,11 @@
-   } catch (error) {
-     const halt = error instanceof Halt;
-     const code = halt ? error.code : 'execution_error';
-+    if (!halt)
-+      console.error(
-+        'Unexpected execution error · ' +
-+          JSON.stringify({ stage, phase: ctx.s.phase, ...executionDiagnostic(error) }),
-+      );
-     // Reject a bad dispatch without replacing the recoverable checkpoint.
-     if (
-       halt &&
 --- /dev/null
 +++ b/src/execution-diagnostic.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,182 @@
 +const locations = /\/src\/([a-z/-]+\.(?:ts|mjs)):(\d{1,6}):(\d{1,5})\)?$/u;
++const runtimeLocations = /[ (](node:[a-z_/.-]{1,80}):(\d{1,6}):(\d{1,5})\)?$/u;
 +const files = new Set([
 +  'cli.ts',
 +  'dependencies.ts',
@@ -41,18 +20,78 @@
 +  'workspace.ts',
 +]);
 +const codes = new Set([
-+  'ECONNRESET',
-+  'ETIMEDOUT',
-+  'EAI_AGAIN',
-+  'ENOSPC',
++  'ABORT_ERR',
++  'E2BIG',
 +  'EACCES',
-+  'EPERM',
-+  'ENOENT',
++  'EAI_AGAIN',
 +  'EBUSY',
++  'ECONNABORTED',
++  'ECONNREFUSED',
++  'ECONNRESET',
++  'EHOSTUNREACH',
++  'EMFILE',
++  'ENETUNREACH',
++  'ENOBUFS',
++  'ENOENT',
++  'ENOMEM',
++  'ENOSPC',
 +  'ENOTEMPTY',
++  'ENOTFOUND',
++  'EPERM',
++  'EPIPE',
++  'ETIMEDOUT',
++  'ERR_BUFFER_TOO_LARGE',
++  'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
++  'ERR_ENCODING_INVALID_ENCODED_DATA',
 +  'ERR_INVALID_ARG_TYPE',
++  'ERR_INVALID_ARG_VALUE',
++  'ERR_INVALID_STATE',
++  'ERR_INVALID_URL',
++  'ERR_STREAM_PREMATURE_CLOSE',
++  'ERR_STRING_TOO_LONG',
++  'UND_ERR_ABORTED',
++  'UND_ERR_BODY_TIMEOUT',
++  'UND_ERR_CLOSED',
 +  'UND_ERR_CONNECT_TIMEOUT',
++  'UND_ERR_DESTROYED',
++  'UND_ERR_HEADERS_TIMEOUT',
++  'UND_ERR_INFO',
++  'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH',
++  'UND_ERR_RES_CONTENT_LENGTH_MISMATCH',
 +  'UND_ERR_SOCKET',
++]);
++const names = new Set([
++  'AbortError',
++  'AggregateError',
++  'BodyTimeoutError',
++  'ClientClosedError',
++  'ClientDestroyedError',
++  'ConnectTimeoutError',
++  'DataCloneError',
++  'HeadersTimeoutError',
++  'InformationalError',
++  'InvalidStateError',
++  'RequestAbortedError',
++  'RequestContentLengthMismatchError',
++  'ResponseContentLengthMismatchError',
++  'SocketError',
++  'TimeoutError',
++]);
++// Fixed runtime messages only. A message with a value from the failing data never matches.
++const messages = new Map<RegExp, string>([
++  [/^fetch failed$/u, 'fetch_failed'],
++  [/^terminated$/u, 'body_terminated'],
++  [/^Body is unusable/u, 'body_unusable'],
++  [/^Invalid state: /u, 'invalid_state'],
++  [/^Cannot read properties of undefined \(/u, 'read_undefined'],
++  [/^Cannot read properties of null \(/u, 'read_null'],
++  [/^Cannot set properties of (?:undefined|null) \(/u, 'write_missing'],
++  [/ is not a function$/u, 'not_a_function'],
++  [/ is not iterable$/u, 'not_iterable'],
++  [/ is not a constructor$/u, 'not_a_constructor'],
++  [/^Cannot convert /u, 'cannot_convert'],
++  [/^The encoded data was not valid/u, 'invalid_encoding'],
++  [/^The "[a-zA-Z.[\]]{1,40}" (?:argument|property) must be /u, 'invalid_argument'],
 +]);
 +
 +function errorCode(value: unknown) {
@@ -60,36 +99,115 @@
 +  return typeof value.code === 'string' && codes.has(value.code) ? value.code : undefined;
 +}
 +
-+/** Report engine metadata only. Never copy an exception message or a full stack frame. */
-+export function executionDiagnostic(error: unknown) {
-+  if (!(error instanceof Error)) return { type: 'UnknownError' };
-+  const type =
-+    error instanceof TypeError
-+      ? 'TypeError'
-+      : error instanceof RangeError
-+        ? 'RangeError'
-+        : error instanceof SyntaxError
-+          ? 'SyntaxError'
-+          : 'Error';
-+  const code = errorCode(error) ?? errorCode(error.cause);
-+  const frames = (error.stack ?? '')
++function errorType(error: Error) {
++  if (typeof error.name === 'string' && names.has(error.name)) return error.name;
++  return error instanceof TypeError
++    ? 'TypeError'
++    : error instanceof RangeError
++      ? 'RangeError'
++      : error instanceof SyntaxError
++        ? 'SyntaxError'
++        : 'Error';
++}
++
++function messageKind(error: Error) {
++  if (typeof error.message !== 'string') return;
++  for (const [pattern, kind] of messages) if (pattern.test(error.message)) return kind;
++}
++
++function stackLines(error: Error) {
++  return (typeof error.stack === 'string' ? error.stack : '')
 +    .split('\n')
 +    .slice(1)
-+    .filter((line) => /^\s+at /u.test(line))
++    .filter((line) => /^\s+at /u.test(line));
++}
++
++function describe(error: Error) {
++  const lines = stackLines(error);
++  const code = errorCode(error);
++  const kind = messageKind(error);
++  const frames = lines
 +    .map((line) => locations.exec(line))
 +    .flatMap((match) =>
 +      match && files.has(match[1]) ? [`${match[1]}:${match[2]}:${match[3]}`] : [],
 +    )
 +    .slice(0, 5);
++  const runtime = lines
++    .map((line) => runtimeLocations.exec(line))
++    .flatMap((match) => (match ? [`${match[1]}:${match[2]}:${match[3]}`] : []))
++    .slice(0, 5);
 +  return {
-+    type,
++    type: errorType(error),
 +    ...(code ? { code } : {}),
++    ...(kind ? { kind } : {}),
 +    ...(frames.length ? { frames } : {}),
++    ...(runtime.length ? { runtime } : {}),
++    depth: lines.length,
 +  };
 +}
++
++function causes(error: Error) {
++  const found: object[] = [];
++  const seen = new Set<unknown>([error]);
++  const queue: unknown[] = [error.cause];
++  if (error instanceof AggregateError && Array.isArray(error.errors)) queue.push(...error.errors);
++  while (queue.length && found.length < 4) {
++    const value = queue.shift();
++    if (value === undefined || seen.has(value)) continue;
++    seen.add(value);
++    if (value instanceof Error) {
++      found.push(describe(value));
++      queue.push(value.cause);
++      if (value instanceof AggregateError && Array.isArray(value.errors))
++        queue.push(...value.errors.slice(0, 3));
++      continue;
++    }
++    const code = errorCode(value);
++    found.push({ type: 'UnknownError', ...(code ? { code } : {}) });
++  }
++  return found;
++}
++
++/**
++ * Report engine metadata only. Never copy an exception message, a function name or a path
++ * outside the engine and the Node.js runtime.
++ */
++export function executionDiagnostic(error: unknown) {
++  if (!(error instanceof Error)) return { type: 'UnknownError' };
++  const own = describe(error);
++  const chain = causes(error);
++  const code = own.code ?? chain.map((cause) => errorCode(cause)).find(Boolean);
++  return {
++    ...own,
++    ...(code ? { code } : {}),
++    ...(chain.length ? { causes: chain } : {}),
++  };
++}
+--- a/src/pipeline.ts
++++ b/src/pipeline.ts
+@@ -3,6 +3,7 @@ import { developmentLabel, has, type Json } from './github/client.ts';
+ import { Development, type Hooks } from './development.ts';
+ import { planFor, start, type Runtime, type Session } from './session.ts';
+ 
++import { executionDiagnostic } from './execution-diagnostic.ts';
+ import { previewReady } from './preview.ts';
+ async function finish(ctx: Session, pr: Json) {
+   const { s, repo } = ctx;
+@@ -265,6 +266,11 @@ export async function run(
+   } catch (error) {
+     const halt = error instanceof Halt;
+     const code = halt ? error.code : 'execution_error';
++    if (!halt)
++      console.error(
++        'Unexpected execution error · ' +
++          JSON.stringify({ stage, phase: ctx.s.phase, ...executionDiagnostic(error) }),
++      );
+     // Reject a bad dispatch without replacing the recoverable checkpoint.
+     if (
+       halt &&
 --- /dev/null
 +++ b/test/execution-diagnostic.test.mjs
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,112 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +import { executionDiagnostic } from '../src/execution-diagnostic.ts';
@@ -104,13 +222,15 @@
 +    type: 'TypeError',
 +    code: 'UND_ERR_SOCKET',
 +    frames: ['github/client.ts:29:5'],
++    depth: 1,
++    causes: [{ type: 'UnknownError', code: 'UND_ERR_SOCKET' }],
 +  });
 +});
 +
 +test('drops arbitrary codes, paths, function names and thrown data', () => {
-+  const error = Object.assign(new Error('payload'), { code: 'SECRET' });
++  const error = Object.assign(new Error('payload'), { code: 'SECRET', name: 'SECRET' });
 +  error.stack = 'Error: payload\n    at SECRET (file:///secret/path/customer.js:1:2)';
-+  assert.deepEqual(executionDiagnostic(error), { type: 'Error' });
++  assert.deepEqual(executionDiagnostic(error), { type: 'Error', depth: 1 });
 +  assert.deepEqual(executionDiagnostic({ token: 'secret' }), {
 +    type: 'UnknownError',
 +  });
@@ -135,4 +255,68 @@
 +    'workspace.ts:2:2',
 +    'workspace.ts:3:2',
 +  ]);
++});
++
++test('reports runtime frames and a fixed message class without engine frames', () => {
++  const socket = Object.assign(new Error('other side closed 203.0.113.7'), {
++    name: 'SocketError',
++    code: 'UND_ERR_SOCKET',
++  });
++  socket.stack = 'SocketError: other side closed\n    at TLSSocket.f (node:net:350:12)';
++  const error = new TypeError('terminated', { cause: socket });
++  error.stack = [
++    'TypeError: terminated',
++    '    at Fetch.onAborted (node:internal/deps/undici/undici:13510:53)',
++    '    at SECRET (file:///secret/path/customer.js:1:2)',
++    '    at node:internal/process/task_queues:105:5',
++  ].join('\n');
++  assert.deepEqual(executionDiagnostic(error), {
++    type: 'TypeError',
++    kind: 'body_terminated',
++    runtime: [
++      'node:internal/deps/undici/undici:13510:53',
++      'node:internal/process/task_queues:105:5',
++    ],
++    depth: 3,
++    code: 'UND_ERR_SOCKET',
++    causes: [
++      { type: 'SocketError', code: 'UND_ERR_SOCKET', runtime: ['node:net:350:12'], depth: 1 },
++    ],
++  });
++});
++
++test('classifies a value access failure without the property name', () => {
++  let error;
++  try {
++    undefined.secretField;
++  } catch (caught) {
++    error = caught;
++  }
++  const result = executionDiagnostic(error);
++  assert.equal(result.kind, 'read_undefined');
++  assert.equal(JSON.stringify(result).includes('secretField'), false);
++});
++
++test('follows nested and aggregated causes', () => {
++  const refused = Object.assign(new Error('connect ECONNREFUSED 203.0.113.7:443'), {
++    code: 'ECONNREFUSED',
++  });
++  refused.stack = 'Error: connect\n    at f (node:net:1637:16)';
++  const group = new AggregateError([refused], 'all attempts failed');
++  group.stack = 'AggregateError: all attempts failed';
++  const error = new TypeError('fetch failed', { cause: group });
++  error.stack = 'TypeError: fetch failed\n    at node:internal/deps/undici/undici:15456:13';
++  const result = executionDiagnostic(error);
++  assert.deepEqual(result, {
++    type: 'TypeError',
++    kind: 'fetch_failed',
++    runtime: ['node:internal/deps/undici/undici:15456:13'],
++    depth: 1,
++    code: 'ECONNREFUSED',
++    causes: [
++      { type: 'AggregateError', depth: 0 },
++      { type: 'Error', code: 'ECONNREFUSED', runtime: ['node:net:1637:16'], depth: 1 },
++    ],
++  });
++  assert.equal(JSON.stringify(result).includes('203.0.113.7'), false);
 +});
