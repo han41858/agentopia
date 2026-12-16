@@ -1,0 +1,31 @@
+name: v2 게시 전 검사 재현
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v2-validation-repro.yml'
+      - '.github/ai-validation/reproduce-v2.mjs'
+permissions:
+  contents: read
+  packages: read
+jobs:
+  reproduce:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: han41858/ai-dev-workflows
+          ref: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
+          path: .common-engine
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: 모델 호출 없이 README 변경 검사 및 Git 트리 생성
+        env:
+          AI_PRIVATE_GHCR_TOKEN: ${{ github.token }}
+        run: node .github/ai-validation/reproduce-v2.mjs
