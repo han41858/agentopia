@@ -13,6 +13,17 @@ spec.loader.exec_module(progress)
 
 
 class ProgressSyncTest(unittest.TestCase):
+    def test_legacy_writer_does_not_fall_back_after_v2_checkpoint(self):
+        def comment(record):
+            marker = base64.b64encode(json.dumps(record).encode()).decode()
+            return {"user": {"login": progress.BOT},
+                    "body": f"<!-- agentopia-ai-state:{marker} -->"}
+        comments = [comment({"issue": 7, "pullNumber": 9}),
+                    comment({"common": {"issue": 7}, "engine": {}, "signature": "signed"})]
+        with patch.object(progress.journal, "repo", return_value=comments), patch.object(progress, "repo") as api:
+            progress.sync(7, lifecycle=True)
+        api.assert_not_called()
+
     def test_node_journal_projects_to_pr_history(self):
         # Use the real renderer so format changes are checked across both runtimes.
         state = {"issue": 7, "pullNumber": 9, "runId": 12, "attempt": 1,

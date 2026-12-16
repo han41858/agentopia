@@ -44,6 +44,7 @@ export const commonStages: Record<string, Stage> = {
 
 const commonVersion = 1;
 const code = /^[a-z]+(?:_[a-z]+)*$/;
+const reasonCode = /^[a-z]+(?:_[a-z0-9]+)*$/;
 const commit = /^[a-f0-9]{40}$/;
 const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
@@ -71,7 +72,7 @@ const commonOptional: Record<string, (value: unknown) => boolean> = {
   developer: (value) => value === 'codex' || value === 'claude',
   reviewer: (value) => value === 'codex' || value === 'claude',
   model: (value) => typeof value === 'string',
-  reasonCode: (value) => typeof value === 'string' && code.test(value),
+  reasonCode: (value) => typeof value === 'string' && reasonCode.test(value),
   reason: (value) => typeof value === 'string',
   resumable: (value) => typeof value === 'boolean',
 };
