@@ -1,10 +1,12 @@
 """Request a Vercel Git-source preview without checking out the PR."""
+import hashlib
 import json
 import os
 import re
 import time
 import subprocess
 import sys
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
@@ -119,7 +121,69 @@ def vercel_preview_host(value):
     return value
 
 
-def publish_ready_preview(repo, pull, deployment_host):
+def actions_bot(creator):
+    return ((creator or {}).get("id") == 41898282
+            and creator.get("login") == "github-actions[bot]"
+            and creator.get("type") == "Bot")
+
+
+def artifact_name(record):
+    encoded = json.dumps(record, separators=(",", ":"), ensure_ascii=False).encode()
+    return f"ai-preview-v1-{record[5]}-{hashlib.sha256(encoded).hexdigest()}"
+
+
+def verification_record(repo, pull, deployment, url, release, status, run_id, attempt):
+    return [repo, pull["number"], pull["head"]["sha"], DEPLOYMENT_ENVIRONMENT,
+            deployment["projectId"], deployment["id"], url, release["id"], status["id"],
+            run_id, attempt]
+
+
+def valid_previous_proof(repo, pull, deployment, url, release, status):
+    if (status.get("state") != "success" or status.get("environment_url") != url
+            or status.get("environment") != DEPLOYMENT_ENVIRONMENT
+            or not actions_bot(status.get("creator"))):
+        return False
+    match = re.fullmatch(rf"https://github\.com/{re.escape(repo)}/actions/runs/([1-9][0-9]*)",
+                         status.get("log_url") or "")
+    if not match:
+        return False
+    run_id = int(match[1])
+    path = f"repos/{repo}/actions/runs/{run_id}"
+    run = json.loads(github(path))
+    repository = run.get("repository") or {}
+    head_repository = run.get("head_repository") or {}
+    if (run.get("id") != run_id or run.get("status") != "completed"
+            or run.get("conclusion") != "success" or run.get("head_branch") != "main"
+            or run.get("path") != ".github/workflows/vercel-preview.yml"
+            or run.get("event") not in {"issues", "workflow_run", "repository_dispatch"}
+            or not run.get("run_attempt") or not repository.get("id")
+            or repository.get("full_name") != repo or head_repository.get("full_name") != repo
+            or head_repository.get("id") != repository["id"]):
+        return False
+    expected = artifact_name(verification_record(
+        repo, pull, deployment, url, release, status, run_id, run["run_attempt"]))
+    pages = json.loads(github(f"{path}/artifacts?per_page=100", "--paginate", "--slurp"))
+    matches = 0
+    for page in pages:
+        for artifact in page["artifacts"]:
+            source = artifact.get("workflow_run") or {}
+            if (artifact.get("name") != expected or not artifact.get("id")
+                    or artifact.get("expired") is not False
+                    or source.get("id") != run_id
+                    or source.get("repository_id") != repository["id"]
+                    or source.get("head_repository_id") != repository["id"]
+                    or source.get("head_branch") != run["head_branch"]
+                    or source.get("head_sha") != run["head_sha"]):
+                continue
+            try:
+                if datetime.fromisoformat(artifact["expires_at"]) > datetime.now(timezone.utc):
+                    matches += 1
+            except (KeyError, ValueError, TypeError):
+                continue
+    return matches == 1
+
+
+def publish_ready_preview(repo, pull, deployment_host, proofs):
     deployment_host = vercel_preview_host(deployment_host)
     sha = pull["head"]["sha"]
     project = settings()["projectId"]
@@ -146,26 +210,36 @@ def publish_ready_preview(repo, pull, deployment_host):
         return False
     # Use the deployment's canonical URL, even when lookup used an alias.
     url = "https://" + vercel_preview_host(deployment.get("url"))
+    if not re.fullmatch(r"dpl_[a-zA-Z0-9]+", deployment.get("id") or ""):
+        raise RuntimeError("Vercel 배포 ID를 확인할 수 없습니다.")
     query = urlencode({"sha": sha, "environment": DEPLOYMENT_ENVIRONMENT, "per_page": 1})
     existing = json.loads(github(f"repos/{repo}/deployments?{query}"))
-    if existing:
-        latest_release = existing[0]
-        if latest_release.get("sha") == sha and latest_release.get("environment") == DEPLOYMENT_ENVIRONMENT:
-            statuses = json.loads(github(
-                f"repos/{repo}/deployments/{latest_release['id']}/statuses?per_page=1"
-            ))
-            if statuses and statuses[0].get("state") == "success" and statuses[0].get("environment_url") == url:
-                return url
-    release = github_post(f"repos/{repo}/deployments", {
-        "ref": sha, "environment": DEPLOYMENT_ENVIRONMENT, "auto_merge": False,
-        "required_contexts": [], "transient_environment": True,
-        "production_environment": False,
-    })
+    release = existing[0] if existing else None
+    if (release and release.get("sha") == sha
+            and release.get("environment") == DEPLOYMENT_ENVIRONMENT
+            and release.get("production_environment") is False
+            and actions_bot(release.get("creator"))):
+        statuses = json.loads(github(
+            f"repos/{repo}/deployments/{release['id']}/statuses?per_page=1"
+        ))
+        if statuses and valid_previous_proof(repo, pull, deployment, url, release, statuses[0]):
+            return url
+    else:
+        release = github_post(f"repos/{repo}/deployments", {
+            "ref": sha, "environment": DEPLOYMENT_ENVIRONMENT, "auto_merge": False,
+            "required_contexts": [], "transient_environment": True,
+            "production_environment": False,
+        })
     if release.get("sha") != sha or release.get("environment") != DEPLOYMENT_ENVIRONMENT:
         raise RuntimeError("GitHub Deployment에 현재 커밋이 기록되지 않았습니다.")
-    github_post(f"repos/{repo}/deployments/{release['id']}/statuses", {
-        "state": "success", "environment_url": url, "auto_inactive": False,
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    status = github_post(f"repos/{repo}/deployments/{release['id']}/statuses", {
+        "state": "success", "environment": DEPLOYMENT_ENVIRONMENT, "environment_url": url,
+        "log_url": f"https://github.com/{repo}/actions/runs/{run_id}", "auto_inactive": False,
     })
+    record = verification_record(repo, pull, deployment, url, release, status, run_id, attempt)
+    proofs.append({"name": artifact_name(record), "record": record})
     return url
 
 
@@ -208,10 +282,11 @@ def main():
     settings()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = event["repository"]["full_name"]
-    numbers = requested_pulls(repo, event)
+    numbers = dict.fromkeys(requested_pulls(repo, event))
     requested_sha = (event.get("workflow_run", {}).get("head_sha")
                      or (event.get("client_payload", {}).get("git") or {}).get("sha"))
     summary = []
+    proofs = []
     failed = False
     for number in numbers:
         try:
@@ -225,7 +300,7 @@ def main():
                 if deployment_host is None:
                     continue
                 summary.append(f"PR #{number} · " + ("기존 프리뷰 재사용" if reused else "신규 프리뷰 요청"))
-                url = publish_ready_preview(repo, pull, deployment_host)
+                url = publish_ready_preview(repo, pull, deployment_host, proofs)
                 if url is None:
                     summary.append(f"PR #{number} · 프리뷰 빌드 대기")
                 elif url:
@@ -250,6 +325,9 @@ def main():
     if output := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(output, "a", encoding="utf-8") as stream:
             print("\n\n".join(summary) or "대상 PR 없음", file=stream)
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as stream:
+            print("proofs=" + json.dumps(proofs, separators=(",", ":")), file=stream)
     return int(failed)
 
 

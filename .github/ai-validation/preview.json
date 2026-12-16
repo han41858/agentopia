@@ -1,0 +1,13 @@
+{
+  "preview": {
+    "environment": "agentopia-preview",
+    "vercel": {
+      "project": "agentopia",
+      "scope": "han41858",
+      "publisher": {
+        "workflow": "vercel-preview.yml",
+        "projectId": "prj_37j31S7uKMYN4GZuhHrVJoqAkqy0"
+      }
+    }
+  }
+}

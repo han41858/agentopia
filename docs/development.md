@@ -43,7 +43,7 @@ GitHub 저장소를 Vercel에 연결하고 Node.js 24 기반 Vite 프로젝트�
 
 Vercel Git 연동은 `main`에 머지할 때마다 해당 커밋을 프로덕션으로 자동 배포합니다. 이 Git 연동 배포에는 GitHub Actions 시크릿이 필요하지 않습니다. 같은 저장소의 다른 브랜치는 열린 PR에 `preview` 라벨이 있거나, GitHub가 그 PR로 종료될 것으로 연결한 같은 저장소 이슈에 `preview` 라벨이 있을 때 [프리뷰 워크플로](../.github/workflows/vercel-preview.yml)가 배포합니다. PR 생성 후 라벨을 추가하거나 새 커밋을 푸시해도 적용됩니다. 라벨을 제거하면 이후 커밋은 다시 현재 라벨을 기준으로 판정합니다. 기존 배포는 유지됩니다.
 
-작업 브랜치의 라벨 배포는 Actions에서 Vercel API를 호출합니다. **Settings → Environments → vercel-preview**에서 배포를 허용할 브랜치로 `main`을 지정하고 Agentopia에 배포할 수 있는 팀 토큰을 환경 시크릿 `VERCEL_TOKEN`으로 등록합니다. 같은 토큰을 저장소 시크릿에도 등록했다면 환경으로 이전한 뒤 저장소에서 제거합니다. PR 이벤트는 권한이 없는 요청 워크플로만 실행합니다. 요청이 성공하면 기본 브랜치의 배포 워크플로가 GitHub API로 열린 PR, 현재 라벨과 커밋을 확인한 뒤 Vercel에 빌드를 요청합니다. 이슈의 프리뷰 라벨은 기본 브랜치의 배포 워크플로를 직접 실행합니다. PR 검사 목록의 **Vercel Preview URL → Details**에서 해당 커밋의 프리뷰를 열 수 있습니다. 이 검사의 성공은 URL 발급을 의미합니다. 빌드 완료 여부는 Vercel에서 확인합니다. 시크릿을 읽지 못하면 배포 실행 요약에 환경 이름과 시크릿 이름을 표시합니다.
+작업 브랜치의 라벨 배포는 Actions에서 Vercel API를 호출합니다. **Settings → Environments → vercel-preview**에서 배포를 허용할 브랜치로 `main`을 지정하고 Agentopia에 배포할 수 있는 팀 토큰을 환경 시크릿 `VERCEL_TOKEN`으로 등록합니다. 같은 토큰을 저장소 시크릿에도 등록했다면 환경으로 이전한 뒤 저장소에서 제거합니다. PR 이벤트는 권한이 없는 요청 워크플로만 실행합니다. 요청이 성공하면 기본 브랜치의 배포 워크플로가 GitHub API로 열린 PR, 현재 라벨과 커밋을 확인한 뒤 Vercel에 빌드를 요청합니다. 이슈의 프리뷰 라벨은 기본 브랜치의 배포 워크플로를 직접 실행합니다. PR 검사 목록의 **Vercel Preview URL → Details**에서 해당 커밋의 프리뷰를 열 수 있습니다. 이 검사의 성공은 해당 커밋의 검증된 프리뷰가 준비됐다는 뜻입니다. 시크릿을 읽지 못하면 배포 실행 요약에 환경 이름과 시크릿 이름을 표시합니다.
 
 Vercel의 프로젝트·팀 식별자는 [`.github/vercel-project.json`](../.github/vercel-project.json) 한 곳에서 관리하며, 프리뷰 배포 스크립트는 이 파일에서 값을 읽습니다. 값이 없거나 비어 있으면 기본값으로 대체하지 않고 실행을 실패로 끝냅니다. Job 조건은 파일을 읽을 수 없으므로 [릴리스 워크플로](../.github/workflows/production-release.yml)의 조건에는 프로젝트 식별자를 한 번 더 적고, 두 값의 일치를 테스트로 검사합니다.
 
@@ -91,7 +91,7 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 - Step 이름은 개발 Job의 Step `name`입니다. 자동화 결과 집계가 이 세 Step의 결과로 순서 대기 실행을 구분합니다.
 - 실행 제목은 워크플로의 `run-name`입니다. 코드는 `이슈 #<번호>` 부분에서 이슈 번호를 읽으므로 이 부분만 고정하고, 앞의 표현은 워크플로가 정합니다.
 
-공통 엔진은 현재 SHA와 `agentopia-preview` 환경을 조회해야 합니다. 기본 Vercel 주소를 허용하려면 프로젝트를 검증한 신뢰할 수 있는 게시자를 식별하도록 공통 엔진의 URL 정책을 보완해야 합니다.
+공통 엔진 전환 설정은 [프리뷰 설정](../.github/ai-validation/preview.json)의 `preview` 값을 사용합니다. 게시자는 기본 브랜치의 `vercel-preview.yml`입니다. 성공 Status의 `log_url`은 해당 실행을 가리키며, 실행은 PR과 SHA, Vercel 프로젝트·배포·URL, GitHub Deployment와 Status, 실행 ID와 시도 번호를 묶은 `ai-preview-v1` Artifact를 게시합니다. 기존 기록이 누락되거나 만료되면 Vercel API에서 다시 확인해 새 Status와 Artifact를 게시합니다. 실행 재시도 시 실행 번호와 시도 번호가 일치하도록 전체 워크플로를 재실행합니다.
 
 ## 자동 개발 이슈 작성 기준
 
@@ -345,7 +345,7 @@ bash .github/ai-validation/smoke.sh agentopia-ai-validation
 - 쓰기 권한자의 개발 승인부터 Draft PR, 독립 리뷰, 필수 CI, 머지 및 이슈 완료까지 확인합니다. 두 개발 라벨이 함께 있으면 Codex가 개발하는지 확인합니다.
 - `preview`의 현재 HEAD에만 `agentopia-preview` Deployment와 성공 상태가 기록되는지, 커밋이 바뀌면 새 프리뷰가 필요해지는지 확인합니다. `ai:manual-merge`에서는 사람이 머지할 때까지 대기하는지 확인합니다.
 - 작업 PR의 기준 브랜치가 갱신됐을 때 다시 검사하는지, 중단·누락 복구와 기존 서명 기록을 사용하는 재개 정책이 적용되는지 확인합니다. 순차 예약, 부모 이슈 종료, API 조회 검증 및 후보 파일 제한도 대조합니다.
-- 전환 전 [기본 Vercel 배포 URL 연동](https://github.com/han41858/agentopia/pull/509)과 공통 엔진의 게시자 검증을 확인합니다. 작업 PR에 `preview` 라벨을 붙여 현재 커밋을 검증한 배포의 고유 URL이 GitHub Deployment에 기록되는지 확인합니다.
+- 전환 전 [공통 엔진 게시자 검증](https://github.com/han41858/ai-dev-workflows/pull/7)을 포함한 머지 SHA를 적용하고 실제 배포를 확인합니다. 작업 PR에 `preview` 라벨을 붙여 현재 커밋을 검증한 배포의 고유 URL이 GitHub Deployment에 기록되는지 확인합니다.
 
 두 개발 라벨이 함께 있으면 순차 예약·개발·완료에서 Codex 개발 승인을 우선합니다. 기존 실행이 기록한 개발자와 선택된 라벨이 다르면 해당 실행은 중단합니다. 기존 Claude 작업을 이어가려면 우선 라벨인 `ai:develop`을 제거하고, 현재 상태와 PR HEAD를 확인한 뒤 수동 재개합니다. 라벨 제거만으로 실행이 시작되지는 않습니다. 상위 순차 작업의 개별 승인과 선행 처리 확인은 계속 적용합니다.
 

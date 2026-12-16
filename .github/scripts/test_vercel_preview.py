@@ -14,6 +14,10 @@ REPO = "han41858/agentopia"
 
 class PreviewTest(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(preview.os.environ, {"GITHUB_RUN_ID": "17", "GITHUB_RUN_ATTEMPT": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.proofs = []
         self.pull = {"number": 10, "state": "open", "labels": [],
                      "head": {"repo": {"full_name": REPO, "id": 123}, "ref": "feat/test", "sha": "a" * 40}}
 
@@ -66,38 +70,82 @@ class PreviewTest(unittest.TestCase):
     def test_only_ready_matching_preview_is_published(self):
         self.pull["labels"] = [{"name": "preview"}]
         sha = self.pull["head"]["sha"]
-        ready = {"projectId": preview.settings()["projectId"], "gitSource": {"sha": sha},
+        ready = {"id": "dpl_123", "projectId": preview.settings()["projectId"], "gitSource": {"sha": sha},
                  "readyState": "READY", "url": "build.vercel.app"}
         url = "https://build.vercel.app"
         with patch.object(preview, "vercel", return_value=ready), patch.object(
             preview, "github", side_effect=[json.dumps(self.pull), "[]"]
         ), patch.object(preview, "github_post", side_effect=[
-            {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {}
+            {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {"id": 31}
         ]) as publish:
-            self.assertEqual(preview.publish_ready_preview(REPO, self.pull, "build.vercel.app"), url)
+            self.assertEqual(preview.publish_ready_preview(REPO, self.pull, "build.vercel.app", self.proofs), url)
         self.assertEqual(publish.call_args_list[0].args[1]["ref"], sha)
         self.assertEqual(publish.call_args_list[1].args[1]["environment_url"], url)
-        with patch.object(preview, "vercel", return_value=ready), patch.object(
-            preview, "github", side_effect=[
-                json.dumps(self.pull),
-                json.dumps([{"id": 42, "sha": sha, "environment": "agentopia-preview"}]),
-                json.dumps([{"state": "success", "environment_url": url}]),
-            ],
-        ), patch.object(preview, "github_post") as publish:
-            self.assertEqual(preview.publish_ready_preview(REPO, self.pull, "build.vercel.app"), url)
-        publish.assert_not_called()
+        self.assertEqual(publish.call_args_list[1].args[1]["log_url"],
+                         f"https://github.com/{REPO}/actions/runs/17")
+        self.assertEqual(self.proofs[0]["record"],
+                         [REPO, 10, sha, "agentopia-preview", ready["projectId"],
+                          "dpl_123", url, 42, 31, 17, 1])
         with patch.object(preview, "vercel", return_value={**ready, "gitSource": {"sha": "b" * 40}}), patch.object(
             preview, "github_post"
         ) as publish, self.assertRaises(RuntimeError):
-            preview.publish_ready_preview(REPO, self.pull, "build.vercel.app")
+            preview.publish_ready_preview(REPO, self.pull, "build.vercel.app", self.proofs)
         publish.assert_not_called()
         with patch.object(preview, "vercel", return_value=ready), patch.object(
             preview, "github", return_value=json.dumps({**self.pull, "head": {**self.pull["head"], "sha": "b" * 40}})
         ), patch.object(preview, "github_post") as publish:
-            self.assertFalse(preview.publish_ready_preview(REPO, self.pull, "build.vercel.app"))
+            self.assertFalse(preview.publish_ready_preview(REPO, self.pull, "build.vercel.app", self.proofs))
         publish.assert_not_called()
         with self.assertRaises(RuntimeError):
-            preview.publish_ready_preview(REPO, self.pull, "vercel.app")
+            preview.publish_ready_preview(REPO, self.pull, "vercel.app", self.proofs)
+
+    def test_reuse_requires_matching_unexpired_artifact(self):
+        self.pull["labels"] = [{"name": "preview"}]
+        sha = self.pull["head"]["sha"]
+        environment = "agentopia-preview"
+        bot = {"id": 41898282, "login": "github-actions[bot]", "type": "Bot"}
+        deployment = {"id": "dpl_123", "projectId": preview.settings()["projectId"],
+                      "gitSource": {"sha": sha}, "readyState": "READY", "url": "build.vercel.app"}
+        release = {"id": 42, "sha": sha, "environment": environment,
+                   "production_environment": False, "creator": bot}
+        url = "https://build.vercel.app"
+        status = {"id": 31, "state": "success", "environment": environment, "creator": bot,
+                  "environment_url": url, "log_url": f"https://github.com/{REPO}/actions/runs/16"}
+        repo = {"id": 123, "full_name": REPO}
+        run = {"id": 16, "status": "completed", "conclusion": "success", "run_attempt": 1,
+               "event": "workflow_run", "path": ".github/workflows/vercel-preview.yml",
+               "head_branch": "main", "head_sha": "c" * 40, "repository": repo, "head_repository": repo}
+        record = [REPO, 10, sha, environment, deployment["projectId"], "dpl_123", url, 42, 31, 16, 1]
+        artifact = {"id": 61, "name": preview.artifact_name(record), "expired": False,
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "workflow_run": {"id": 16, "repository_id": 123, "head_repository_id": 123,
+                                     "head_branch": "main", "head_sha": "c" * 40}}
+        for label, artifacts in [
+            ("valid", [artifact]),
+            ("missing", []),
+            ("expired", [{**artifact, "expires_at": "2000-01-01T00:00:00Z"}]),
+            ("old SHA", [{**artifact, "name": preview.artifact_name([*record[:2], "b" * 40, *record[3:]])}]),
+            ("different project", [{**artifact, "name": preview.artifact_name([*record[:4], "other", *record[5:]])}]),
+        ]:
+            proofs = []
+            with self.subTest(label=label), patch.object(preview, "vercel", return_value=deployment), patch.object(
+                preview, "github", side_effect=list(map(json.dumps, [
+                    self.pull, [release], [status], run, [{"artifacts": artifacts}],
+                ]))
+            ), patch.object(preview, "github_post", return_value={"id": 32}) as post:
+                self.assertEqual(preview.publish_ready_preview(REPO, self.pull, "build.vercel.app", proofs), url)
+                if label == "valid":
+                    post.assert_not_called()
+                    self.assertEqual(proofs, [])
+                else:
+                    post.assert_called_once()
+                    self.assertEqual(proofs[0]["record"][-4:], [42, 32, 17, 1])
+
+    def test_artifact_name_matches_common_engine_example(self):
+        record = ["example/manual", 8, "a" * 40, "app-preview", "prj_123", "dpl_test",
+                  "https://sample-app-a1b2c3d4e-demo-team.vercel.app", 21, 31, 17, 1]
+        self.assertEqual(preview.artifact_name(record),
+                         "ai-preview-v1-dpl_test-22b184a8ec81b63af4c005b0813ad685555853912c18175e560d143bdb7be46e")
 
     def test_only_canonical_vercel_address_is_published(self):
         self.pull["labels"] = [{"name": "preview"}]
@@ -108,22 +156,22 @@ class PreviewTest(unittest.TestCase):
         with patch.object(preview, "vercel", return_value=ready) as api, patch.object(
             preview, "github", side_effect=[json.dumps(self.pull), "[]"]
         ), patch.object(preview, "github_post", side_effect=[
-            {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {}
+            {"id": 42, "sha": sha, "environment": "agentopia-preview"}, {"id": 31}
         ]) as publish:
             self.assertEqual(preview.publish_ready_preview(
-                REPO, self.pull, "branch.vercel.app"), "https://build.vercel.app")
+                REPO, self.pull, "branch.vercel.app", self.proofs), "https://build.vercel.app")
         api.assert_called_once_with("v13/deployments/branch.vercel.app", {})
         self.assertEqual(publish.call_args.args[1]["environment_url"], "https://build.vercel.app")
 
     def test_rejects_non_vercel_canonical_address(self):
         self.pull["labels"] = [{"name": "preview"}]
         sha = self.pull["head"]["sha"]
-        ready = {"projectId": preview.settings()["projectId"], "gitSource": {"sha": sha},
+        ready = {"id": "dpl_123", "projectId": preview.settings()["projectId"], "gitSource": {"sha": sha},
                  "readyState": "READY", "url": "build.vercel.app.example.test"}
         with patch.object(preview, "vercel", return_value=ready), patch.object(
             preview, "github", return_value=json.dumps(self.pull)
         ), patch.object(preview, "github_post") as publish, self.assertRaises(RuntimeError):
-            preview.publish_ready_preview(REPO, self.pull, "branch.vercel.app")
+            preview.publish_ready_preview(REPO, self.pull, "branch.vercel.app", self.proofs)
         publish.assert_not_called()
 
     def test_waiting_build_defers_publication_and_production_is_rejected(self):
@@ -134,13 +182,13 @@ class PreviewTest(unittest.TestCase):
             preview, "vercel", return_value=pending
         ), patch.object(preview, "github_post") as publish:
             self.assertIsNone(preview.publish_ready_preview(
-                REPO, self.pull, "build.vercel.app"))
+                REPO, self.pull, "build.vercel.app", self.proofs))
         publish.assert_not_called()
         for data in ({**pending, "target": "production"}, {**pending, "projectId": "other"}):
             with self.subTest(data=data), patch.object(preview, "vercel", return_value=data), patch.object(
                 preview, "github_post"
             ) as publish, self.assertRaises(RuntimeError):
-                preview.publish_ready_preview(REPO, self.pull, "build.vercel.app")
+                preview.publish_ready_preview(REPO, self.pull, "build.vercel.app", self.proofs)
             publish.assert_not_called()
 
     def test_vercel_callback_reuses_existing_preview_only(self):
@@ -214,6 +262,13 @@ class PreviewTest(unittest.TestCase):
                         preview.main()
                 finally:
                     preview.settings.cache_clear()
+
+    def test_common_engine_publisher_uses_same_environment_and_project(self):
+        config_path = preview.SETTINGS.parent / "ai-validation" / "preview.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))["preview"]
+        self.assertEqual(config["environment"], preview.DEPLOYMENT_ENVIRONMENT)
+        self.assertEqual(config["vercel"]["publisher"]["projectId"], preview.settings()["projectId"])
+        self.assertEqual(config["vercel"]["publisher"]["workflow"], "vercel-preview.yml")
 
     def test_identifiers_are_not_repeated_in_scripts(self):
         root = Path(__file__).resolve().parents[2]
