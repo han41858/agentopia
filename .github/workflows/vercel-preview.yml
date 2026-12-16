@@ -14,35 +14,64 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  actions: read
   statuses: write
   deployments: write
+
+concurrency:
+  group: agentopia-labeled-vercel-previews
+  queue: max
 
 jobs:
   preview:
     name: 대상 PR 프리뷰 배포 요청
     if: >-
-      (github.event_name == 'repository_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      ((github.event_name == 'repository_dispatch' &&
        github.event.sender.login == 'vercel[bot]' &&
        github.event.client_payload.environment == 'preview') ||
       (github.event_name == 'issues' && github.event.label.name == 'preview') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_repository.full_name == github.repository))
     environment: vercel-preview
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: agentopia-labeled-vercel-previews
-      queue: max
+    outputs:
+      records: ${{ steps.publish.outputs.records }}
     steps:
       # This job can read a deployment credential. Only run default-branch code.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: refs/heads/${{ github.event.repository.default_branch }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: 대상 PR 커밋의 프리뷰 요청
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: python3 .github/scripts/vercel-preview.py
+
+  evidence:
+    name: 프리뷰 검증 기록 게시
+    needs: preview
+    if: needs.preview.outputs.records != '' && needs.preview.outputs.records != '[]'
+    permissions: {}
+    strategy:
+      matrix:
+        evidence: ${{ fromJSON(needs.preview.outputs.records) }}
+      fail-fast: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 검증 기록 저장
+        env:
+          RECORD: ${{ matrix.evidence.record }}
+        run: printf '%s' "$RECORD" > "$RUNNER_TEMP/preview.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.evidence.name }}
+          path: ${{ runner.temp }}/preview.json
+          if-no-files-found: error
+          retention-days: 14
