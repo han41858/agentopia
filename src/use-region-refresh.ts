@@ -150,7 +150,8 @@ export function useRegionRefresh({
         const needsBase = results.some(
           (result) => result.status === 'rejected' || result.value.needsBase,
         );
-        if (fullRound || needsBase) {
+        // Adding kingdoms must not shorten the existing common wait.
+        if (fullRound || (probe && needsBase)) {
           state.interval = nextRefreshInterval(
             refreshInterval,
             state.interval,

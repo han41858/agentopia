@@ -727,23 +727,30 @@ test('왕국을 제거하거나 재정렬해도 기다린 시간을 유지하고
     }, slugs);
   const refresh = page.locator('.refresh-button');
   const fill = refresh.locator('.refresh-fill');
-  await page.clock.fastForward(18_000);
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => github.count('report')).toBe(4);
+  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 90초');
+  // 기본 간격은 이미 지났지만 늘어난 공통 간격은 아직 끝나지 않았습니다.
+  await page.clock.fastForward(72_000);
   await configure([added, empty]);
   await expect(page.locator('.kingdom-region').first()).toContainText('added');
   await configure([empty]);
   await expect(page.locator('.kingdom-region')).toHaveCount(1);
-  await expect(fill).toHaveCSS('animation-duration', '60s');
-  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 42초');
-  expect(github.count('report')).toBe(2);
+  await expect(fill).toHaveCSS('animation-duration', '90s');
+  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 18초');
+  expect(github.count('report')).toBe(4);
 
   await configure([empty, added]);
-  await expect.poll(() => github.count('report', added)).toBe(2);
-  await settled(page);
-  expect(github.count('report', empty)).toBe(1);
-  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 42초');
-  await page.clock.fastForward(42_000);
-  await expect.poll(() => github.count('report', empty)).toBe(2);
   await expect.poll(() => github.count('report', added)).toBe(3);
+  await settled(page);
+  await expect(fill).toHaveCSS('animation-duration', '90s');
+  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 18초');
+  await page.clock.fastForward(17_999);
+  expect(github.count('report', empty)).toBe(2);
+  expect(github.count('report', added)).toBe(3);
+  await page.clock.fastForward(1);
+  await expect.poll(() => github.count('report', empty)).toBe(3);
+  await expect.poll(() => github.count('report', added)).toBe(4);
 });
 
 for (const { mode, width, outcome } of [
