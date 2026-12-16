@@ -69,12 +69,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: han41858/ai-dev-workflows
-          ref: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
-          path: .common-engine
-          persist-credentials: false
+        name: 고정된 공통 엔진 가져오기
+        env:
+          ENGINE_SHA: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
+        run: |
+          git init --quiet --object-format=sha256 .common-engine
+          git -C .common-engine fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$ENGINE_SHA"
+          git -C .common-engine checkout --quiet --detach FETCH_HEAD
+          test "$(git -C .common-engine rev-parse HEAD)" = "$ENGINE_SHA"
       - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
