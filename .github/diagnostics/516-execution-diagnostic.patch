@@ -1,0 +1,138 @@
+--- a/src/pipeline.ts
++++ b/src/pipeline.ts
+@@ -3,6 +3,7 @@
+ import { Development, type Hooks } from './development.ts';
+ import { planFor, start, type Runtime, type Session } from './session.ts';
+ 
++import { executionDiagnostic } from './execution-diagnostic.ts';
+ import { previewReady } from './preview.ts';
+ async function finish(ctx: Session, pr: Json) {
+   const { s, repo } = ctx;
+@@ -265,6 +266,11 @@
+   } catch (error) {
+     const halt = error instanceof Halt;
+     const code = halt ? error.code : 'execution_error';
++    if (!halt)
++      console.error(
++        'Unexpected execution error · ' +
++          JSON.stringify({ stage, phase: ctx.s.phase, ...executionDiagnostic(error) }),
++      );
+     // Reject a bad dispatch without replacing the recoverable checkpoint.
+     if (
+       halt &&
+--- /dev/null
++++ b/src/execution-diagnostic.ts
+@@ -0,0 +1,64 @@
++const locations = /\/src\/([a-z/-]+\.(?:ts|mjs)):(\d{1,6}):(\d{1,5})\)?$/u;
++const files = new Set([
++  'cli.ts',
++  'dependencies.ts',
++  'development.ts',
++  'github/client.ts',
++  'github/journal.ts',
++  'model/model-usage.mjs',
++  'model/models.mjs',
++  'pipeline.ts',
++  'policy.ts',
++  'preview.ts',
++  'reconcile.ts',
++  'session.ts',
++  'verified-deployment.ts',
++  'workspace.ts',
++]);
++const codes = new Set([
++  'ECONNRESET',
++  'ETIMEDOUT',
++  'EAI_AGAIN',
++  'ENOSPC',
++  'EACCES',
++  'EPERM',
++  'ENOENT',
++  'EBUSY',
++  'ENOTEMPTY',
++  'ERR_INVALID_ARG_TYPE',
++  'UND_ERR_CONNECT_TIMEOUT',
++  'UND_ERR_SOCKET',
++]);
++
++function errorCode(value: unknown) {
++  if (value === null || typeof value !== 'object' || !('code' in value)) return;
++  return typeof value.code === 'string' && codes.has(value.code) ? value.code : undefined;
++}
++
++/** Report engine metadata only. Never copy an exception message or a full stack frame. */
++export function executionDiagnostic(error: unknown) {
++  if (!(error instanceof Error)) return { type: 'UnknownError' };
++  const type =
++    error instanceof TypeError
++      ? 'TypeError'
++      : error instanceof RangeError
++        ? 'RangeError'
++        : error instanceof SyntaxError
++          ? 'SyntaxError'
++          : 'Error';
++  const code = errorCode(error) ?? errorCode(error.cause);
++  const frames = (error.stack ?? '')
++    .split('\n')
++    .slice(1)
++    .filter((line) => /^\s+at /u.test(line))
++    .map((line) => locations.exec(line))
++    .flatMap((match) =>
++      match && files.has(match[1]) ? [`${match[1]}:${match[2]}:${match[3]}`] : [],
++    )
++    .slice(0, 5);
++  return {
++    type,
++    ...(code ? { code } : {}),
++    ...(frames.length ? { frames } : {}),
++  };
++}
+--- /dev/null
++++ b/test/execution-diagnostic.test.mjs
+@@ -0,0 +1,46 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { executionDiagnostic } from '../src/execution-diagnostic.ts';
++
++test('extracts an allowlisted network cause and internal frame', () => {
++  const error = new TypeError('secret request text', {
++    cause: { code: 'UND_ERR_SOCKET' },
++  });
++  error.stack =
++    'TypeError: secret request text\n    at f (file:///secret/path/src/github/client.ts:29:5)';
++  assert.deepEqual(executionDiagnostic(error), {
++    type: 'TypeError',
++    code: 'UND_ERR_SOCKET',
++    frames: ['github/client.ts:29:5'],
++  });
++});
++
++test('drops arbitrary codes, paths, function names and thrown data', () => {
++  const error = Object.assign(new Error('payload'), { code: 'SECRET' });
++  error.stack = 'Error: payload\n    at SECRET (file:///secret/path/customer.js:1:2)';
++  assert.deepEqual(executionDiagnostic(error), { type: 'Error' });
++  assert.deepEqual(executionDiagnostic({ token: 'secret' }), {
++    type: 'UnknownError',
++  });
++});
++
++test('retains up to five allowlisted frames in error order', () => {
++  const error = new Error('ignored');
++  error.stack = [
++    'Error: ignored',
++    '    at f (file:///private/src/github/journal.ts:29:5)',
++    '    at f (file:///private/src/model/models.mjs:11:2)',
++    '    at f (file:///private/src/customer.ts:1:2)',
++    ...Array.from(
++      { length: 5 },
++      (_, i) => `    at f (file:///private/src/workspace.ts:${i + 1}:2)`,
++    ),
++  ].join('\n');
++  assert.deepEqual(executionDiagnostic(error).frames, [
++    'github/journal.ts:29:5',
++    'model/models.mjs:11:2',
++    'workspace.ts:1:2',
++    'workspace.ts:2:2',
++    'workspace.ts:3:2',
++  ]);
++});
