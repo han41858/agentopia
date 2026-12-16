@@ -1148,7 +1148,7 @@ for (const width of [1280, 390, 320]) {
         if (mobile) {
           await bookmark.tap();
           await expect(bookmark).toHaveAttribute('aria-expanded', 'true');
-          await expect(buttons).toHaveCount(5);
+          await expect(buttons).toHaveCount(4);
           expanded = await boxes(buttons);
           const [anchor] = toolsBefore;
           expect(await boxes(bookmark)).toEqual(toolsBefore);
@@ -4135,14 +4135,13 @@ for (const width of [1280, 411, 390, 320]) {
           const buttons = page.locator(
             '.header-bookmark, .world-controls > button',
           );
-          await expect(buttons).toHaveCount(6);
+          await expect(buttons).toHaveCount(5);
           for (const [index, name] of [
             '상단 도구 접기',
             '새로 고침',
             '간단 모드',
             '저장소 관리',
             'GitHub 연결',
-            '왕국 순서 조정',
           ].entries()) {
             await expect(buttons.nth(index)).toHaveAccessibleName(name);
           }
@@ -4383,7 +4382,7 @@ for (const width of [1280, 411, 390, 320]) {
             page.locator('.branch-road-node[data-road-role="road"]'),
           )),
         ];
-        expect(targets).toHaveLength(6 + 4 + 3 + 4);
+        expect(targets).toHaveLength(5 + 4 + 3 + 4);
         for (const box of targets) {
           expect(Math.round(box.width)).toBeGreaterThanOrEqual(touchTarget);
           expect(Math.round(box.height)).toBeGreaterThanOrEqual(touchTarget);
@@ -4411,13 +4410,12 @@ for (const width of [1280, 411, 390, 320]) {
           page.getByRole('heading', { name: 'Agentopia' }),
         ).toBeInViewport({ ratio: 1 });
         const buttons = page.locator('.world-controls > button:visible');
-        await expect(buttons).toHaveCount(5);
+        await expect(buttons).toHaveCount(4);
         const row = await boxes(buttons);
         for (const [index, name] of [
           '간단 모드',
           '저장소 관리',
           'GitHub 연결',
-          '왕국 순서 조정',
           '새로 고침',
         ].entries()) {
           const button = buttons.nth(index);

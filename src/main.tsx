@@ -14,7 +14,6 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowLeftRight,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -52,7 +51,6 @@ import {
 } from './detail-dialogs.tsx';
 import type { HeritageSelection } from './detail-dialogs.tsx';
 import { TokenDialog, RepositoryDialog } from './settings-dialogs.tsx';
-import { KingdomOrderDialog } from './kingdom-order-dialog.tsx';
 import { observeKingdomMotion } from './kingdom-motion.ts';
 import { stepRefreshProgress } from './refresh-progress.ts';
 import { KingdomRegion } from './kingdom-region.tsx';
@@ -164,7 +162,7 @@ function App() {
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   useEffect(installTouchPress, []);
   useEffect(() => {
-    if (showAdd || showConnect || showOrder || !settingsTrigger.current) return;
+    if (showAdd || showConnect || !settingsTrigger.current) return;
 
     const trigger = narrowHeader ? bookmark.current : settingsTrigger.current;
     settingsTrigger.current = null;
@@ -173,10 +171,10 @@ function App() {
     if (!document.querySelector('dialog[open]')) {
       trigger?.focus({ preventScroll: true });
     }
-  }, [bookmark, narrowHeader, showAdd, showConnect, showOrder]);
+  }, [bookmark, narrowHeader, showAdd, showConnect]);
 
   function openSettings(
-    kind: 'repository' | 'token' | 'order',
+    kind: 'repository' | 'token',
     trigger: HTMLButtonElement,
   ) {
     settingsTrigger.current = trigger;
@@ -184,9 +182,10 @@ function App() {
       bookmark.current?.focus({ preventScroll: true });
       setToolsOpen(false);
     }
-    if (kind === 'repository') setShowAdd(true);
-    else if (kind === 'token') setShowConnect(true);
-    else setShowOrder(true);
+    if (kind === 'repository') {
+      setShowOrder(false);
+      setShowAdd(true);
+    } else setShowConnect(true);
   }
 
   const restoreSettings = useCallback(
@@ -528,15 +527,6 @@ function App() {
               >
                 <Ticket size={19} aria-hidden="true" />
               </button>
-              <button
-                className="connect kingdom-order-button"
-                aria-label="왕국 순서 조정"
-                title="왕국 순서 조정"
-                disabled={repositories.length < 2}
-                onClick={(event) => openSettings('order', event.currentTarget)}
-              >
-                <ArrowLeftRight size={19} aria-hidden="true" />
-              </button>
               {!narrowHeader && refreshButton}
               <div className="refresh-usage">
                 <GitHubUsage
@@ -620,7 +610,6 @@ function App() {
       <ErrorBoundary
         resetKey={[
           selected && `region:${selected.slug}`,
-          showOrder && 'order',
           showAdd && 'add',
           showConnect && 'connect',
           selectedHeritage &&
@@ -671,11 +660,15 @@ function App() {
             close={() => setSelected(undefined)}
           />
         )}
-        {showOrder && (
-          <KingdomOrderDialog
+        {showAdd && (
+          <RepositoryDialog
+            token={token}
             regions={worldRegions}
-            close={() => setShowOrder(false)}
-            apply={(slugs) => {
+            save={changeRepositories}
+            select={select}
+            showOrder={showOrder}
+            setShowOrder={setShowOrder}
+            applyOrder={(slugs) => {
               const bySlug = new Map(
                 repositories.map((repo) => [repo.slug, repo]),
               );
@@ -685,16 +678,8 @@ function App() {
               ) {
                 saveRepositories(slugs.map((slug) => bySlug.get(slug)!));
               }
-              setShowOrder(false);
+              setShowAdd(false);
             }}
-          />
-        )}
-        {showAdd && (
-          <RepositoryDialog
-            token={token}
-            regions={worldRegions}
-            save={changeRepositories}
-            select={select}
             close={() => setShowAdd(false)}
           />
         )}
@@ -703,7 +688,10 @@ function App() {
             token={token}
             status={tokenStatus}
             setToken={setToken}
-            openAdd={() => setShowAdd(true)}
+            openAdd={() => {
+              setShowOrder(false);
+              setShowAdd(true);
+            }}
             close={() => setShowConnect(false)}
           />
         )}

@@ -53,6 +53,7 @@ export function Dialog({
   headingActions,
   showCloseButton = true,
   className,
+  layoutKey,
   children,
   close,
 }: {
@@ -64,6 +65,7 @@ export function Dialog({
   headingActions?: ReactNode;
   showCloseButton?: boolean;
   className?: string;
+  layoutKey?: string;
   children: ReactNode;
   close: () => void;
 }) {
@@ -93,14 +95,14 @@ export function Dialog({
     const body = bodyRef.current;
     if (!dialog || !body) return;
 
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     const viewport = window.visualViewport;
     const repository = dialog.classList.contains('repository-dialog');
     if (!viewport && !repository) return;
 
     const fixedSections = repository
       ? dialog.querySelectorAll(
-          '.dialog-heading, .repository-form, .repository-footer',
+          '.dialog-heading, .repository-tabs, .repository-form, .repository-footer',
         )
       : [];
 
@@ -213,7 +215,7 @@ export function Dialog({
       dialog.removeAttribute('data-body-scroll');
       clearViewport(dialog);
     };
-  }, []);
+  }, [layoutKey]);
   return (
     <dialog
       ref={ref}

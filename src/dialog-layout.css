@@ -643,3 +643,43 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.repository-tabs {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.repository-tabs button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid #536372;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.repository-tabs button[aria-selected='true'] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.repository-tabs button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.repository-tab-panel:not([hidden]) {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+.repository-dialog[data-body-scroll] .repository-tab-panel:not([hidden]) {
+  display: block;
+}
+.repository-order-dialog {
+  width: min(590px, calc(100% - 32px));
+}
+.repository-order-dialog .dialog-body {
+  overflow: auto;
+}

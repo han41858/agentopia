@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { KeyRound, X } from 'lucide-react';
 import { repositoryInput, repositoryOwner } from '../server/model.ts';
@@ -11,6 +11,7 @@ import {
 } from './repository-history.ts';
 import { request } from './request.ts';
 import { Dialog } from './dialog.tsx';
+import { KingdomOrderPanel } from './kingdom-order-dialog.tsx';
 
 export function TokenDialog({
   token,
@@ -78,18 +79,141 @@ export function TokenDialog({
   );
 }
 
-export function RepositoryDialog({
-  token,
-  regions,
-  save,
-  select,
-  close,
-}: {
+type RepositoryPanelStatus = { dirty: boolean; busy: boolean };
+
+type RepositoryPanelProps = {
   token: string;
   regions: Region[];
   save: (added: Repository[], removed: string[]) => void;
   select: (region: Region) => void;
   close: () => void;
+};
+
+export function RepositoryDialog({
+  showOrder,
+  setShowOrder,
+  applyOrder,
+  ...props
+}: RepositoryPanelProps & {
+  showOrder: boolean;
+  setShowOrder: (show: boolean) => void;
+  applyOrder: (slugs: string[]) => void;
+}) {
+  const id = useId();
+  const tabs = useRef<HTMLDivElement>(null);
+  const [status, setPanelStatus] = useState<RepositoryPanelStatus>({
+    dirty: false,
+    busy: false,
+  });
+  const canOrder = props.regions.length >= 2;
+  const ordering = showOrder && canOrder;
+  const activeTab = ordering ? 'order' : 'selection';
+
+  function activate(order: boolean) {
+    if (order === ordering || status.busy) return;
+    if (
+      status.dirty &&
+      !window.confirm('저장하지 않은 변경을 폐기하시겠습니까?')
+    )
+      return;
+    setShowOrder(order);
+  }
+
+  return (
+    <Dialog
+      title="저장소 관리"
+      className={
+        ordering
+          ? 'repository-dialog repository-order-dialog'
+          : 'repository-dialog'
+      }
+      layoutKey={activeTab}
+      close={props.close}
+    >
+      <div
+        className="repository-tabs"
+        role="tablist"
+        aria-label="저장소 관리"
+        ref={tabs}
+        onKeyDown={(event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+            return;
+          const enabled = Array.from(
+            tabs.current?.querySelectorAll<HTMLButtonElement>(
+              'button:not(:disabled)',
+            ) ?? [],
+          );
+          const index = enabled.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          if (index < 0) return;
+          event.preventDefault();
+          const target =
+            event.key === 'Home'
+              ? 0
+              : event.key === 'End'
+                ? enabled.length - 1
+                : (index +
+                    (event.key === 'ArrowLeft' ? -1 : 1) +
+                    enabled.length) %
+                  enabled.length;
+          enabled[target]?.focus();
+        }}
+      >
+        {(['selection', 'order'] as const).map((tab) => {
+          const order = tab === 'order';
+          const selected = tab === activeTab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              id={`${id}-${tab}`}
+              aria-controls={`${id}-${tab}-panel`}
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              disabled={(!canOrder && order) || (status.busy && !selected)}
+              onClick={() => activate(order)}
+            >
+              {order ? '순서 조정' : '저장소 선택'}
+            </button>
+          );
+        })}
+      </div>
+      {(['selection', 'order'] as const).map((tab) => (
+        <div
+          key={tab}
+          className="repository-tab-panel"
+          role="tabpanel"
+          id={`${id}-${tab}-panel`}
+          aria-labelledby={`${id}-${tab}`}
+          hidden={tab !== activeTab}
+        >
+          {tab === activeTab &&
+            (ordering ? (
+              <KingdomOrderPanel
+                regions={props.regions}
+                apply={applyOrder}
+                setPanelStatus={setPanelStatus}
+              />
+            ) : (
+              <RepositoryPanel {...props} setPanelStatus={setPanelStatus} />
+            ))}
+        </div>
+      ))}
+    </Dialog>
+  );
+}
+
+function RepositoryPanel({
+  token,
+  regions,
+  save,
+  select,
+  close,
+  setPanelStatus,
+}: RepositoryPanelProps & {
+  setPanelStatus: (status: RepositoryPanelStatus) => void;
 }) {
   const [value, setValue] = useState('');
   const [page, setPage] = useState<RepositoryPage>();
@@ -142,6 +266,9 @@ export function RepositoryDialog({
     ([slug, selected]) => !selected && existing.has(slug),
   );
   const changed = additions.length + removals.length > 0;
+  useLayoutEffect(() => {
+    setPanelStatus({ dirty: changed, busy: pending });
+  }, [changed, pending, setPanelStatus]);
   useEffect(() => () => controller.current?.abort(), []);
 
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
@@ -302,7 +429,7 @@ export function RepositoryDialog({
   }
 
   return (
-    <Dialog title="저장소 관리" className="repository-dialog" close={close}>
+    <>
       <form
         className="token-form repository-form"
         onSubmit={submit}
@@ -414,6 +541,6 @@ export function RepositoryDialog({
           </div>
         )}
       </div>
-    </Dialog>
+    </>
   );
 }
