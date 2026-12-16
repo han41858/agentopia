@@ -22,4 +22,4 @@ npm run dev
 - [월드맵 읽기](docs/world-map.md) — 몬스터, 모험가, 브랜치 도로망과 유산의 의미
 - [SVG 도감](docs/assets.md) — 캐릭터와 건물 미리보기, PR 제목별 시설 대응표
 - [GitHub 연결과 데이터](docs/github.md) — 토큰 권한, 갱신 주기, API 사용량과 조회 범위
-- [개발과 배포](docs/development.md) — 코드 위치, 검증 명령과 Vercel 설정
+- [개발과 배포](docs/development.md) — 코드 위치, 검증 명령, Vercel 설정 및 자동 개발 운영 절차
