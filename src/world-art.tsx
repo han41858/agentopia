@@ -203,23 +203,24 @@ export function WorldArt({
           : undefined;
   return (
     <img
-      ref={
-        themedSrc &&
-        ((image) => {
-          if (!image) return;
-          // An SVG image cannot inherit document CSS. Resolve the same accent
-          // used by inline world art without changing the fallback asset.
-          const accent = getComputedStyle(image)
-            .getPropertyValue('--kingdom-accent')
-            .trim();
-          if (!accent) {
-            image.removeAttribute('srcset');
-            return;
-          }
-          const source = themedSrc(accent);
-          if (image.srcset !== source) image.srcset = source;
-        })
-      }
+      ref={(image) => {
+        if (!image) return;
+        if (!themedSrc) {
+          image.removeAttribute('srcset');
+          return;
+        }
+        // An SVG image cannot inherit document CSS. Resolve the same accent
+        // used by inline world art without changing the fallback asset.
+        const accent = getComputedStyle(image)
+          .getPropertyValue('--kingdom-accent')
+          .trim();
+        if (!accent) {
+          image.removeAttribute('srcset');
+          return;
+        }
+        const source = themedSrc(accent);
+        if (image.srcset !== source) image.srcset = source;
+      }}
       src={bar?.src ?? spriteUrl(sprite, mode)}
       data-sprite={sprite}
       width={bar?.width ?? spriteSize}

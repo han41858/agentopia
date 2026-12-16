@@ -1619,6 +1619,7 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
   test('마지막 워크플로가 실패한 왕궁에만 균열을 겹치고 성공하면 걷어낸다', async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await mockGitHub(page);
     let failing = true;
     await page.route('**/api/github?**', async (route) => {
@@ -1652,8 +1653,37 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
     const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
     const palace = kingdom.getByTitle('왕궁 · main');
     const crack = kingdom.locator('[data-sprite="palaceCrack"]');
+    const mode = page.locator('[data-display-mode]');
     await expect(palace).toHaveAttribute('data-health', 'failure');
     await expect(crack).toHaveCount(1);
+    const worldCrackSrc = await crack.evaluate((image) => {
+      if (!(image instanceof HTMLImageElement)) {
+        throw new Error('왕궁 균열은 이미지여야 합니다.');
+      }
+      return image.src;
+    });
+
+    async function expectWorldCrack() {
+      await expect(mode).toHaveAttribute('data-display-mode', 'world');
+      await expect(crack).not.toHaveAttribute('srcset');
+      await expect(crack).toHaveJSProperty('currentSrc', worldCrackSrc);
+    }
+
+    async function expectSimpleCrack() {
+      await expect(mode).toHaveAttribute('data-display-mode', 'simple');
+      await expect(crack).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+      const source = (await crack.getAttribute('srcset')) ?? '';
+      await expect(crack).toHaveJSProperty('currentSrc', source);
+      const accent = await crack.evaluate((image) =>
+        getComputedStyle(image).getPropertyValue('--kingdom-accent').trim(),
+      );
+      expect(accent).not.toBe('');
+      expect(decodeURIComponent(source)).toContain(
+        `stroke: color-mix(in oklch, #9cbbc9 55%, ${accent});`,
+      );
+    }
+
+    await expectWorldCrack();
     await expect(
       page
         .getByRole('region', { name: 'noplaza', exact: true })
@@ -1688,19 +1718,21 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
-    const simpleMode = page.getByRole('button', { name: '간단 모드' });
-    if (!(await simpleMode.isVisible())) {
-      await page.locator('.header-bookmark').click();
-    }
-    await simpleMode.click();
-    await expect(page.locator('[data-display-mode]')).toHaveAttribute(
-      'data-display-mode',
-      'simple',
-    );
-    await expect(crack).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+    const modeSwitch = page.getByRole('button', { name: '간단 모드' });
+    await modeSwitch.click();
+    await expectSimpleCrack();
     expect(await crack.boundingBox()).toEqual(
       await kingdom.locator('img[data-sprite="palace"]').boundingBox(),
     );
+
+    await modeSwitch.click();
+    await expectWorldCrack();
+
+    await modeSwitch.click();
+    await expect(mode).toHaveAttribute('data-display-mode', 'simple');
+    await page.reload();
+    await settled(page);
+    await expectSimpleCrack();
 
     failing = false;
     await page.getByRole('button', { name: '새로 고침' }).click();
