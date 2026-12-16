@@ -86,6 +86,17 @@ test('a record without common is not read', () => {
   assert.equal(shown.issueRecoveryBadge, undefined);
 });
 
+test('common engine HTTP reasons retain the issue state', () => {
+  for (const reasonCode of ['github_403', 'provider_529']) {
+    const state = readState(
+      comment({ common: { ...common, status: 'needs_human', reasonCode } }),
+      region,
+    );
+    assert.equal(state?.status, 'needs_human');
+    assert.equal(state?.reasonCode, reasonCode);
+  }
+});
+
 test('a valid common object is read on its own', () => {
   const full = {
     ...common,

@@ -81,6 +81,9 @@ def checkpoint(issue):
         marker = re.search(r"<!-- agentopia-ai-state:([A-Za-z0-9+/=]+) -->$", comment["body"])
         if marker:
             state = json.loads(base64.b64decode(marker[1]))
+            if ("engine" in state or "signature" in state) and (state.get("common") or {}).get("issue") == issue:
+                # The legacy writer must never fall back to an older checkpoint after v2 owns the issue.
+                return None, None
             if state.get("issue") == issue:
                 return comment, state
     return None, None
