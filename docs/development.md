@@ -51,7 +51,7 @@ Vercel의 프로젝트·팀 식별자는 [`.github/vercel-project.json`](../.git
 
 ### 공통 엔진용 프리뷰 결과
 
-Vercel에서 발급한 고유 배포 URL을 사용합니다. API로 설정된 프로젝트 ID, PR의 커밋 SHA, 프리뷰 배포와 준비 상태를 대조한 뒤 PR의 현재 HEAD와 프리뷰 요청을 다시 확인합니다. 조건을 충족하면 해당 SHA에 `agentopia-preview` GitHub Deployment와 `Vercel Preview URL` 상태를 기록합니다. 빌드 대기는 실패로 기록하지 않으며 Vercel 성공 통지에서 현재 PR을 다시 확인합니다. 이전 커밋의 Deployment는 배포 기록으로 유지합니다.
+Vercel에서 발급한 고유 배포 URL을 사용합니다. API로 설정된 프로젝트 ID, PR의 커밋 SHA, 프리뷰 배포와 준비 상태를 대조한 뒤 PR의 현재 HEAD와 프리뷰 요청을 다시 확인합니다. 조건을 충족하면 해당 SHA에 `agentopia-preview` GitHub Deployment와 `Vercel Preview URL` 상태를 기록합니다. Deployment의 성공 상태는 게시 실행 URL을 포함하고, 같은 실행이 PR·HEAD·프로젝트·배포·상태를 묶은 검증 Artifact를 게시합니다. 재사용에는 해당 실행의 성공 상태와 만료되지 않은 일치 Artifact가 필요합니다. 근거가 사라지면 Vercel API 확인 후 새 상태와 Artifact를 발행합니다. 빌드 대기는 실패로 기록하지 않으며 Vercel 성공 통지에서 현재 PR을 다시 확인합니다. 이전 커밋의 Deployment는 배포 기록으로 유지합니다.
 
 이 연결은 프리뷰 결과를 제공합니다. 이슈의 `preview` 확인 대기와 `ai:manual-merge` 보류는 공통 엔진 전환에서 검증합니다. 운영 배포 작업은 이 결과를 사용하지 않습니다.
 
@@ -328,6 +328,17 @@ bash .github/ai-validation/smoke.sh agentopia-ai-validation
 ```
 
 이미지를 게시할 때는 `main`의 워크플로를 `publish` 입력으로 수동 실행합니다. 검증이 끝난 이미지가 재빌드 없이 GHCR에 게시되고 실행 요약에 다이제스트가 기록됩니다. 공통 엔진 설정에는 게시된 다이제스트를 고정합니다. 비공개 GHCR 패키지는 Agentopia Actions의 패키지 읽기 권한과 공통 Action의 `private-ghcr: true`를 사용합니다. 후보의 `package.json` 또는 `package-lock.json`이 이미지와 달라지면 새 이미지로 다시 검증합니다. `stages.json`의 `format`과 `checks`를 `smoke.sh`에서 그대로 사용합니다. 공통 엔진을 연결할 때 같은 항목을 프로젝트 설정에 적용하고, 이후에는 설치된 설정을 검사 명령의 기준으로 사용합니다.
+
+#### 프리뷰 게시자 설정
+
+전환 설정의 `preview` 값은 아래 명령으로 생성합니다. 게시자 검증을 지원하는 엔진의 전체 SHA는 같은 파일의 `preview.engineCommit`에 고정합니다.
+
+```sh
+jq '{environment: "agentopia-preview", vercel: {
+  project: .preview.project, scope: .preview.scope,
+  publisher: {workflow: .preview.workflow, projectId: .projectId}
+}}' .github/vercel-project.json
+```
 
 #### 전환 작업과 공통 엔진 의존성
 

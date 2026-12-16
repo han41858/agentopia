@@ -1,4 +1,10 @@
 {
   "projectId": "prj_37j31S7uKMYN4GZuhHrVJoqAkqy0",
-  "teamId": "team_sICp2j4Kxd3OzORQ2RYEhdzl"
+  "teamId": "team_sICp2j4Kxd3OzORQ2RYEhdzl",
+  "preview": {
+    "project": "agentopia",
+    "scope": "han41858",
+    "workflow": "vercel-preview.yml",
+    "engineCommit": "0fced607b31a3f23cb35ab7cec3e6e8ee7da5a988c10fcb8cad6d0110d041c20"
+  }
 }
