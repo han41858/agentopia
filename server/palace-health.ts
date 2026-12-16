@@ -68,6 +68,46 @@ export function branchWorkflows(runs: readonly Run[]): BranchWorkflows[] {
   return [...branches.values()];
 }
 
+const workflowDirectory = '.github/workflows/';
+
+// The branches whose workflow files are worth reading: the ones that may be
+// the palace and hold a failure or a hidden result of a workflow file.
+// GitHub-managed workflows run from other paths and have no file to check.
+export function workflowFileBranches(
+  entries: readonly BranchWorkflows[],
+  palaceCandidates: readonly string[],
+): string[] {
+  const candidates = new Set(palaceCandidates);
+  return entries
+    .filter(
+      ({ branch, failures, pending }) =>
+        candidates.has(branch) &&
+        [...failures.map(({ workflow }) => workflow), ...pending].some(
+          (workflow) => workflow.startsWith(workflowDirectory),
+        ),
+    )
+    .map(({ branch }) => branch);
+}
+
+// A workflow file that left the branch cannot run again, so its last failure
+// could never be resolved. Branches without a file list keep every result.
+export function withoutRemovedWorkflows(
+  entries: readonly BranchWorkflows[],
+  files: ReadonlyMap<string, ReadonlySet<string>>,
+): BranchWorkflows[] {
+  return entries.flatMap((entry) => {
+    const existing = files.get(entry.branch);
+    if (!existing) return [entry];
+    const remains = (workflow: string) =>
+      !workflow.startsWith(workflowDirectory) || existing.has(workflow);
+    const failures = entry.failures.filter(({ workflow }) => remains(workflow));
+    const pending = entry.pending.filter(remains);
+    return failures.length || pending.length
+      ? [{ ...entry, failures, pending }]
+      : [];
+  });
+}
+
 // A re-run without a result keeps the failure seen before it.
 export function retainBranchWorkflows(
   current: readonly BranchWorkflows[] = [],

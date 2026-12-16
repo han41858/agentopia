@@ -284,6 +284,75 @@ test('a permission 403 does not suppress other public repositories and is distin
   assert.equal(githubDebugSnapshot(credentialScope(token)).core?.remaining, 0);
 });
 
+test('workflow files are read only for a failing palace candidate and a failed read keeps the failure', async (context) => {
+  const removed = '.github/workflows/diagnose.yml';
+  const kept = '.github/workflows/ci.yml';
+  const workflowRun = (id: number, path: string, head_branch: string) => ({
+    id,
+    run_attempt: 1,
+    name: 'Workflow',
+    display_title: 'Workflow',
+    path,
+    event: 'push',
+    html_url: `https://github.com/example/app/actions/runs/${id}`,
+    status: 'completed',
+    conclusion: 'failure',
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:01:00Z',
+    head_branch,
+    head_sha: 'a'.repeat(40),
+    pull_requests: [],
+  });
+  const calls: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    const [, repo, rest = ''] =
+      /^\/repos\/example\/([^/]+)(.*)$/.exec(url.pathname) ?? [];
+    if (rest === '/actions/runs')
+      return Response.json({
+        workflow_runs:
+          repo === 'workflow-healthy'
+            ? []
+            : [
+                workflowRun(1, kept, 'main'),
+                workflowRun(2, removed, 'main'),
+                workflowRun(3, removed, 'topic'),
+              ],
+      });
+    if (rest === '') return Response.json({ default_branch: 'main' });
+    if (rest === '/contents/.github/workflows') {
+      calls.push(`${repo}:${url.searchParams.get('ref')}`);
+      return repo === 'workflow-unreadable'
+        ? Response.json({ message: 'Server Error' }, { status: 500 })
+        : Response.json([
+            { path: kept, type: 'file' },
+            { path: '.github/workflows/shared', type: 'dir' },
+          ]);
+    }
+    return Response.json([]);
+  });
+  const failed = async (repo: string) => {
+    const slug = `example/${repo}`;
+    const report = await getReport({ slug, name: slug });
+    return report.branchWorkflows?.map(({ branch, failures }) => [
+      branch,
+      failures.map(({ workflow }) => workflow),
+    ]);
+  };
+
+  assert.deepEqual(await failed('workflow-healthy'), []);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await failed('workflow-removed'), [
+    ['topic', [removed]],
+    ['main', [kept]],
+  ]);
+  assert.deepEqual(calls, ['workflow-removed:main']);
+  assert.deepEqual(await failed('workflow-unreadable'), [
+    ['topic', [removed]],
+    ['main', [removed, kept]],
+  ]);
+});
+
 test('popup counts request only their GitHub resources and keep unknown counts distinct from zero', async (context) => {
   const root = 'https://api.github.com/repos/example/popup-counts';
   const calls: string[] = [];

@@ -4,7 +4,12 @@ import { indexPulls } from './pull-index.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
 import { preferredPalaceBranches } from './branch-roads.ts';
 import type { BranchInventory } from './branch-roads.ts';
-import { branchWorkflows } from './palace-health.ts';
+import {
+  branchWorkflows,
+  withoutRemovedWorkflows,
+  workflowFileBranches,
+  type BranchWorkflows,
+} from './palace-health.ts';
 import { observeGitHub } from './github-query.ts';
 import {
   makeForges,
@@ -599,7 +604,11 @@ export async function getReport(
           ]
         : [],
     ),
-    branchWorkflows: branchWorkflows(runs),
+    branchWorkflows: await readCurrentBranchWorkflows(
+      get,
+      branchWorkflows(runs),
+      listTtl,
+    ),
     releases,
     tags: tags.map(({ name, committedAt }) => ({ name, committedAt })),
     tagsPartial: tagResult?.partial,
@@ -607,6 +616,62 @@ export async function getReport(
     warnings: [...warnings].sort(),
     unverified,
   };
+}
+
+// Reads workflow files only while a branch that may be the palace shows a
+// failure, so an ordinary refresh adds no request. A failed read keeps the
+// failure: it must not hide a real one.
+async function readCurrentBranchWorkflows(
+  get: ReturnType<typeof client>,
+  entries: BranchWorkflows[],
+  ttl: number,
+): Promise<BranchWorkflows[]> {
+  if (
+    !workflowFileBranches(
+      entries,
+      entries.map(({ branch }) => branch),
+    ).length
+  )
+    return entries;
+  try {
+    const repository = await get<{ default_branch?: string }>(
+      '',
+      undefined,
+      10 * 60_000,
+    );
+    const branches = workflowFileBranches(entries, [
+      ...preferredPalaceBranches,
+      ...(repository.default_branch ? [repository.default_branch] : []),
+    ]);
+    const files = new Map<string, Set<string>>();
+    await Promise.all(
+      branches.map(async (branch) => {
+        try {
+          const rows = await get<{ path: string; type: string }[]>(
+            `/contents/.github/workflows?ref=${encodeURIComponent(branch)}`,
+            undefined,
+            ttl,
+          );
+          if (!Array.isArray(rows)) return;
+          files.set(
+            branch,
+            new Set(
+              rows
+                .filter(({ type }) => type === 'file')
+                .map(({ path }) => path),
+            ),
+          );
+        } catch (error) {
+          // No workflow directory is left on the branch.
+          if (error instanceof GitHubError && error.status === 404)
+            files.set(branch, new Set());
+        }
+      }),
+    );
+    return withoutRemovedWorkflows(entries, files);
+  } catch {
+    return entries;
+  }
 }
 
 export function regionReport(
