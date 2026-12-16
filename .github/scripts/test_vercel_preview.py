@@ -102,6 +102,16 @@ class PreviewTest(unittest.TestCase):
             self.assertFalse(preview.publish_ready_preview(REPO, self.pull, "agentopia-a1b2c3d4e-han41858.vercel.app", []))
         publish.assert_not_called()
 
+    def test_evidence_matches_common_engine_documented_example(self):
+        pull = {"number": 8, "head": {"sha": "a" * 40}}
+        url = "https://sample-app-a1b2c3d4e-demo-team.vercel.app"
+        with patch.object(preview, "DEPLOYMENT_ENVIRONMENT", "app-preview"), patch.object(
+            preview, "settings", return_value={"projectId": "prj_123"}
+        ):
+            proof = preview.evidence("example/manual", pull, "dpl_test", url, {"id": 21}, {"id": 31}, 17, 1)
+        self.assertEqual(proof["name"],
+                         "ai-preview-v1-dpl_test-22b184a8ec81b63af4c005b0813ad685555853912c18175e560d143bdb7be46e")
+
     def test_reuse_requires_current_unexpired_evidence(self):
         self.pull["labels"] = [{"name": "preview"}]
         sha = self.pull["head"]["sha"]
