@@ -26,3 +26,21 @@ jobs:
           stage: check
         env:
           GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: 임시 엔진 패치 적용 및 검증
+        run: |
+          set -euo pipefail
+          pin=$(sed -n 's/^ *ENGINE_SHA: \([[:xdigit:]]\+\)$/\1/p' .github/workflows/parent-completion.yml)
+          grep -Fx "          ENGINE_SHA: $pin" .github/workflows/ai-recover-516.yml
+          engine="$RUNNER_TEMP/agentopia-compat-engine"
+          git init --quiet --object-format=sha256 "$engine"
+          git -C "$engine" fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$pin"
+          git -C "$engine" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$engine" rev-parse HEAD)" = "$pin"
+          git -C "$engine" apply --check "$PWD/.github/diagnostics/merged-head-ci.patch"
+          git -C "$engine" apply "$PWD/.github/diagnostics/516-read-timeout.patch"
+          git -C "$engine" apply "$PWD/.github/diagnostics/merged-head-ci.patch"
+          cp .github/scripts/test-merged-head-ci.mjs "$engine/test/"
+          node --test "$engine/test/test-merged-head-ci.mjs" "$engine/test/agentopia-516-timeout.test.mjs"

@@ -1,3 +1,4 @@
+// Copy this file to the pinned engine’s test/ directory before running node --test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GitHub } from '../src/github/client.ts';
