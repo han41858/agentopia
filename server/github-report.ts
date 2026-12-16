@@ -618,6 +618,47 @@ export async function getReport(
   };
 }
 
+type ContentRow = { path: string; type: string };
+
+// The workflow files of a branch, or nothing when they cannot be confirmed.
+// GitHub also answers 404 for content the token may not read, so a missing
+// directory counts only when a listing of its parent succeeds without it.
+async function readWorkflowFiles(
+  get: ReturnType<typeof client>,
+  branch: string,
+  ttl: number,
+): Promise<Set<string> | undefined> {
+  const ref = `?ref=${encodeURIComponent(branch)}`;
+  const list = async (directory: string) => {
+    try {
+      const rows = await get<ContentRow[]>(
+        `/contents${directory && `/${directory}`}${ref}`,
+        undefined,
+        ttl,
+      );
+      return Array.isArray(rows) ? rows : undefined;
+    } catch (error) {
+      return error instanceof GitHubError && error.status === 404
+        ? 'missing'
+        : undefined;
+    }
+  };
+  const absentFrom = (rows: ContentRow[], path: string) =>
+    rows.some((row) => row.path === path) ? undefined : new Set<string>();
+
+  const workflows = await list('.github/workflows');
+  if (!workflows) return undefined;
+  if (workflows !== 'missing')
+    return new Set(
+      workflows.filter(({ type }) => type === 'file').map(({ path }) => path),
+    );
+  const parent = await list('.github');
+  if (!parent) return undefined;
+  if (parent !== 'missing') return absentFrom(parent, '.github/workflows');
+  const root = await list('');
+  return root && root !== 'missing' ? absentFrom(root, '.github') : undefined;
+}
+
 // Reads workflow files only while a branch that may be the palace shows a
 // failure, so an ordinary refresh adds no request. A failed read keeps the
 // failure: it must not hide a real one.
@@ -646,26 +687,8 @@ async function readCurrentBranchWorkflows(
     const files = new Map<string, Set<string>>();
     await Promise.all(
       branches.map(async (branch) => {
-        try {
-          const rows = await get<{ path: string; type: string }[]>(
-            `/contents/.github/workflows?ref=${encodeURIComponent(branch)}`,
-            undefined,
-            ttl,
-          );
-          if (!Array.isArray(rows)) return;
-          files.set(
-            branch,
-            new Set(
-              rows
-                .filter(({ type }) => type === 'file')
-                .map(({ path }) => path),
-            ),
-          );
-        } catch (error) {
-          // No workflow directory is left on the branch.
-          if (error instanceof GitHubError && error.status === 404)
-            files.set(branch, new Set());
-        }
+        const existing = await readWorkflowFiles(get, branch, ttl);
+        if (existing) files.set(branch, existing);
       }),
     );
     return withoutRemovedWorkflows(entries, files);
