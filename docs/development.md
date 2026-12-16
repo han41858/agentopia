@@ -91,7 +91,7 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 - Step 이름은 개발 Job의 Step `name`입니다. 자동화 결과 집계가 이 세 Step의 결과로 순서 대기 실행을 구분합니다.
 - 실행 제목은 워크플로의 `run-name`입니다. 코드는 `이슈 #<번호>` 부분에서 이슈 번호를 읽으므로 이 부분만 고정하고, 앞의 표현은 워크플로가 정합니다.
 
-공통 엔진 전환 설정은 [프리뷰 설정](../.github/ai-validation/preview.json)의 `preview` 값을 사용합니다. 게시자는 기본 브랜치의 `vercel-preview.yml`입니다. 성공 Status의 `log_url`은 해당 실행을 가리키며, 실행은 PR과 SHA, Vercel 프로젝트·배포·URL, GitHub Deployment와 Status, 실행 ID와 시도 번호를 묶은 `ai-preview-v1` Artifact를 게시합니다. 기존 기록이 누락되거나 만료되면 Vercel API에서 다시 확인해 새 Status와 Artifact를 게시합니다. 실행 재시도 시 실행 번호와 시도 번호가 일치하도록 전체 워크플로를 재실행합니다.
+프리뷰 게시자 검증은 공통 엔진 `han41858/ai-dev-workflows@0fced607b31a3f23cb35ab7cec3e6e8ee7da5a988c10fcb8cad6d0110d041c20`을 기준으로 합니다. 공통 엔진 전환 설정은 [프리뷰 설정](../.github/ai-validation/preview.json)의 `preview` 값을 사용합니다. 게시자는 기본 브랜치의 `vercel-preview.yml`입니다. 성공 Status의 `log_url`은 해당 실행을 가리키며, 실행은 PR과 SHA, Vercel 프로젝트·배포·URL, GitHub Deployment와 Status, 실행 ID와 시도 번호를 묶은 `ai-preview-v1` Artifact를 게시합니다. 기존 기록이 누락되거나 만료되면 Vercel API에서 다시 확인해 새 Status와 Artifact를 게시합니다. 실행 재시도 시 실행 번호와 시도 번호가 일치하도록 전체 워크플로를 재실행합니다.
 
 ## 자동 개발 이슈 작성 기준
 
