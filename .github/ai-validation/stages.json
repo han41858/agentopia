@@ -1,0 +1,24 @@
+{
+  "format": {
+    "name": "format",
+    "command": "cmp package.json /opt/agentopia/package.json && cmp package-lock.json /opt/agentopia/package-lock.json && /opt/agentopia/node_modules/.bin/prettier --write -- \"$@\"",
+    "timeoutSeconds": 60
+  },
+  "checks": [
+    {
+      "name": "node-test",
+      "command": "sh .github/ai-validation/prepare.sh && npm test",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "build",
+      "command": "sh .github/ai-validation/prepare.sh && npm run build",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "ui-test",
+      "command": "sh .github/ai-validation/prepare.sh && npm run test:ui -- --workers=2",
+      "timeoutSeconds": 600
+    }
+  ]
+}
