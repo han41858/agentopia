@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - name: 고정된 엔진에 진단 패치 적용
         env:
-          ENGINE_SHA: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
+          ENGINE_SHA: 5ff1637d0bfa7eca0dfda61307e04c9cb6c0ee818ea9ad194ba967ceffeea772
         run: |
           set -euo pipefail
           pins=$(grep -oE 'han41858/ai-dev-workflows@[[:xdigit:]]+' .github/workflows/ai-development.yml | sort -u)

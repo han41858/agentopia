@@ -71,7 +71,7 @@ jobs:
       - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         name: 고정된 공통 엔진 가져오기
         env:
-          ENGINE_SHA: e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc
+          ENGINE_SHA: 5ff1637d0bfa7eca0dfda61307e04c9cb6c0ee818ea9ad194ba967ceffeea772
         run: |
           git init --quiet --object-format=sha256 .common-engine
           git -C .common-engine fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$ENGINE_SHA"
