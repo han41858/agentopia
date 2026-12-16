@@ -1,6 +1,14 @@
 --- a/src/github/client.ts
 +++ b/src/github/client.ts
-@@ -67,7 +67,10 @@
+@@ -56,6 +56,7 @@
+       method,
+       headers: {
+         authorization: 'Bearer ' + this.token,
++        'user-agent': 'agentopia-ai-development',
+         accept: 'application/vnd.github+json',
+         'content-type': 'application/json',
+       },
+@@ -67,7 +68,10 @@
      try {
        response = await this.fetcher(endpoint, options);
      } catch (error) {
@@ -14,8 +22,10 @@
          : (path.match(
 --- /dev/null
 +++ b/test/agentopia-516-timeout.test.mjs
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,43 @@
 +import assert from 'node:assert/strict';
++import https from 'node:https';
++import { Readable } from 'node:stream';
 +import test from 'node:test';
 +import { GitHub } from '../src/github/client.ts';
 +
@@ -36,4 +46,23 @@
 +    else await assert.rejects(repo.call(path, method), TypeError);
 +    assert.equal(count, expected);
 +  }
++});
++
++test('fresh HTTPS retry sends the User-Agent required by GitHub', async (t) => {
++  t.mock.method(console, 'error', () => {});
++  t.mock.method(globalThis, 'fetch', async () => {
++    throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });
++  });
++  const retry = t.mock.method(https, 'get', (_url, options, reply) => {
++    assert.equal(options.headers['user-agent'], 'agentopia-ai-development');
++    reply(
++      Object.assign(Readable.from([Buffer.from('{"number":516}')], { objectMode: false }), {
++        statusCode: 200,
++        headers: {},
++      }),
++    );
++    return { on() {} };
++  });
++  assert.equal((await new GitHub('han41858/agentopia', 'fixture').call('/issues/516')).number, 516);
++  assert.equal(retry.mock.callCount(), 1);
 +});
