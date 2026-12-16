@@ -1,6 +1,13 @@
 import { openKingdomOrder } from './settings-helpers.ts';
 import type { Report } from '../server/model.ts';
-import { alpha, alphaReport, empty, emptyReport, noPlaza } from './fixtures.ts';
+import {
+  added,
+  alpha,
+  alphaReport,
+  empty,
+  emptyReport,
+  noPlaza,
+} from './fixtures.ts';
 import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import type { Call } from './github.ts';
 import { expect, test } from './test.ts';
@@ -630,54 +637,126 @@ test.describe('갱신 요청 수', () => {
     await expect(page.locator('[data-display-mode="simple"]')).toHaveCount(1);
   });
 
-  test('자동 갱신은 주기마다 1회이고, 변화가 없으면 간격을 늘린다', async ({
+  test('모든 왕국의 자동 갱신은 공통 간격을 늘리고 한 왕국의 변화로 되돌린다', async ({
     page,
   }) => {
-    await page.clock.install({ time: new Date('2026-11-22T03:00:00Z') });
+    const time = new Date('2026-11-22T03:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1_000));
     const github = await mockGitHub(page);
-    await seedSettings(page, [empty]);
+    await seedSettings(page, [empty, added]);
     await page.goto('/');
     await settled(page);
-    expect(github.count('report')).toBe(1);
-
     const refresh = page.getByRole('button', { name: '새로 고침' });
-
-    // 토큰 없이 첫 주기는 60초입니다.
-    await expect(refresh).toHaveAttribute(
-      'title',
-      '다음 자동 갱신까지 약 60초',
-    );
-    await page.clock.fastForward(61_000);
-    await expect.poll(() => github.count('report')).toBe(2);
+    const counts = () => [
+      github.count('report', empty),
+      github.count('report', added),
+    ];
+    const expectWait = (seconds: number) =>
+      expect(refresh).toHaveAttribute(
+        'title',
+        `다음 자동 갱신까지 약 ${seconds}초`,
+      );
+    expect(counts()).toEqual([1, 1]);
+    await expectWait(60);
+    await page.clock.fastForward(60_000);
+    await expect.poll(counts).toEqual([2, 2]);
     // 브랜치 목록은 2분에 한 번만 다시 확인합니다.
-    expect(github.calls.at(-1)?.params.has('branches')).toBe(false);
-    expect(github.calls.at(-1)?.params.has('refresh')).toBe(false);
+    for (const call of github.queries('report').slice(2)) {
+      expect(call.branches).toBeUndefined();
+      expect(call.refresh).toBeUndefined();
+    }
+    await expectWait(90);
+    await page.clock.fastForward(90_000);
+    await expect.poll(counts).toEqual([3, 3]);
+    await expectWait(135);
+    expect(github.count('heritage')).toBe(2);
 
-    // 변화가 없었으므로 다음 주기는 90초로 늘어납니다.
-    await expect(refresh).toHaveAttribute(
-      'title',
-      '다음 자동 갱신까지 약 90초',
-    );
-    await page.clock.fastForward(91_000);
-    await expect.poll(() => github.count('report')).toBe(3);
-    await expect(refresh).toHaveAttribute(
-      'title',
-      '다음 자동 갱신까지 약 135초',
-    );
-    expect(github.count('heritage')).toBe(1);
+    // 한 왕국에만 진행 중이지 않은 새 이슈를 추가합니다.
+    const changedReport: Report = {
+      ...emptyReport,
+      quests: [
+        {
+          number: 1,
+          title: '새 과제',
+          url: `https://github.com/${added}/issues/1`,
+          stage: 'idle',
+          state: 'open',
+          pulls: [],
+          runs: [],
+        },
+      ],
+    };
+    let changedRequests = 0;
+    await page.route('**/api/github?**', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('repo') !== added || params.get('measure') !== 'refresh')
+        return route.fallback();
+      changedRequests++;
+      return route.fulfill({ json: changedReport });
+    });
+    const requests = () => [github.count('report', empty), changedRequests];
+    await page.clock.fastForward(135_000);
+    await expect.poll(requests).toEqual([4, 1]);
+    await expectWait(60);
+    await page.clock.fastForward(59_999);
+    expect(requests()).toEqual([4, 1]);
+    await page.clock.fastForward(1);
+    await expect.poll(requests).toEqual([5, 2]);
+    await expectWait(90);
   });
+});
+
+test('왕국을 제거하거나 재정렬해도 기다린 시간을 유지하고 새 왕국만 즉시 조회한다', async ({
+  page,
+}) => {
+  const time = new Date('2026-11-22T03:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+  const github = await mockGitHub(page);
+  await seedSettings(page, [empty, added]);
+  await page.goto('/');
+  await settled(page);
+  const configure = (slugs: string[]) =>
+    page.evaluate((slugs) => {
+      const url = new URL(location.href);
+      url.searchParams.delete('repo');
+      for (const slug of slugs) url.searchParams.append('repo', slug);
+      history.replaceState(history.state, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, slugs);
+  const refresh = page.locator('.refresh-button');
+  const fill = refresh.locator('.refresh-fill');
+  await page.clock.fastForward(18_000);
+  await configure([added, empty]);
+  await expect(page.locator('.kingdom-region').first()).toContainText('added');
+  await configure([empty]);
+  await expect(page.locator('.kingdom-region')).toHaveCount(1);
+  await expect(fill).toHaveCSS('animation-duration', '60s');
+  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 42초');
+  expect(github.count('report')).toBe(2);
+
+  await configure([empty, added]);
+  await expect.poll(() => github.count('report', added)).toBe(2);
+  await settled(page);
+  expect(github.count('report', empty)).toBe(1);
+  await expect(refresh).toHaveAttribute('title', '다음 자동 갱신까지 약 42초');
+  await page.clock.fastForward(42_000);
+  await expect.poll(() => github.count('report', empty)).toBe(2);
+  await expect.poll(() => github.count('report', added)).toBe(3);
 });
 
 for (const { mode, width, outcome } of [
   { mode: 'world', width: 1280, outcome: 'success' },
-  { mode: 'simple', width: 411, outcome: 'success' },
+  { mode: 'simple', width: 320, outcome: 'success' },
   { mode: 'world', width: 1280, outcome: 'failure' },
-  { mode: 'simple', width: 411, outcome: 'timeout' },
+  { mode: 'simple', width: 320, outcome: 'timeout' },
 ] as const) {
   test(`${width}px ${mode}: 전체 왕국 조회가 ${outcome}으로 끝난 뒤 다음 회차를 예약한다`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     const time = new Date('2026-11-22T03:00:00Z');
     await page.clock.install({ time });
     await page.clock.pauseAt(new Date(time.getTime() + 1_000));
@@ -733,6 +812,8 @@ for (const { mode, width, outcome } of [
 
     try {
       await page.goto('/');
+      if (width === 320)
+        await page.getByRole('button', { name: '상단 도구 열기' }).click();
       const refresh = page.locator('.refresh-button');
       const fill = refresh.locator('.refresh-fill');
       await expect.poll(() => calls.length).toBe(2);
@@ -799,29 +880,54 @@ for (const { mode, width, outcome } of [
       await page.clock.fastForward(1);
       await expect.poll(() => calls.length).toBe(before + 2);
       expect(calls.slice(before).every(({ forced }) => !forced)).toBe(true);
+      expect(
+        calls
+          .slice(before)
+          .map(({ repo }) => repo)
+          .sort(),
+      ).toEqual([alpha, empty].sort());
       await expect(refresh).toHaveAttribute('aria-busy', 'false');
       if (outcome !== 'success') await expect(error).toBeHidden();
 
       if (outcome === 'success') {
-        // The active kingdom is due before the unchanged, idle kingdom.
-        await page.clock.fastForward(60_000);
-        await expect.poll(() => calls.length).toBe(5);
-        expect(calls[4]?.repo).toBe(alpha);
-        await expect(refresh).toHaveAttribute('aria-busy', 'false');
-        await expect(fill).toHaveCSS('animation-duration', '30s');
-
         const visibility = (value: 'hidden' | 'visible') =>
           page.evaluate((value) => {
             Object.defineProperty(document, 'visibilityState', { value });
             document.dispatchEvent(new Event('visibilitychange'));
           }, value);
+        const scale = () =>
+          fill.evaluate(
+            (node) => new DOMMatrix(getComputedStyle(node).transform).d,
+          );
+        await page.clock.fastForward(24_000);
+        await expect.poll(scale).toBeCloseTo(0.4, 6);
         await visibility('hidden');
         await expect(fill).toHaveCSS('animation-duration', '180s');
-        await page.clock.fastForward(31_000);
-        expect(calls).toHaveLength(5);
+        await expect.poll(scale).toBeCloseTo(0.1, 6);
+        await expect(refresh).toHaveAttribute(
+          'title',
+          '다음 자동 갱신까지 약 156초',
+        );
+        await page.clock.fastForward(12_000);
+        await expect.poll(scale).toBeCloseTo(0.2, 6);
+        expect(calls).toHaveLength(4);
         await visibility('visible');
+        await expect(fill).toHaveCSS('animation-duration', '60s');
+        await expect.poll(scale).toBeCloseTo(0.6, 6);
+        await expect(refresh).toHaveAttribute(
+          'title',
+          '다음 자동 갱신까지 약 24초',
+        );
+        await page.clock.fastForward(23_999);
+        expect(calls).toHaveLength(4);
+        await page.clock.fastForward(1);
         await expect.poll(() => calls.length).toBe(6);
-        expect(calls[5]?.repo).toBe(empty);
+        expect(
+          calls
+            .slice(4)
+            .map(({ repo }) => repo)
+            .sort(),
+        ).toEqual([alpha, empty].sort());
       }
     } finally {
       release();
