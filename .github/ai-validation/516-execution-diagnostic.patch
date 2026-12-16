@@ -1,0 +1,99 @@
+--- a/src/pipeline.ts
++++ b/src/pipeline.ts
+@@ -3,6 +3,7 @@
+ import { Development, type Hooks } from './development.ts';
+ import { planFor, start, type Runtime, type Session } from './session.ts';
+ 
++import { executionDiagnostic } from './execution-diagnostic.ts';
+ import { previewReady } from './preview.ts';
+ async function finish(ctx: Session, pr: Json) {
+   const { s, repo } = ctx;
+@@ -265,6 +266,11 @@
+   } catch (error) {
+     const halt = error instanceof Halt;
+     const code = halt ? error.code : 'execution_error';
++    if (!halt)
++      console.error(
++        'Unexpected execution error · ' +
++          JSON.stringify({ stage, phase: ctx.s.phase, ...executionDiagnostic(error) }),
++      );
+     // Reject a bad dispatch without replacing the recoverable checkpoint.
+     if (
+       halt &&
+--- /dev/null
++++ b/src/execution-diagnostic.ts
+@@ -0,0 +1,46 @@
++const locations =
++  /\/(workspace\.ts|development\.ts|pipeline\.ts|session\.ts|github\/client\.ts):(\d{1,6}):(\d{1,5})\)?$/u;
++const codes = new Set([
++  'ECONNRESET',
++  'ETIMEDOUT',
++  'EAI_AGAIN',
++  'ENOSPC',
++  'EACCES',
++  'EPERM',
++  'ENOENT',
++  'EBUSY',
++  'ENOTEMPTY',
++  'ERR_INVALID_ARG_TYPE',
++  'UND_ERR_CONNECT_TIMEOUT',
++  'UND_ERR_SOCKET',
++]);
++
++function errorCode(value: unknown) {
++  if (value === null || typeof value !== 'object' || !('code' in value)) return;
++  return typeof value.code === 'string' && codes.has(value.code) ? value.code : undefined;
++}
++
++/** Report engine metadata only. Never copy an exception message or a full stack frame. */
++export function executionDiagnostic(error: unknown) {
++  if (!(error instanceof Error)) return { type: 'UnknownError' };
++  const type =
++    error instanceof TypeError
++      ? 'TypeError'
++      : error instanceof RangeError
++        ? 'RangeError'
++        : error instanceof SyntaxError
++          ? 'SyntaxError'
++          : 'Error';
++  const code = errorCode(error) ?? errorCode(error.cause);
++  const location = (error.stack ?? '')
++    .split('\n')
++    .slice(1)
++    .filter((line) => /^\s+at /u.test(line))
++    .map((line) => locations.exec(line))
++    .find(Boolean);
++  return {
++    type,
++    ...(code ? { code } : {}),
++    ...(location ? { frame: `${location[1]}:${location[2]}:${location[3]}` } : {}),
++  };
++}
+--- /dev/null
++++ b/test/execution-diagnostic.test.mjs
+@@ -0,0 +1,25 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { executionDiagnostic } from '../src/execution-diagnostic.ts';
++
++test('extracts an allowlisted network cause and internal frame', () => {
++  const error = new TypeError('secret request text', {
++    cause: { code: 'UND_ERR_SOCKET' },
++  });
++  error.stack =
++    'TypeError: secret request text\n    at f (file:///secret/path/src/github/client.ts:29:5)';
++  assert.deepEqual(executionDiagnostic(error), {
++    type: 'TypeError',
++    code: 'UND_ERR_SOCKET',
++    frame: 'github/client.ts:29:5',
++  });
++});
++
++test('drops arbitrary codes, paths, function names and thrown data', () => {
++  const error = Object.assign(new Error('payload'), { code: 'SECRET' });
++  error.stack = 'Error: payload\n    at SECRET (file:///secret/path/customer.js:1:2)';
++  assert.deepEqual(executionDiagnostic(error), { type: 'Error' });
++  assert.deepEqual(executionDiagnostic({ token: 'secret' }), {
++    type: 'UnknownError',
++  });
++});
