@@ -1,0 +1,75 @@
+name: AI 개발 복구 · 이슈 516
+run-name: AI 개발 복구 · 이슈 #516
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: 진단할 이슈
+        type: choice
+        options: ['516']
+        required: true
+      stage:
+        description: 재개할 엔진 단계
+        type: choice
+        options: [develop, complete]
+        default: develop
+      resume:
+        description: 기존 서명 체크포인트에서 재개
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: ai-issue-516
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    name: 이슈 516 조회 복구
+    if: github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' && inputs.issue == '516' && inputs.resume && contains(fromJSON('["develop","complete"]'), inputs.stage)
+    concurrency:
+      group: ${{ inputs.stage == 'complete' && 'ai-merge-main' || 'ai-recover-516-develop' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: ai-development
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+      deployments: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: 고정된 엔진에 조회 재시도 적용
+        env:
+          ENGINE_SHA: 0971ca5afcf9fa0faf07065b9b540a3253f92d168ce5239c5e078a608bb0e512
+        run: |
+          set -euo pipefail
+          pins=$(grep -oE 'han41858/ai-dev-workflows@[[:xdigit:]]+' .github/workflows/ai-development.yml | sort -u)
+          test "$pins" = "han41858/ai-dev-workflows@$ENGINE_SHA"
+          engine="$RUNNER_TEMP/agentopia-engine"
+          git init --quiet --object-format=sha256 "$engine"
+          git -C "$engine" fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$ENGINE_SHA"
+          git -C "$engine" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$engine" rev-parse HEAD)" = "$ENGINE_SHA"
+          git -C "$engine" apply --check "$GITHUB_WORKSPACE/.github/diagnostics/516-read-timeout.patch"
+          git -C "$engine" apply "$GITHUB_WORKSPACE/.github/diagnostics/516-read-timeout.patch"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: 조회 재시도 범위 검증
+        run: node --test "$RUNNER_TEMP/agentopia-engine/test/agentopia-516-timeout.test.mjs"
+      - name: 이슈 516 선택 단계 재개
+        env:
+          AI_STAGE: ${{ inputs.stage }}
+          GH_TOKEN: ${{ github.token }}
+          AI_PRIVATE_GHCR_TOKEN: ${{ github.token }}
+          AI_STATE_KEY: ${{ secrets.AI_STATE_KEY }}
+          AI_GITHUB_TOKEN: ${{ secrets.AI_GITHUB_TOKEN }}
+          AI_CODEX_MODEL: ${{ vars.AI_CODEX_MODEL }}
+          AI_CLAUDE_MODEL: ${{ vars.AI_CLAUDE_MODEL }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node "$RUNNER_TEMP/agentopia-engine/src/cli.ts"

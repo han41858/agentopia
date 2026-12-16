@@ -226,7 +226,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 기준 갱신과 수동 재개
 
-공통 엔진은 기준 브랜치가 바뀌었을 때 작업 HEAD와 검증 근거를 다시 대조합니다. 변경된 HEAD에는 새 리뷰와 필수 CI가 필요합니다. 쓰기 권한자가 **AI 자동 개발 → Run workflow**에서 이슈 번호와 `resume=true`를 사용해 재개합니다. 보충 자료는 `development_note`로 전달하고, 최신 실패 CI에 대한 추가 수정은 `manual_ci_attempt`에 실행 ID와 시도 번호를 입력합니다. 재개 근거는 [공통 운영 문서](https://github.com/han41858/ai-dev-workflows/blob/e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc/docs/operations.md)를 따릅니다.
+공통 엔진은 기준 브랜치가 바뀌었을 때 작업 HEAD와 검증 근거를 다시 대조합니다. 변경된 HEAD에는 새 리뷰와 필수 CI가 필요합니다. 쓰기 권한자가 **AI 자동 개발 → Run workflow**에서 이슈 번호와 `resume=true`를 사용해 재개합니다. 보충 자료는 `development_note`로 전달하고, 최신 실패 CI에 대한 추가 수정은 `manual_ci_attempt`에 실행 ID와 시도 번호를 입력합니다. 재개 근거는 [공통 운영 문서](https://github.com/han41858/ai-dev-workflows/blob/0971ca5afcf9fa0faf07065b9b540a3253f92d168ce5239c5e078a608bb0e512/docs/operations.md)를 따릅니다.
 
 ### 모델 사용량
 
@@ -284,7 +284,7 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 
 ### 공통 엔진 전환 점검
 
-검토한 공통 엔진은 `han41858/ai-dev-workflows@e39ed67592e6cd819fac58235056436839c944230fe523e0cf31f8a9a0c5bbcc`입니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
+검토한 공통 엔진은 `han41858/ai-dev-workflows@0971ca5afcf9fa0faf07065b9b540a3253f92d168ce5239c5e078a608bb0e512`입니다. 이 버전에 추가된 선택 기능 `reviewReadOnly`는 설정하지 않습니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
 
 1. 공통 엔진의 필수 보호 조건은 아래 적용 기록과 저장소 Ruleset 정의를 확인합니다.
 2. 프리뷰의 운영 점검은 [Vercel 배포](#vercel-배포)를 따릅니다.
