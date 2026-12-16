@@ -8,6 +8,11 @@ on:
         type: choice
         options: ['516']
         required: true
+      stage:
+        description: 재개할 엔진 단계
+        type: choice
+        options: [develop, complete]
+        default: develop
       resume:
         description: 기존 서명 체크포인트에서 재개
         type: boolean
@@ -19,7 +24,10 @@ concurrency:
 jobs:
   diagnose:
     name: 이슈 516 조회 복구
-    if: github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' && inputs.issue == '516' && inputs.resume
+    if: github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' && inputs.issue == '516' && inputs.resume && contains(fromJSON('["develop","complete"]'), inputs.stage)
+    concurrency:
+      group: ${{ inputs.stage == 'complete' && 'ai-merge-main' || 'ai-recover-516-develop' }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: ai-development
@@ -53,9 +61,9 @@ jobs:
           node-version: 24
       - name: 조회 재시도 범위 검증
         run: node --test "$RUNNER_TEMP/agentopia-engine/test/agentopia-516-timeout.test.mjs"
-      - name: 이슈 516 개발 단계 재개
+      - name: 이슈 516 선택 단계 재개
         env:
-          AI_STAGE: develop
+          AI_STAGE: ${{ inputs.stage }}
           GH_TOKEN: ${{ github.token }}
           AI_PRIVATE_GHCR_TOKEN: ${{ github.token }}
           AI_STATE_KEY: ${{ secrets.AI_STATE_KEY }}
