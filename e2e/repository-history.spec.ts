@@ -64,6 +64,9 @@ async function openDialog(page: Page) {
     dialog,
     recent,
     option: (slug: string) => recent.getByRole('checkbox', { name: slug }),
+    forget: (slug: string) =>
+      recent.getByRole('button', { name: `${slug} 이력 삭제`, exact: true }),
+    clear: dialog.getByRole('button', { name: '미사용 이력 삭제' }),
     save: dialog.getByRole('button', { name: '저장', exact: true }),
     summary: dialog.getByRole('status'),
   };
@@ -167,19 +170,38 @@ test.describe('최근 사용한 저장소', () => {
   }) => {
     await seedHistory(page, [{ slug: added, private: false }]);
     await openWorld(page);
-    const { dialog, option, summary } = await openDialog(page);
-    await dialog.getByLabel('GitHub 계정 또는 저장소').fill(owner);
+    const { dialog, option, forget, summary } = await openDialog(page);
+    const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+    await input.fill(owner);
     await dialog.getByRole('button', { name: '목록 보기' }).click();
-    const found = dialog
-      .getByRole('group', { name: '저장소 선택' })
-      .getByRole('checkbox', { name: added });
+    const results = dialog.getByRole('group', { name: '저장소 선택' });
+    const found = results.getByRole('checkbox', { name: added });
 
     await option(added).check();
     await expect(found).toBeChecked();
+    await expect(found).toHaveAccessibleName(`${added} 추가 예정`);
+    await expect(option(added)).toHaveAccessibleName(`${added} 추가 예정`);
+    await expect(forget(added)).toHaveCount(0);
     await expect(summary).toHaveText('추가 1개 · 제거 0개');
     await found.uncheck();
     await expect(option(added)).not.toBeChecked();
+    await expect(forget(added)).toBeVisible();
     await expect(summary).toHaveText('변경 없음');
+
+    await option(alpha).uncheck();
+    const foundAlpha = results.getByRole('checkbox', { name: alpha });
+    await expect(foundAlpha).not.toBeChecked();
+    await expect(foundAlpha).toHaveAccessibleName(`${alpha} 제거 예정`);
+    await foundAlpha.check();
+    await expect(option(alpha)).toBeChecked();
+
+    await results.getByRole('checkbox', { name: noPlaza }).check();
+    await input.fill('another');
+    await expect(results).toHaveCount(0);
+    await expect(option(noPlaza)).toBeChecked();
+    await expect(forget(noPlaza)).toHaveCount(0);
+    await option(noPlaza).click();
+    await expect(option(noPlaza)).toHaveCount(0);
 
     await option(added).check();
     await dialog.getByRole('button', { name: '닫기' }).click();
@@ -243,10 +265,10 @@ test.describe('최근 사용한 저장소', () => {
         'data-display-mode',
         mode,
       );
-      const { dialog, recent, option, save, summary } = await openDialog(page);
+      const { dialog, recent, option, save, summary, clear } =
+        await openDialog(page);
       const input = dialog.getByLabel('GitHub 계정 또는 저장소');
       const browse = dialog.getByRole('button', { name: '목록 보기' });
-      const clear = dialog.getByRole('button', { name: '전체 삭제' });
       const results = dialog.locator('.repository-results');
       const body = dialog.locator('.dialog-body');
       const found = dialog.getByRole('group', { name: '저장소 선택' });
@@ -339,13 +361,16 @@ test.describe('최근 사용한 저장소', () => {
       await empty.scrollIntoViewIfNeeded();
       await expect(empty).toBeInViewport({ ratio: 1 });
       await clear.click();
-      await expect(recent).toHaveCount(0);
+      await expect(recent.getByRole('checkbox')).toHaveCount(2);
+      await expect(option(alpha)).toBeChecked();
+      await expect(option(added)).toBeChecked();
+      await expect(clear).toBeDisabled();
       const short = await results.evaluate((element) => ({
         clientHeight: element.clientHeight,
         scrollHeight: element.scrollHeight,
       }));
-      expect(short.scrollHeight).toBe(short.clientHeight);
-      expect(short.clientHeight).toBeLessThan(scroll.clientHeight);
+      expect(short.scrollHeight).toBeLessThan(scroll.scrollHeight);
+      expect(short.clientHeight).toBeLessThanOrEqual(scroll.clientHeight);
       console.info('저장소 관리 빈 결과 배치', { width, height, mode, short });
       await expect(summary).toHaveText('추가 1개 · 제거 0개');
       expect(savedRepositories(page)).toEqual([alpha]);
@@ -374,48 +399,13 @@ test.describe('최근 사용한 저장소', () => {
     expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
   });
 
-  test('이력을 개별·전체 삭제해도 지도와 주소는 그대로이고 갱신이 다시 만들지 않는다', async ({
-    page,
-  }) => {
-    await seedHistory(page, [{ slug: added, private: false }]);
-    await openWorld(page, [alpha, noPlaza]);
-    const settings = await page.evaluate(() =>
-      localStorage.getItem('agentopia.github-settings'),
-    );
-    const url = page.url();
-    const { dialog, recent } = await openDialog(page);
-    await dialog.getByRole('button', { name: `${alpha} 이력 삭제` }).click();
-    await expect(recent.getByRole('checkbox', { name: alpha })).toHaveCount(0);
-    expect(await storedHistory(page)).not.toContain(alpha);
-    expect(await storedHistory(page)).toContain(added);
-    expect(page.url()).toBe(url);
-    await expect(page.locator('.kingdom-region')).toHaveCount(2);
-
-    await dialog.getByRole('button', { name: '닫기' }).click();
-    await page.getByRole('button', { name: '새로 고침' }).click();
-    await settled(page);
-    expect(await storedHistory(page)).not.toContain(alpha);
-
-    const reopened = await openDialog(page);
-    await reopened.dialog.getByRole('button', { name: '전체 삭제' }).click();
-    await expect(reopened.recent).toHaveCount(0);
-    expect(await storedHistory(page)).toEqual([]);
-    expect(page.url()).toBe(url);
-    await expect(page.locator('.kingdom-region')).toHaveCount(2);
-    expect(
-      await page.evaluate(() =>
-        localStorage.getItem('agentopia.github-settings'),
-      ),
-    ).toBe(settings);
-  });
-
   test('이력은 탭 사이에 공유하고 각 탭의 구성과 미저장 선택은 유지한다', async ({
     page,
     context,
   }) => {
     await seedHistory(page, [{ slug: added, private: false }]);
     await openWorld(page);
-    const { option, summary } = await openDialog(page);
+    const { option, forget, summary } = await openDialog(page);
     await option(added).check();
 
     const other = await context.newPage();
@@ -432,6 +422,17 @@ test.describe('최근 사용한 저장소', () => {
     expect((await storedHistory(other)).sort()).toEqual(
       [added, alpha, noPlaza].sort(),
     );
+
+    const otherDialog = await openDialog(other);
+    await otherDialog.clear.click();
+    await expect.poll(() => recentSlugs(page)).toEqual([noPlaza, alpha, added]);
+    expect(await storedHistory(page)).toEqual([noPlaza]);
+    await expect(option(alpha)).toBeChecked();
+    await expect(option(added)).toBeChecked();
+    await expect(forget(added)).toHaveCount(0);
+    await option(added).click();
+    await expect(option(added)).toHaveCount(0);
+    await expect(summary).toHaveText('변경 없음');
   });
 
   test('비공개이거나 공개 여부를 모르는 이력은 토큰 없이 숨기고 토큰을 바꾸면 지운다', async ({
@@ -511,6 +512,7 @@ test.describe('최근 사용한 저장소', () => {
 
   test('갱신에서 비공개 전환을 확인하면 남은 이력만 보호하고 지운 이력은 되살리지 않는다', async ({
     page,
+    context,
   }) => {
     let isPrivate = false;
     await mockGitHub(page);
@@ -553,9 +555,13 @@ test.describe('최근 사용한 저장소', () => {
         ]),
       );
 
-    const { dialog } = await openDialog(page);
-    await dialog.getByRole('button', { name: `${noPlaza} 이력 삭제` }).click();
-    await dialog.getByRole('button', { name: '닫기' }).click();
+    const other = await context.newPage();
+    await mockGitHub(other);
+    await other.goto('/?repo=');
+    await settled(other);
+    const otherDialog = await openDialog(other);
+    await otherDialog.forget(noPlaza).click();
+    await expect.poll(() => storedHistory(page)).toEqual([alpha]);
     isPrivate = true;
     await page.getByRole('button', { name: '새로 고침' }).click();
     await expect
@@ -570,30 +576,179 @@ test.describe('최근 사용한 저장소', () => {
     await expect.poll(() => storedItems(page)).toEqual([]);
   });
 
-  test('이력 형식이 잘못됐거나 저장에 실패해도 검색과 직접 추가는 동작한다', async ({
-    page,
-  }) => {
-    await seedHistory(page, '{"version":1,"items":"broken"');
-    await page.addInitScript((key) => {
-      const setItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (name: string, value: string) {
-        if (name === key) throw new DOMException('quota', 'QuotaExceededError');
-        setItem.call(this, name, value);
-      };
-    }, historyKey);
-    await openWorld(page);
+  for (const { width, mode } of [
+    { width: 1280, mode: 'world' },
+    { width: 1280, mode: 'simple' },
+    { width: 390, mode: 'world' },
+    { width: 390, mode: 'simple' },
+  ] as const) {
+    test(`${width}px ${mode}: 이력 삭제와 지도 선택은 서로 독립적이다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      const unused = 'octo/unused';
+      const extra = 'octo/extra';
+      const late = 'octo/late';
+      await seedHistory(page, [
+        ...[added, unused, extra].map((slug) => ({ slug, private: false })),
+        { slug: secret, private: true },
+      ]);
+      const github = await openWorld(page, [alpha, noPlaza], mode);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      await expect.poll(() => storedHistory(page)).toHaveLength(6);
+      const url = page.url();
+      const panel = await openDialog(page);
+      await expect(panel.forget(alpha)).toHaveCount(0);
+      await expect(panel.forget(noPlaza)).toHaveCount(0);
 
-    const { dialog, recent } = await openDialog(page);
-    await expect(recent).toHaveCount(0);
-    await dialog.getByLabel('GitHub 계정 또는 저장소').fill(owner);
-    await dialog.getByRole('button', { name: '목록 보기' }).click();
-    await expect(
-      dialog.getByRole('group', { name: '저장소 선택' }),
-    ).toBeVisible();
-    await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
-    await dialog.getByRole('button', { name: '추가', exact: true }).click();
-    await expect(dialog).toBeHidden();
-    await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
-    expect(savedRepositories(page)).toEqual([alpha, added]);
-  });
+      await panel.option(noPlaza).uncheck();
+      await expect(panel.option(noPlaza)).toHaveAccessibleName(
+        `${noPlaza} 제거 예정`,
+      );
+      await panel.option(noPlaza).check();
+      await expect(panel.save).toBeDisabled();
+      await panel.option(noPlaza).uncheck();
+      await panel.option(added).check();
+      await expect(panel.forget(noPlaza)).toHaveCount(0);
+      await expect(panel.forget(added)).toHaveCount(0);
+
+      await panel.forget(unused).click();
+      await expect(panel.option(unused)).toHaveCount(0);
+      // 저장 목록은 최신이지만 팝업에 아직 변경 통지가 오지 않은 상태입니다.
+      await page.evaluate(
+        ({ key, slug }) => {
+          const items = JSON.parse(localStorage.getItem(key)!).items as Item[];
+          localStorage.setItem(
+            key,
+            JSON.stringify({
+              version: 1,
+              items: [{ slug, private: false }, ...items],
+            }),
+          );
+        },
+        { key: historyKey, slug: late },
+      );
+      await panel.clear.click();
+      await expect
+        .poll(async () => (await storedHistory(page)).sort())
+        .toEqual([alpha, noPlaza, added, secret, late].sort());
+      await expect(panel.option(late)).not.toBeChecked();
+      await panel.clear.click();
+      await expect(panel.clear).toBeDisabled();
+      await expect(panel.option(noPlaza)).not.toBeChecked();
+      await expect(panel.option(added)).toBeChecked();
+      expect(page.url()).toBe(url);
+
+      await panel.dialog.getByRole('button', { name: '닫기' }).click();
+      const reopened = await openDialog(page);
+      await expect(reopened.option(noPlaza)).toBeChecked();
+      await expect(reopened.option(added)).not.toBeChecked();
+      await expect(reopened.forget(added)).toBeVisible();
+      await expect(reopened.option(extra)).toHaveCount(0);
+      await expect(reopened.option(unused)).toHaveCount(0);
+      await reopened.option(noPlaza).uncheck();
+      await reopened.save.click();
+      await expect(reopened.dialog).toBeHidden();
+      expect(savedRepositories(page)).toEqual([alpha]);
+      expect(github.count('repository')).toBe(0);
+
+      const afterSave = await openDialog(page);
+      await expect(afterSave.option(noPlaza)).not.toBeChecked();
+      await afterSave.forget(noPlaza).click();
+      await expect(afterSave.option(noPlaza)).toHaveCount(0);
+      expect(await storedHistory(page)).not.toContain(noPlaza);
+      expect(savedRepositories(page)).toEqual([alpha]);
+    });
+
+    test(`${width}px ${mode}: 이력 30개와 다른 탭의 삭제 뒤에도 현재 왕국을 제거할 수 있다`, async ({
+      page,
+      context,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      const github = await openWorld(page, [alpha, noPlaza], mode);
+      await expect.poll(() => storedHistory(page)).toHaveLength(2);
+      const panel = await openDialog(page);
+      const other = await context.newPage();
+      await mockGitHub(other);
+      await other.goto('/?repo=');
+      await settled(other);
+      const items = Array.from({ length: 30 }, (_, index) => ({
+        slug: `octo/repo-${index}`,
+        private: false,
+      }));
+      await other.evaluate(
+        ({ key, items }) =>
+          localStorage.setItem(key, JSON.stringify({ version: 1, items })),
+        { key: historyKey, items },
+      );
+      await expect
+        .poll(() => recentSlugs(page))
+        .toEqual([...items.map(({ slug }) => slug), alpha, noPlaza]);
+      expect(await storedHistory(page)).toHaveLength(30);
+      await expect(panel.forget(alpha)).toHaveCount(0);
+      await panel.option(alpha).uncheck();
+
+      const otherDialog = await openDialog(other);
+      await otherDialog.clear.click();
+      await expect.poll(() => recentSlugs(page)).toEqual([alpha, noPlaza]);
+      await expect(panel.option(alpha)).not.toBeChecked();
+      await expect(panel.option(noPlaza)).toBeChecked();
+      await expect(panel.clear).toBeDisabled();
+      await panel.option(alpha).check();
+      await panel.option(alpha).uncheck();
+      await panel.save.click();
+      await expect(panel.dialog).toBeHidden();
+      expect(savedRepositories(page)).toEqual([noPlaza]);
+      expect(await storedHistory(page)).toEqual([]);
+      expect(github.count('repository')).toBe(0);
+    });
+
+    test(`${width}px ${mode}: 이력 읽기·저장 실패에도 검색과 지도 변경이 동작한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.addInitScript((key) => {
+        localStorage.setItem(key, '{"version":1,"items":"broken"');
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (name: string, value: string) {
+          if (name === key)
+            throw new DOMException('quota', 'QuotaExceededError');
+          setItem.call(this, name, value);
+        };
+      }, historyKey);
+      await openWorld(page, [alpha], mode);
+
+      const { dialog, option, clear } = await openDialog(page);
+      await expect(option(alpha)).toBeChecked();
+      await expect(clear).toBeDisabled();
+      const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+      await input.fill(owner);
+      await dialog.getByRole('button', { name: '목록 보기' }).click();
+      await expect(
+        dialog.getByRole('group', { name: '저장소 선택' }),
+      ).toBeVisible();
+      await input.fill(added);
+      await dialog.getByRole('button', { name: '추가', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      expect(savedRepositories(page)).toEqual([alpha, added]);
+
+      await page.evaluate((key) => {
+        const getItem = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (name: string) {
+          if (name === key) throw new DOMException('history', 'SecurityError');
+          return getItem.call(this, name);
+        };
+      }, historyKey);
+      const reopened = await openDialog(page);
+      await expect.poll(() => recentSlugs(page)).toEqual([alpha, added]);
+      await expect(reopened.forget(alpha)).toHaveCount(0);
+      await reopened.option(alpha).uncheck();
+      await reopened.save.click();
+      await expect(reopened.dialog).toBeHidden();
+      expect(savedRepositories(page)).toEqual([added]);
+    });
+  }
 });
