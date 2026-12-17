@@ -76,9 +76,15 @@ export function recordHistory(used: Repository[]) {
   return changeHistory((items) => withUsed(items, used));
 }
 
-export function forgetHistory(slug?: string) {
+/** Deletes only the offered entries, without removing newly remembered ones. */
+export function forgetHistory(
+  slugs: ReadonlySet<string>,
+  includePrivate: boolean,
+) {
   return changeHistory((items) =>
-    slug === undefined ? [] : items.filter((repo) => repo.slug !== slug),
+    items.filter(
+      (repo) => !slugs.has(repo.slug) || (repo.private && !includePrivate),
+    ),
   );
 }
 

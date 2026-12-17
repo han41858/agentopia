@@ -255,8 +255,12 @@ function RepositoryPanel({
     window.addEventListener('storage', restoreHistory);
     return () => window.removeEventListener('storage', restoreHistory);
   }, []);
-  // Private entries are not shown without the authentication that read them.
-  const recent = history.filter((repo) => token || !repo.private);
+  // Private history is not shown without the authentication that read it.
+  const remembered = new Map(
+    history
+      .filter((repo) => token || !repo.private)
+      .map((repo) => [repo.slug, repo]),
+  );
   const owner = repositoryOwner(value);
   const existing = new Set(regions.map(({ slug }) => slug));
   const additions = [...changes].filter(
@@ -264,6 +268,19 @@ function RepositoryPanel({
   );
   const removals = [...changes].filter(
     ([slug, selected]) => !selected && existing.has(slug),
+  );
+  // History order comes first; the stored limit does not apply to this list.
+  const recent = [
+    ...new Set([
+      ...remembered.keys(),
+      ...existing,
+      ...additions.map(([slug]) => slug),
+    ]),
+  ];
+  const unused = new Set(
+    [...remembered.keys()].filter(
+      (slug) => !existing.has(slug) && changes.get(slug) !== true,
+    ),
   );
   const changed = additions.length + removals.length > 0;
   useLayoutEffect(() => {
@@ -395,11 +412,14 @@ function RepositoryPanel({
     });
   }
 
-  // One row for a search result or a remembered repository. Both lists read
-  // the same pending changes, so a repository shows the same state in each.
-  function option(repo: Repository) {
-    const included = existing.has(repo.slug);
-    const selected = changes.get(repo.slug) ?? included;
+  function forget(slugs: ReadonlySet<string>) {
+    setHistory(forgetHistory(slugs, Boolean(token)));
+  }
+
+  // Both lists read the same pending changes and render the same state.
+  function option(slug: string, restricted = false) {
+    const included = existing.has(slug);
+    const selected = changes.get(slug) ?? included;
     const note =
       selected !== included
         ? selected
@@ -407,12 +427,12 @@ function RepositoryPanel({
           : '제거 예정'
         : included
           ? '추가됨'
-          : repo.private
+          : restricted
             ? '비공개'
             : '';
     return (
       <label
-        key={repo.slug}
+        key={slug}
         data-change={
           selected === included ? undefined : selected ? 'add' : 'remove'
         }
@@ -420,9 +440,9 @@ function RepositoryPanel({
         <input
           type="checkbox"
           checked={selected}
-          onChange={(event) => toggle(repo.slug, event.target.checked)}
+          onChange={(event) => toggle(slug, event.target.checked)}
         />
-        <span>{repo.slug}</span>
+        <span>{slug}</span>
         {note && <small>{note}</small>}
       </label>
     );
@@ -468,10 +488,10 @@ function RepositoryPanel({
               <button
                 className="text-button"
                 type="button"
-                disabled={pending}
-                onClick={() => setHistory(forgetHistory())}
+                disabled={pending || unused.size === 0}
+                onClick={() => forget(unused)}
               >
-                전체 삭제
+                미사용 이력 삭제
               </button>
             </div>
             <fieldset
@@ -479,18 +499,20 @@ function RepositoryPanel({
               disabled={pending}
               aria-labelledby="repository-history-title"
             >
-              {recent.map((repo) => (
-                <div key={repo.slug} className="repository-history-row">
-                  {option(repo)}
-                  <button
-                    className="repository-history-forget"
-                    type="button"
-                    aria-label={`${repo.slug} 이력 삭제`}
-                    title="이력 삭제"
-                    onClick={() => setHistory(forgetHistory(repo.slug))}
-                  >
-                    <X size={14} aria-hidden="true" />
-                  </button>
+              {recent.map((slug) => (
+                <div key={slug} className="repository-history-row">
+                  {option(slug, remembered.get(slug)?.private)}
+                  {unused.has(slug) && (
+                    <button
+                      className="repository-history-forget"
+                      type="button"
+                      aria-label={`${slug} 이력 삭제`}
+                      title="이력 삭제"
+                      onClick={() => forget(new Set([slug]))}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               ))}
             </fieldset>
@@ -503,7 +525,7 @@ function RepositoryPanel({
               disabled={pending}
               aria-label="저장소 선택"
             >
-              {page.repositories.map(option)}
+              {page.repositories.map((repo) => option(repo.slug, repo.private))}
             </fieldset>
           ) : (
             <p>
