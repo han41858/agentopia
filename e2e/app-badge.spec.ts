@@ -111,6 +111,19 @@ async function refresh(page: Page) {
   await settled(page);
 }
 
+// 배지 코드가 남기는 오류만 모읍니다. 네트워크가 없는 검사 환경에서는 배지와
+// 무관한 리소스 요청 실패가 콘솔에 남으므로 제외합니다.
+function collectErrors(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return;
+    if (message.text().startsWith('Failed to load resource')) return;
+    errors.push(message.text());
+  });
+  return errors;
+}
+
 const badgeCalls = (page: Page) => page.evaluate(() => window.badgeCalls);
 const lastBadge = async (page: Page) => (await badgeCalls(page)).at(-1);
 
@@ -216,10 +229,7 @@ test.describe('앱 아이콘 배지', () => {
   });
 
   test('Badging API가 없으면 아무것도 하지 않는다', async ({ page }) => {
-    const consoleErrors: string[] = [];
-    page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(message.text());
-    });
+    const consoleErrors = collectErrors(page);
     await stubBadge(page, { support: 'missing' });
     await openBadgeWorld(page, [alpha], { [alpha]: () => mixed });
 
@@ -230,10 +240,7 @@ test.describe('앱 아이콘 배지', () => {
   });
 
   test('배지 요청이 거절돼도 오류 없이 계속 동작한다', async ({ page }) => {
-    const consoleErrors: string[] = [];
-    page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(message.text());
-    });
+    const consoleErrors = collectErrors(page);
     let reply = mixed;
     await stubBadge(page, { support: 'reject' });
     await openBadgeWorld(page, [alpha], { [alpha]: () => reply });
