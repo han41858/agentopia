@@ -1015,9 +1015,9 @@ test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차�
   expect(new Set(values).size).toBeLessThanOrEqual(4);
 });
 
-for (const width of [1280, 320, 411]) {
+for (const width of [1280, 320, 390, 411]) {
   for (const mode of ['world', 'simple'] as const) {
-    test(`${width}px ${mode}: 지연된 갱신은 정적으로 표시하고 완료 후 진행률을 재개한다`, async ({
+    test(`${width}px ${mode}: 노출된 조회 화살표만 회전하고 완료 후 진행률을 재개한다`, async ({
       page,
     }) => {
       const mobile = width !== 1280;
@@ -1073,6 +1073,11 @@ for (const width of [1280, 320, 411]) {
                 : 'WAAPI',
             ),
         );
+      const visibility = (value: 'visible' | 'hidden') =>
+        page.evaluate((value) => {
+          Object.defineProperty(document, 'visibilityState', { value });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, value);
       const checkLoading = async (round: number, forced: boolean) => {
         await expect.poll(() => github.count('report', empty)).toBe(round);
         const requests = github.calls.filter(
@@ -1085,20 +1090,47 @@ for (const width of [1280, 320, 411]) {
         await setTools(true);
         await expect(icon).toBeVisible();
         await expect(refresh).toHaveCSS('cursor', 'progress');
-        await expect(icon).toHaveCSS('animation-name', 'none');
-        expect(await icon.evaluate((node) => node.getAnimations())).toEqual([]);
-        expect(await runningLoops()).toEqual([]);
+        await expect(refresh).toHaveAccessibleDescription(/조회하고 있습니다/);
+        await expect(refresh).toHaveCSS('background-color', 'rgb(21, 33, 47)');
+        await expect(icon).toHaveCSS('color', 'rgb(188, 226, 255)');
+        await expect(icon).toHaveCSS('animation-duration', '2s');
+        await expect(icon).toHaveCSS('animation-timing-function', 'linear');
+        await expect.poll(runningLoops).toEqual(['refresh-spin']);
+        if (round === 1) {
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await expect(icon).toHaveCSS('animation-name', 'none');
+          await expect(icon).toHaveCSS('color', 'rgb(188, 226, 255)');
+          await expect.poll(runningLoops).toEqual([]);
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await expect.poll(runningLoops).toEqual(['refresh-spin']);
+          await visibility('hidden');
+          await expect.poll(runningLoops).toEqual([]);
+          await visibility('visible');
+          await expect.poll(runningLoops).toEqual(['refresh-spin']);
+        }
         await setTools(false);
-        if (mobile) await expect(refresh).toBeHidden();
+        if (mobile) {
+          await expect(refresh).toBeHidden();
+          await expect.poll(runningLoops).toEqual([]);
+          const chevron = bookmark.locator('svg');
+          await expect(chevron).toHaveCSS('color', 'rgb(156, 163, 175)');
+          await expect(chevron).toHaveCSS('animation-name', 'none');
+          await setTools(true);
+          await expect.poll(runningLoops).toEqual(['refresh-spin']);
+          await setTools(false);
+        }
         await page.clock.runFor(1_000);
         await expect(refresh).toHaveAttribute('aria-busy', 'true');
-        expect(await runningLoops()).toEqual([]);
+        await expect.poll(runningLoops).toEqual(mobile ? [] : ['refresh-spin']);
       };
       const completeRound = async () => {
         release();
         gate = undefined;
         await expect(refresh).toHaveAttribute('aria-busy', 'false');
         await expect(refresh).not.toHaveCSS('cursor', 'progress');
+        await expect(icon).toHaveCSS('animation-name', 'none');
+        await expect(icon).toHaveCSS('color', 'rgb(165, 225, 188)');
+        await expect(progress).toHaveCSS('background-color', 'rgb(52, 73, 90)');
         await expect(progress).toHaveCSS('animation-play-state', 'paused');
         const duration = await progress.evaluate((node) => {
           const timing = node.getAnimations()[0]?.effect?.getTiming();
@@ -1425,7 +1457,12 @@ for (const width of [390, 1280]) {
       await expect.poll(() => forced).toBe(expectedRequests);
       await settled(page);
     };
+    const icon = refresh.locator('svg');
+    const fill = refresh.locator('.refresh-fill');
     await clickRefresh();
+    await expect(icon).toHaveCSS('color', 'rgb(230, 196, 136)');
+    await expect(fill).toHaveCSS('background-color', 'rgb(52, 73, 90)');
+    await expect(refresh).toHaveAccessibleDescription(/일부 GitHub 기록/);
     await expect(issue).toHaveAttribute('data-recovery', 'unverified');
     await expect(
       page.getByRole('button', { name: /^PR #11 · / }),
@@ -1440,9 +1477,14 @@ for (const width of [390, 1280]) {
 
     mode = 'failure';
     await clickRefresh();
+    await expect(icon).toHaveCSS('color', 'rgb(255, 182, 173)');
+    await expect(fill).toHaveCSS('background-color', 'rgb(52, 73, 90)');
+    await expect(refresh).toHaveAccessibleDescription(/모든 왕국.*실패/);
     await expect(issue).toHaveAccessibleName(/확인 중/);
     mode = 'success';
     await clickRefresh();
+    await expect(icon).toHaveCSS('color', 'rgb(165, 225, 188)');
+    await expect(refresh).toHaveAccessibleDescription(/조회를 완료했습니다/);
     await expect(issue).not.toHaveAccessibleName(/확인 중/);
     expect(forced).toBe(3);
   });
@@ -1480,6 +1522,9 @@ test('API 한도 오류에서 잔여량을 갱신하고 지수 백오프로 한 
   await expect.poll(() => requests).toBe(2);
   await expect(page.locator('.github-usage-value')).toContainText('100.0%');
   await settled(page);
+  await expect(refresh).toHaveAttribute('data-status', 'failed');
+  await expect(refresh).toHaveAccessibleDescription(/다음 재시도까지 약 \d+초/);
+  await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none');
   await refresh.click();
   await page.clock.fastForward(25_000);
   expect(requests).toBe(2);
@@ -1523,9 +1568,26 @@ test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 �
           : alphaReport,
     });
   });
-  await page.getByRole('button', { name: '새로 고침' }).click();
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  await refresh.click();
   await expect(page.locator('.github-usage-value')).toContainText('77.0%');
   await settled(page);
+  await expect(refresh).toHaveAttribute('data-status', 'failed');
+  const configure = (slugs: string[]) =>
+    page.evaluate((slugs) => {
+      const url = new URL(location.href);
+      url.searchParams.delete('repo');
+      for (const slug of slugs) url.searchParams.append('repo', slug);
+      history.replaceState(history.state, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, slugs);
+  await configure([alpha, empty]);
+  // 아직 조회하지 않은 새 왕국은 실패로 집계하지 않는다.
+  await expect(refresh).toHaveAttribute('data-status', 'partial');
+  await expect(refresh).toHaveAccessibleDescription(/다음 재시도까지/);
+  expect(requests).toBe(1);
+  await configure([alpha]);
+  await expect(refresh).toHaveAttribute('data-status', 'failed');
   await page.clock.fastForward(85_000);
   expect(requests).toBe(1);
   await page.clock.fastForward(6_000);

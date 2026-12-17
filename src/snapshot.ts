@@ -22,6 +22,25 @@ export type Snapshot = {
   pulses?: Record<string, number>;
 };
 
+export function getRefreshResult(snapshots: (Snapshot | undefined)[]) {
+  // A failed refresh can still retain the last report for the map.
+  const failed = snapshots.filter((snapshot) => snapshot?.error !== undefined);
+  if (failed.length && failed.length === snapshots.length) return 'failed';
+  if (
+    failed.length ||
+    snapshots.some(
+      (snapshot) =>
+        snapshot?.report?.warnings.length ||
+        snapshot?.report?.unverified?.issues.length ||
+        snapshot?.report?.unverified?.pulls.length,
+    )
+  )
+    return 'partial';
+  return snapshots.length && snapshots.every((snapshot) => snapshot?.report)
+    ? 'success'
+    : 'unknown';
+}
+
 export function partyStates(report: Report) {
   return new Map([
     ...report.quests.map((quest): [string, string] => [
