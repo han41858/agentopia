@@ -56,7 +56,11 @@ PR 제목 맨 앞의 GitMoji가 시설을 결정합니다.
 
 브라우저 탭과 홈 화면에 쓰는 아이콘입니다. 월드맵의 왕궁과 같은 구성이지만, 작은 크기에 맞춰 비율과 선 굵기를 조정한 별도 그림이며 월드맵에는 쓰지 않습니다. 배경은 투명입니다. 16px에서도 선이 뭉치지 않도록 외곽선 굵기를 고정하지 않고 크기에 따라 함께 줄어들게 했습니다. `index.html`은 32px PNG와 SVG를 함께 선언합니다. SVG 아이콘을 지원하는 브라우저는 SVG를, 그렇지 않은 브라우저는 PNG를 씁니다. 홈 화면 아이콘은 같은 그림에 여백을 둔 180px PNG이며 배경을 넣지 않았습니다. 두 PNG는 SVG에서 변환한 것이므로 SVG를 고치면 다시 만듭니다.
 
-| 미리보기                                                | 이름           | 표시 기준                 | 원본                                                                                         |
-| ------------------------------------------------------- | -------------- | ------------------------- | -------------------------------------------------------------------------------------------- |
-| ![사이트 아이콘](../assets/brand/favicon.svg)           | 사이트 아이콘  | 브라우저 탭과 북마크      | [favicon.svg](../assets/brand/favicon.svg), [favicon-32.png](../assets/brand/favicon-32.png) |
-| ![홈 화면 아이콘](../assets/brand/apple-touch-icon.png) | 홈 화면 아이콘 | 홈 화면에 추가한 바로가기 | [apple-touch-icon.png](../assets/brand/apple-touch-icon.png)                                 |
+| 미리보기                                                     | 이름               | 표시 기준                               | 원본                                                                                         |
+| ------------------------------------------------------------ | ------------------ | --------------------------------------- | -------------------------------------------------------------------------------------------- |
+| ![사이트 아이콘](../assets/brand/favicon.svg)                | 사이트 아이콘      | 브라우저 탭과 북마크                    | [favicon.svg](../assets/brand/favicon.svg), [favicon-32.png](../assets/brand/favicon-32.png) |
+| ![홈 화면 아이콘](../assets/brand/apple-touch-icon.png)      | 홈 화면 아이콘     | 홈 화면에 추가한 바로가기               | [apple-touch-icon.png](../assets/brand/apple-touch-icon.png)                                 |
+| ![설치 아이콘](../public/icons/icon-192.png)                 | 설치 아이콘        | 웹 앱 매니페스트의 192px·512px 아이콘   | [icon-192.png](../public/icons/icon-192.png), [icon-512.png](../public/icons/icon-512.png)   |
+| ![마스크 설치 아이콘](../public/icons/icon-maskable-512.png) | 마스크 설치 아이콘 | 운영체제가 모양을 잘라 쓰는 설치 아이콘 | [icon-maskable-512.png](../public/icons/icon-maskable-512.png)                               |
+
+설치 아이콘은 웹 앱 매니페스트(`public/manifest.webmanifest`)가 고정된 주소로 참조하므로 빌드에서 파일명이 바뀌지 않는 `public/icons/`에 둡니다. 192px·512px 아이콘은 사이트 아이콘 SVG를 투명 배경에 84% 크기로 넣은 PNG입니다. 마스크 설치 아이콘은 테마색(`#4c8254`) 단색 배경 위에 같은 그림을 60% 크기로 넣어, 잘려도 그림이 가운데 안전 영역(지름 80%의 원) 안에 남습니다. 세 PNG도 SVG에서 변환한 것이므로 SVG를 고치면 다시 만듭니다.

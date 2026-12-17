@@ -48,6 +48,14 @@ export function worldUrl(current: URL, { slugs, mode }: WorldConfiguration) {
   return next;
 }
 
+/** 왕국 목록·순서·표시 모드만 담은 공유 주소. 다른 매개변수와 해시는 뺍니다. */
+export function sharedWorldUrl(
+  current: URL,
+  configuration: WorldConfiguration,
+) {
+  return worldUrl(new URL(current.pathname, current.origin), configuration);
+}
+
 export function currentWorld() {
   return readWorldConfiguration(new URLSearchParams(location.search));
 }
