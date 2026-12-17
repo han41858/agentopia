@@ -143,10 +143,12 @@ test.describe('저장소 설정', () => {
   test('검색어를 바꾸거나 다시 조회해도 선택을 잃지 않고 보이지 않는 왕국은 유지한다', async ({
     page,
   }) => {
-    // 계정 목록에 없는 왕국(empty)은 어떤 조작으로도 제거되지 않아야 합니다.
+    // 계정 검색에 없는 왕국도 최근 목록에 남고, 건드리지 않으면 유지됩니다.
     await openWorld(page, [empty, alpha]);
     const { dialog, options, save, summary } = await openAccountList(page);
     await expect(options.getByLabel(empty)).toHaveCount(0);
+    const recent = dialog.getByRole('group', { name: '최근 사용한 저장소' });
+    await expect(recent.getByRole('checkbox', { name: empty })).toBeChecked();
 
     await options.getByLabel(alpha).uncheck();
     await options.getByLabel(added).check();

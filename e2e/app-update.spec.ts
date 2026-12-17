@@ -218,17 +218,22 @@ test('업데이트는 주소·토큰·저장소 이력을 유지한 채 다시 �
   await open(page, query);
   const url = page.url();
   expect(new URL(url).search).toBe(query);
+  // 두 왕국의 이력 순서는 응답이 도착한 순서를 따르므로 항목만 비교합니다.
   const stored = () =>
     page.evaluate(
-      ({ settingsKey, historyKey }) => ({
-        settings: localStorage.getItem(settingsKey),
-        history: localStorage.getItem(historyKey),
-      }),
+      ({ settingsKey, historyKey }) => {
+        const history = JSON.parse(localStorage.getItem(historyKey) ?? '{}');
+        const items: { slug: string }[] = history.items ?? [];
+        return {
+          settings: localStorage.getItem(settingsKey),
+          history: items
+            .map((item) => JSON.stringify(item))
+            .sort((first, second) => first.localeCompare(second)),
+        };
+      },
       { settingsKey, historyKey },
     );
-  await expect
-    .poll(async () => (await stored()).history ?? '')
-    .toContain(noPlaza);
+  await expect.poll(async () => (await stored()).history).toHaveLength(2);
   const before = await stored();
   expect(JSON.parse(before.settings!).token).toBe(token);
 
