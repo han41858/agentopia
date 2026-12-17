@@ -110,7 +110,6 @@ export function AdventurerParty({
   leader,
   forge = false,
   showTitles = true,
-  badge,
 }: {
   members: Adventurer[];
   resting: string;
@@ -118,7 +117,6 @@ export function AdventurerParty({
   leader?: 'active' | 'resting';
   forge?: boolean;
   showTitles?: boolean;
-  badge?: ReactNode;
 }) {
   if (!leader && !members.length) return null;
   const ordered = members.toSorted(
@@ -126,8 +124,6 @@ export function AdventurerParty({
       Number(right.roles.includes('develop')) -
       Number(left.roles.includes('develop')),
   );
-  const responsible = ordered.find((member) => member.active || member.fallen);
-  const badgeMember = responsible ?? (leader ? undefined : ordered.at(-1));
   return (
     <span className={`adventurer-party${detailed ? ' detailed' : ''}`}>
       {leader && (
@@ -142,7 +138,6 @@ export function AdventurerParty({
                 : 'resting-party-leader'
             }
           />
-          {!badgeMember && badge}
           {detailed && <strong>{partyLeaderLabel(leader)}</strong>}
         </span>
       )}
@@ -158,7 +153,6 @@ export function AdventurerParty({
             fallen={member.fallen}
             forge={forge}
           />
-          {member === badgeMember && badge}
           {detailed && (
             <span>
               <strong>{partyLabel(member, resting)}</strong>

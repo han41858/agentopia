@@ -9,8 +9,13 @@ import {
   Swords,
   Trophy,
   Pause,
+  CircleCheck,
   CircleHelp,
   CircleDashed,
+  CircleX,
+  Clock,
+  GitMerge,
+  RefreshCw,
   Search,
   Play,
 } from 'lucide-react';
@@ -41,8 +46,10 @@ import {
   partyLeaderState,
   pullMarkerBadge,
   recoveryDetail,
+  recoveryGlyph,
   recoveryLabel,
 } from './stage-display.ts';
+import type { RecoveryGlyphKind } from './stage-display.ts';
 
 export {
   issueMarkerBadge,
@@ -119,24 +126,16 @@ function recoveryTooltip(title: string, badge?: RecoveryBadge) {
     .join(' · ');
 }
 
-const recoveryIcons = {
+const recoveryIcons: Record<RecoveryGlyphKind, typeof Pause> = {
+  wait: Clock,
+  merge: GitMerge,
+  close: CircleCheck,
   pause: Pause,
+  retry: RefreshCw,
   preview: Search,
   intervention: CircleHelp,
+  'ci-failed': CircleX,
   unverified: CircleDashed,
-};
-
-const recoveryGlyphs: Record<
-  RecoveryBadge['kind'],
-  keyof typeof recoveryIcons | null
-> = {
-  pending: 'pause',
-  waiting: 'pause',
-  failed: 'intervention',
-  stopped: 'intervention',
-  preview: 'preview',
-  unverified: 'unverified',
-  repairing: null,
 };
 
 function RecoveryGlyph({
@@ -146,7 +145,7 @@ function RecoveryGlyph({
   badge: RecoveryBadge;
   className: string;
 }) {
-  const glyphKind = recoveryGlyphs[badge.kind];
+  const glyphKind = recoveryGlyph(badge);
   const Icon = glyphKind && recoveryIcons[glyphKind];
   return (
     Icon && (
@@ -269,14 +268,13 @@ export function MonsterMarker({
           reopened={quest.reopened}
           commits={quest.activity?.commits}
         />
-        {!members.length && !quest.issueLeader && badgeGlyph}
+        {badgeGlyph}
       </span>
       <small className="expedition-number">{`#${quest.number}`}</small>
       <AdventurerParty
         members={members}
         resting={resting}
         leader={quest.issueLeader}
-        badge={badgeGlyph}
         showTitles={false}
       />
     </button>
@@ -439,14 +437,13 @@ export function FacilityMarker({
           {pull.stage === 'merging' && (
             <GitPullRequest className="facility-result" size={13} />
           )}
-          {!members.length && !leader && badgeGlyph}
+          {badgeGlyph}
         </span>
       </ActivityAura>
       <small className="expedition-number">{`PR #${pull.number}`}</small>
       <AdventurerParty
         members={members}
         leader={leader}
-        badge={badgeGlyph}
         resting="대기"
         forge
         showTitles={false}

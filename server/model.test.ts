@@ -27,6 +27,7 @@ import {
   partyLeaderState,
   pullMarkerBadge,
   recoveryDetail,
+  recoveryGlyph,
   recoveryLabel,
 } from '../src/stage-display.ts';
 import { facilityKind, isCurrentFacility } from '../src/facility-kind.ts';
@@ -3129,7 +3130,9 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
           }),
         ],
       ).quest.issueRecoveryBadge,
-      stopped,
+      reasonCode === 'stop_requested'
+        ? { ...stopped, stopRequested: true }
+        : stopped,
       reasonCode,
     );
   // A stop in another phase, or a manual stop, stays.
@@ -3475,6 +3478,89 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
     recoveryDetail({ kind: 'waiting', stageLabel: '머지 대기' }),
     undefined,
   );
+});
+
+test('badge pictures follow the recorded state', () => {
+  const cases: [RecoveryBadge, ReturnType<typeof recoveryGlyph>][] = [
+    [{ kind: 'pending', stageLabel: '실행 요청됨' }, 'wait'],
+    [{ kind: 'pending' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '순서 대기' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '리뷰 대기' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '프리뷰 준비 중' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '머지 대기' }, 'merge'],
+    [{ kind: 'waiting', stageLabel: '이슈 종료 대기' }, 'close'],
+    // A queued retry and a retry that a run is about to handle.
+    [{ kind: 'waiting' }, 'retry'],
+    [{ kind: 'waiting', stageLabel: '재시도 대기' }, 'retry'],
+    // A confirmed failure without a recovery comes before its stage.
+    [
+      { kind: 'waiting', stageLabel: '재시도 대기', ciFailed: true },
+      'ci-failed',
+    ],
+    [{ kind: 'stopped', ciFailed: true }, 'ci-failed'],
+    [{ kind: 'failed', ciFailed: true }, 'ci-failed'],
+    [{ kind: 'preview' }, 'preview'],
+    [{ kind: 'stopped' }, 'intervention'],
+    [{ kind: 'stopped', stageLabel: '취소됨' }, 'intervention'],
+    [{ kind: 'failed' }, 'intervention'],
+    [{ kind: 'unverified' }, 'unverified'],
+    [{ kind: 'repairing' }, undefined],
+  ];
+  for (const [badge, glyph] of cases)
+    assert.equal(recoveryGlyph(badge), glyph, JSON.stringify(badge));
+  // Only a stop that was asked for is a pause.
+  const glyphOf = (
+    labels: { name: string }[],
+    comments: Comment[],
+    pulls: Pull[] = [],
+  ) => {
+    const quests = makeQuests(
+      commitTrail,
+      [{ ...issue(2), labels }],
+      pulls,
+      [run(2, { status: 'completed', conclusion: 'success' })],
+      comments,
+      new Map(),
+      [],
+    );
+    const badge =
+      quests[0].issueRecoveryBadge ??
+      makeForges(commitTrail, pulls, [], new Map(), quests)[0]?.recoveryBadge;
+    return badge && recoveryGlyph(badge);
+  };
+  assert.equal(glyphOf([{ name: 'ai:stop' }], []), 'pause');
+  // The record alone, without the label, keeps the requested stop.
+  assert.equal(
+    glyphOf([], [comment(2, 'needs_human', { reasonCode: 'stop_requested' })]),
+    'pause',
+  );
+  assert.equal(
+    glyphOf(
+      [],
+      [comment(2, 'needs_human', { reasonCode: 'unconfirmed_operation' })],
+    ),
+    'intervention',
+  );
+  // The same holds for a stop that the record places on the PR.
+  for (const [reasonCode, glyph] of [
+    ['stop_requested', 'pause'],
+    ['unconfirmed_operation', 'intervention'],
+  ] as const)
+    assert.equal(
+      glyphOf(
+        [],
+        [
+          comment(2, 'needs_human', {
+            pullNumber: pull.number,
+            phase: 'review',
+            reasonCode,
+          }),
+        ],
+        [pull],
+      ),
+      glyph,
+      reasonCode,
+    );
 });
 
 test('report snapshots reuse identity only when display data and pulses are unchanged', () => {
