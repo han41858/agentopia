@@ -27,6 +27,7 @@ import {
   partyLeaderState,
   pullMarkerBadge,
   recoveryDetail,
+  recoveryGlyph,
   recoveryLabel,
 } from '../src/stage-display.ts';
 import { facilityKind, isCurrentFacility } from '../src/facility-kind.ts';
@@ -3475,6 +3476,52 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
     recoveryDetail({ kind: 'waiting', stageLabel: '머지 대기' }),
     undefined,
   );
+});
+
+test('badge pictures follow the recorded state', () => {
+  const cases: [RecoveryBadge, ReturnType<typeof recoveryGlyph>][] = [
+    [{ kind: 'pending', stageLabel: '실행 요청됨' }, 'wait'],
+    [{ kind: 'pending' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '순서 대기' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '리뷰 대기' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '프리뷰 준비 중' }, 'wait'],
+    [{ kind: 'waiting', stageLabel: '머지 대기' }, 'merge'],
+    [{ kind: 'waiting', stageLabel: '이슈 종료 대기' }, 'close'],
+    // A queued retry and a retry that a run is about to handle.
+    [{ kind: 'waiting' }, 'retry'],
+    [{ kind: 'waiting', stageLabel: '재시도 대기' }, 'retry'],
+    // A confirmed failure without a recovery comes before its stage.
+    [
+      { kind: 'waiting', stageLabel: '재시도 대기', ciFailed: true },
+      'ci-failed',
+    ],
+    [{ kind: 'stopped', ciFailed: true }, 'ci-failed'],
+    [{ kind: 'failed', ciFailed: true }, 'ci-failed'],
+    [{ kind: 'preview' }, 'preview'],
+    [{ kind: 'stopped' }, 'intervention'],
+    [{ kind: 'stopped', stageLabel: '취소됨' }, 'intervention'],
+    [{ kind: 'failed' }, 'intervention'],
+    [{ kind: 'unverified' }, 'unverified'],
+    [{ kind: 'repairing' }, undefined],
+  ];
+  for (const [badge, glyph] of cases)
+    assert.equal(recoveryGlyph(badge), glyph, JSON.stringify(badge));
+  // Only the ai:stop label turns a stop into a pause.
+  assert.equal(recoveryGlyph({ kind: 'stopped' }, true), 'pause');
+  assert.equal(recoveryGlyph({ kind: 'waiting' }, true), 'retry');
+
+  // The server marks the ai:stop label on the evidence of the issue.
+  const [stopped] = makeQuests(
+    commitTrail,
+    [{ ...issue(2), labels: [{ name: 'ai:stop' }] }],
+    [],
+    [],
+    [],
+    new Map(),
+    [],
+  );
+  assert.equal(stopped.evidence?.status, 'ai:stop');
+  assert.equal(stopped.issueRecoveryBadge?.kind, 'stopped');
 });
 
 test('report snapshots reuse identity only when display data and pulses are unchanged', () => {

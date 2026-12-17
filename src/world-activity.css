@@ -181,16 +181,25 @@
 .adventurer {
   position: relative;
 }
-.adventurer > :is(.monster-recovery, .facility-recovery) {
-  top: 0;
-  right: 0;
-  width: 14px;
-  height: 14px;
-}
 :is(.monster-recovery, .facility-recovery) {
   animation: none;
 }
 
+:is(.monster-recovery, .facility-recovery)[data-glyph='wait'] {
+  color: #e5e7eb;
+  background: #3a3f47;
+}
+:is(.monster-recovery, .facility-recovery):is(
+  [data-glyph='merge'],
+  [data-glyph='close']
+) {
+  color: #c8f2d6;
+  background: #1f4a33;
+}
+:is(.monster-recovery, .facility-recovery)[data-glyph='ci-failed'] {
+  color: #ffd0ca;
+  background: #6a2a26;
+}
 :is(.monster-recovery, .facility-recovery)[data-glyph='intervention'] {
   color: #f4dbff;
   background: #553563;

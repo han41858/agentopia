@@ -1085,7 +1085,7 @@ for (const viewport of ['desktop', 'mobile']) {
       await expect(previewPR).toHaveAccessibleName(/프리뷰 확인 필요/);
       await expect(previewPR.locator('[data-glyph="preview"]')).toBeVisible();
       for (const [number, kind, label, icon] of [
-        [1, 'waiting', '순서 대기', /pause/],
+        [1, 'waiting', '순서 대기', /clock/],
         [2, 'preview', '프리뷰 확인 필요', /search/],
         [3, 'unverified', '확인 중', /circle-dashed/],
         [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
@@ -1251,6 +1251,283 @@ for (const viewport of ['desktop', 'mobile']) {
     }
   });
 
+  test(`${viewport}: 상태 배지는 대상 그림 우측 상단에 고정되고 상태별 그림과 색으로 구분된다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(
+      viewport === 'mobile'
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 720 },
+    );
+    await openWorld(page);
+    const kingdom = page.getByRole('region', { name: 'alpha' });
+    type Member = NonNullable<Quest['adventurers']>[number];
+    const codex: Member = { agent: 'codex', roles: ['develop'] };
+    const claude: Member = { agent: 'claude', roles: ['review'] };
+    let second = false;
+    await page.route('**/api/github?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (
+        query.get('repo') !== alpha ||
+        [...query.keys()].some((k) =>
+          ['heritage', 'activity', 'summary'].includes(k),
+        )
+      )
+        return route.fallback();
+      // Each target differs in the number of characters beside it.
+      const issues: Record<number, Partial<Quest>> = {
+        1: {
+          stage: 'idle',
+          adventurers: [],
+          issueLeader: undefined,
+          issueRecoveryBadge: { kind: 'pending', stageLabel: '실행 요청됨' },
+        },
+        2: {
+          stage: 'complete',
+          adventurers: [codex],
+          issueLeader: 'resting',
+          issueRecoveryBadge: { kind: 'waiting', stageLabel: '이슈 종료 대기' },
+        },
+        3: {
+          stage: 'attention',
+          adventurers: [codex, claude],
+          issueLeader: 'resting',
+          evidence: {
+            title: 'Issue 라벨',
+            url: `https://github.com/${alpha}/issues/3`,
+            status: 'ai:stop',
+          },
+          issueRecoveryBadge: { kind: 'stopped', reason: '중단 요청' },
+        },
+        4: {
+          stage: 'attention',
+          adventurers: [codex],
+          issueRecoveryBadge: { kind: 'stopped', reason: '요구사항 확인' },
+        },
+      };
+      const pulls: Record<number, Partial<PullQuest>> = second
+        ? {
+            11: {
+              stage: 'idle',
+              adventurers: [codex, claude],
+              ciParticipated: true,
+              recoveryBadge: {
+                kind: 'preview',
+                previewUrl: 'https://alpha-preview.vercel.app',
+              },
+            },
+            12: {
+              stage: 'idle',
+              adventurers: [],
+              recoveryBadge: { kind: 'unverified' },
+            },
+            13: {
+              stage: 'queued',
+              adventurers: [codex],
+              recoveryBadge: {
+                kind: 'waiting',
+                stageLabel: '재시도 대기',
+                ciFailed: true,
+              },
+            },
+          }
+        : {
+            11: {
+              stage: 'queued',
+              adventurers: [codex, claude],
+              ciParticipated: true,
+              recoveryBadge: { kind: 'waiting', stageLabel: '머지 대기' },
+            },
+            12: {
+              stage: 'queued',
+              adventurers: [],
+              recoveryBadge: { kind: 'waiting', stageLabel: '재시도 대기' },
+            },
+            13: {
+              stage: 'failed',
+              adventurers: [codex],
+              recoveryBadge: {
+                kind: 'failed',
+                reason: 'CI · failure',
+                ciFailed: true,
+              },
+            },
+          };
+      await route.fulfill({
+        json: {
+          ...alphaReport,
+          quests: alphaReport.quests.map((quest) => ({
+            ...quest,
+            ...issues[quest.number],
+          })),
+          forges: alphaReport.forges!.map((pull) => ({
+            ...pull,
+            ...pulls[pull.number],
+          })),
+        },
+      });
+    });
+
+    const tones = {
+      gray: 'rgb(58, 63, 71)',
+      green: 'rgb(31, 74, 51)',
+      yellow: 'rgb(70, 55, 30)',
+      sky: 'rgb(37, 73, 87)',
+      purple: 'rgb(85, 53, 99)',
+      red: 'rgb(106, 42, 38)',
+      slate: 'rgb(61, 70, 86)',
+    };
+    const check = async (
+      cases: readonly (readonly [
+        string,
+        'monster' | 'facility',
+        string,
+        RegExp,
+        keyof typeof tones,
+        RegExp,
+        number,
+      ])[],
+    ) => {
+      for (const [target, kind, glyph, icon, tone, label, party] of cases) {
+        const marker =
+          kind === 'monster'
+            ? kingdom.locator(`[data-road-issue="${target}"]`)
+            : kingdom.locator(`[data-road-pr="${target}"] .facility-marker`);
+        const badge = marker.locator(`svg.${kind}-recovery`);
+        await expect(badge, target).toHaveCount(1);
+        await expect(badge).toHaveAttribute('data-glyph', glyph);
+        await expect(badge).toHaveClass(icon);
+        await expect(badge).toHaveCSS('background-color', tones[tone]);
+        await expect(badge).toHaveCSS('animation-name', 'none');
+        await expect(marker).toHaveAttribute('title', label);
+        await expect(marker).toHaveAccessibleName(label);
+        await expect(marker.locator('.adventurer')).toHaveCount(party);
+        await expect(marker.locator('.adventurer svg')).toHaveCount(0);
+
+        const box = async (selector: string) =>
+          (await marker.locator(selector).first().boundingBox())!;
+        const badgeBox = (await badge.boundingBox())!;
+        const art = await box(
+          kind === 'monster' ? '.monster-glyph' : '.facility-sprite',
+        );
+        const where = `${target} ${glyph}`;
+        // The upper right of the art, whatever stands beside the target.
+        expect(badgeBox.x + badgeBox.width / 2, where).toBeGreaterThan(
+          art.x + art.width / 2,
+        );
+        expect(badgeBox.y + badgeBox.height / 2, where).toBeLessThan(
+          art.y + art.height / 2,
+        );
+        const markerBox = (await marker.boundingBox())!;
+        expect(badgeBox.x, where).toBeGreaterThanOrEqual(markerBox.x - 4);
+        expect(badgeBox.x + badgeBox.width, where).toBeLessThanOrEqual(
+          markerBox.x + markerBox.width + 4,
+        );
+        const apart = (other: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        }) =>
+          badgeBox.x + badgeBox.width <= other.x ||
+          other.x + other.width <= badgeBox.x ||
+          badgeBox.y + badgeBox.height <= other.y ||
+          other.y + other.height <= badgeBox.y;
+        expect(apart(await box('.expedition-number')), where).toBe(true);
+        for (const character of await marker.locator('.adventurer').all())
+          expect(apart((await character.boundingBox())!), where).toBe(true);
+      }
+    };
+
+    for (const mode of ['world', 'simple']) {
+      second = false;
+      await page.reload();
+      if (mode === 'simple') {
+        if (viewport === 'mobile')
+          await page.locator('.header-bookmark').click();
+        await page.getByRole('button', { name: '간단 모드' }).click();
+      }
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      await check([
+        ['1', 'monster', 'wait', /lucide-clock/, 'gray', /실행 요청됨/, 0],
+        ['2', 'monster', 'close', /circle-check/, 'green', /이슈 종료 대기/, 2],
+        [
+          '3',
+          'monster',
+          'pause',
+          /lucide-pause/,
+          'yellow',
+          /사람 확인 필요 · 중단 요청/,
+          3,
+        ],
+        [
+          '4',
+          'monster',
+          'intervention',
+          /circle-(help|question-mark)/,
+          'purple',
+          /사람 확인 필요 · 요구사항 확인/,
+          1,
+        ],
+        ['11', 'facility', 'merge', /git-merge/, 'green', /머지 대기/, 3],
+        ['12', 'facility', 'retry', /refresh-cw/, 'yellow', /재시도 대기/, 0],
+        [
+          '13',
+          'facility',
+          'ci-failed',
+          /circle-x/,
+          'red',
+          /CI 실패 · CI · failure/,
+          1,
+        ],
+      ]);
+      // A click on the target still opens its details.
+      await kingdom.locator('[data-road-pr="13"] .facility-marker').click();
+      const detail = page.getByRole('dialog', { name: 'PR #13' });
+      await expect(detail.getByText('CI 실패', { exact: true })).toBeVisible();
+      await detail.getByRole('button', { name: '닫기' }).click();
+
+      second = true;
+      await page.reload();
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      await check([
+        [
+          '11',
+          'facility',
+          'preview',
+          /lucide-search/,
+          'sky',
+          /프리뷰 확인 필요/,
+          3,
+        ],
+        [
+          '12',
+          'facility',
+          'unverified',
+          /circle-dashed/,
+          'slate',
+          /확인 중/,
+          0,
+        ],
+        [
+          '13',
+          'facility',
+          'ci-failed',
+          /circle-x/,
+          'red',
+          /CI 실패 · 재시도 대기/,
+          1,
+        ],
+      ]);
+    }
+  });
+
   test(`${viewport}: 이슈와 PR의 복구·중단 글리프는 모드 전환 후에도 유지된다`, async ({
     page,
   }, testInfo) => {
@@ -1393,12 +1670,13 @@ for (const viewport of ['desktop', 'mobile']) {
         mode,
       );
       const badgeBackgrounds = {
-        pause: 'rgb(70, 55, 30)',
+        wait: 'rgb(58, 63, 71)',
+        retry: 'rgb(70, 55, 30)',
         intervention: 'rgb(85, 53, 99)',
         unverified: 'rgb(61, 70, 86)',
       };
       for (const [name, kind, status, description, icon, glyph] of [
-        ['이슈 #1', 'monster', 'waiting', /순서 대기/, /pause/, 'pause'],
+        ['이슈 #1', 'monster', 'waiting', /순서 대기/, /clock/, 'wait'],
         [
           '이슈 #2',
           'monster',
@@ -1415,7 +1693,7 @@ for (const viewport of ['desktop', 'mobile']) {
           /circle-(help|question-mark)/,
           'intervention',
         ],
-        ['PR #11', 'facility', 'waiting', /재시도 대기/, /pause/, 'pause'],
+        ['PR #11', 'facility', 'waiting', /재시도 대기/, /refresh-cw/, 'retry'],
         [
           'PR #12',
           'facility',
@@ -1443,14 +1721,11 @@ for (const viewport of ['desktop', 'mobile']) {
         const badge = marker.locator(`svg.${kind}-recovery`);
         await expect(badge).toBeVisible();
 
-        const characters = marker.locator('.adventurer');
-        const anchor = (await characters.count())
-          ? name === '이슈 #4'
-            ? characters.first()
-            : characters.last()
-          : marker.locator(
-              kind === 'monster' ? '.monster-glyph' : '.facility-sprite',
-            );
+        // The badge stays on the art of its target, never on a character.
+        await expect(marker.locator('.adventurer svg')).toHaveCount(0);
+        const anchor = marker.locator(
+          kind === 'monster' ? '.monster-glyph' : '.facility-sprite',
+        );
         await expect(badge).toHaveClass(icon);
         await expect(badge).toHaveAttribute(
           'data-status',
