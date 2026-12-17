@@ -1036,7 +1036,7 @@ for (const viewport of ['desktop', 'mobile']) {
                 stage: 'ci',
                 issueRecoveryBadge: {
                   kind: 'waiting',
-                  stageLabel: '리뷰 대기',
+                  stageLabel: '순서 대기',
                 },
               };
             if (quest.number === 2)
@@ -1085,7 +1085,7 @@ for (const viewport of ['desktop', 'mobile']) {
       await expect(previewPR).toHaveAccessibleName(/프리뷰 확인 필요/);
       await expect(previewPR.locator('[data-glyph="preview"]')).toBeVisible();
       for (const [number, kind, label, icon] of [
-        [1, 'waiting', '리뷰 대기', /pause/],
+        [1, 'waiting', '순서 대기', /pause/],
         [2, 'preview', '프리뷰 확인 필요', /search/],
         [3, 'unverified', '확인 중', /circle-dashed/],
         [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
@@ -1100,6 +1100,154 @@ for (const viewport of ['desktop', 'mobile']) {
         await expect(badge).toBeVisible();
         await expect(badge).toHaveAttribute('class', icon);
       }
+    }
+  });
+
+  test(`${viewport}: PR의 머지 대기와 CI 실패는 PR에만 표시한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(
+      viewport === 'mobile'
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 720 },
+    );
+    await openWorld(page);
+    const kingdom = page.getByRole('region', { name: 'alpha' });
+    const linked = (quest: Quest, number: number): Quest => ({
+      ...quest,
+      pulls: [
+        {
+          number,
+          title: `PR ${number}`,
+          url: `https://github.com/${alpha}/pull/${number}`,
+        },
+      ],
+      adventurers: [],
+      issueLeader: 'resting',
+      issueRecoveryBadge: undefined,
+    });
+    await page.route('**/api/github?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (
+        query.get('repo') !== alpha ||
+        [...query.keys()].some((k) =>
+          ['heritage', 'activity', 'summary'].includes(k),
+        )
+      )
+        return route.fallback();
+      await route.fulfill({
+        json: {
+          ...alphaReport,
+          quests: alphaReport.quests.map((quest) => {
+            // Waits for the merge of PR #11.
+            if (quest.number === 1)
+              return { ...linked(quest, 11), stage: 'ci', workPull: 11 };
+            // The CI of PR #12 failed.
+            if (quest.number === 2)
+              return { ...linked(quest, 12), stage: 'failed', reason: '' };
+            // Stopped for its own reason, apart from any PR.
+            if (quest.number === 3)
+              return {
+                ...quest,
+                stage: 'attention',
+                issueRecoveryBadge: {
+                  kind: 'stopped',
+                  reason: '요구사항 확인',
+                },
+              };
+            return quest;
+          }),
+          forges: alphaReport.forges!.map((pull): PullQuest => {
+            if (pull.number === 11)
+              return {
+                ...pull,
+                stage: 'queued',
+                adventurers: [],
+                recoveryBadge: { kind: 'waiting', stageLabel: '머지 대기' },
+              };
+            if (pull.number === 12)
+              return {
+                ...pull,
+                stage: 'queued',
+                adventurers: [],
+                recoveryBadge: {
+                  kind: 'waiting',
+                  stageLabel: '재시도 대기',
+                  ciFailed: true,
+                },
+              };
+            // A PR without an issue shows its own CI failure.
+            if (pull.number === 13)
+              return {
+                ...pull,
+                stage: 'failed',
+                recoveryBadge: {
+                  kind: 'failed',
+                  reason: 'CI · failure',
+                  ciFailed: true,
+                },
+              };
+            return pull;
+          }),
+        },
+      });
+    });
+    await page.reload();
+
+    for (const mode of ['world', 'simple']) {
+      if (mode === 'simple') {
+        if (viewport === 'mobile')
+          await page.locator('.header-bookmark').click();
+        await page.getByRole('button', { name: '간단 모드' }).click();
+      }
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      for (const [number, description] of [
+        [11, /^PR #11 · [^·]+ · 머지 대기$/],
+        [12, /^PR #12 · [^·]+ · CI 실패 · 재시도 대기$/],
+        [13, /^PR #13 · [^·]+ · CI 실패 · CI · failure$/],
+      ] as const) {
+        const marker = kingdom.locator(
+          `[data-road-pr="${number}"] .facility-marker`,
+        );
+        await expect(marker).toHaveAttribute('title', description);
+        await expect(marker).toHaveAccessibleName(/머지 대기|CI 실패/);
+        await expect(marker.locator('svg.facility-recovery')).toHaveCount(1);
+      }
+      // The linked issues repeat neither the wait nor the failure.
+      for (const number of [1, 2]) {
+        const issue = kingdom.locator(`[data-road-issue="${number}"]`);
+        await expect(issue).not.toHaveAttribute('data-recovery', /./);
+        await expect(issue.locator('.monster-recovery')).toHaveCount(0);
+        await expect(issue).not.toHaveAccessibleName(
+          /머지 대기|CI 실패|재시도 대기|사람 확인 필요/,
+        );
+      }
+      const stopped = kingdom.locator('[data-road-issue="3"]');
+      await expect(stopped).toHaveAttribute('data-recovery', 'stopped');
+      await expect(stopped).toHaveAttribute(
+        'title',
+        /사람 확인 필요 · 요구사항 확인/,
+      );
+
+      await kingdom.locator('[data-road-pr="12"] .facility-marker').click();
+      const detail = page.getByRole('dialog', { name: 'PR #12' });
+      await expect(detail.getByText('CI 실패', { exact: true })).toBeVisible();
+      await expect(
+        detail.getByText('재시도 대기', { exact: true }),
+      ).toBeVisible();
+      await detail.getByRole('button', { name: '닫기' }).click();
+
+      await kingdom.locator('[data-road-issue="2"]').click();
+      const issueDetail = page.getByRole('dialog', { name: '이슈 #2' });
+      await expect(issueDetail.getByText('CI 실패')).toHaveCount(0);
+      await expect(issueDetail.getByText('재시도 대기')).toHaveCount(0);
+      await expect(
+        issueDetail.getByRole('link', { name: /PR 12/ }),
+      ).toBeVisible();
+      await issueDetail.getByRole('button', { name: '닫기' }).click();
     }
   });
 
@@ -1168,7 +1316,7 @@ for (const viewport of ['desktop', 'mobile']) {
                     : adventurers,
                 issueRecoveryBadge:
                   kind === 'waiting'
-                    ? { ...recovery, stageLabel: '리뷰 대기' }
+                    ? { ...recovery, stageLabel: '순서 대기' }
                     : recovery,
               };
             if (quest.number === 4)
@@ -1250,7 +1398,7 @@ for (const viewport of ['desktop', 'mobile']) {
         unverified: 'rgb(61, 70, 86)',
       };
       for (const [name, kind, status, description, icon, glyph] of [
-        ['이슈 #1', 'monster', 'waiting', /리뷰 대기/, /pause/, 'pause'],
+        ['이슈 #1', 'monster', 'waiting', /순서 대기/, /pause/, 'pause'],
         [
           '이슈 #2',
           'monster',
@@ -1326,7 +1474,7 @@ for (const viewport of ['desktop', 'mobile']) {
       await kingdom.getByRole('button', { name: /^이슈 #1 · / }).click();
       const issueDetail = page.getByRole('dialog', { name: '이슈 #1' });
       await expect(
-        issueDetail.getByText('리뷰 대기', { exact: true }),
+        issueDetail.getByText('순서 대기', { exact: true }),
       ).toBeVisible();
       await issueDetail.getByRole('button', { name: '닫기' }).click();
 
