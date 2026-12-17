@@ -31,12 +31,13 @@ import {
   type Character,
 } from './characters.tsx';
 import type { Heritage } from '../server/heritage.ts';
-import { GitHubUsage } from './github-usage.tsx';
+import { GitHubUsage, useCoreUsage } from './github-usage.tsx';
 import { placeBranchRoads } from './branch-road-map.tsx';
 import type { RoadPlacement } from './branch-road-map.tsx';
 import { reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
-import { getTokenStatus, storeToken } from './settings.ts';
+import { storeToken } from './settings.ts';
+import { getTokenStatus } from './token-status.ts';
 import { protectHistory, recordHistory } from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
 import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
@@ -406,12 +407,11 @@ function App() {
     return placements;
   }, [snapshots]);
 
-  const hasData = worldRegions.some(({ slug }) => snapshots[slug]?.report);
-  const tokenStatus = getTokenStatus(
-    hasData,
-    worldRegions.length > 0,
-    Object.values(snapshots).find(({ error }) => error),
-  );
+  const usageReading = useCoreUsage(token);
+  const tokenStatus = getTokenStatus({
+    snapshots: worldRegions.map(({ slug }) => snapshots[slug]),
+    core: usageReading?.core,
+  });
   const partial = worldRegions.some(
     ({ slug }) =>
       !snapshots[slug]?.report ||
@@ -546,7 +546,7 @@ function App() {
               {!narrowHeader && refreshButton}
               <div className="refresh-usage">
                 <GitHubUsage
-                  token={token}
+                  reading={usageReading}
                   refresh={
                     refreshUsage?.token === token
                       ? refreshUsage.usage

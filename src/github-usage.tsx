@@ -22,22 +22,10 @@ export function publishGitHubUsage(
   for (const listener of usageListeners) listener(token, snapshot);
 }
 
-export function GitHubUsage({
-  token,
-  refresh,
-  refreshStale = false,
-}: {
-  token: string;
-  refresh?: RefreshConsumption;
-  refreshStale?: boolean;
-}) {
+// The latest Core usage observed with this token. Readings of another token
+// and responses older than the one already shown are ignored.
+export function useCoreUsage(token: string) {
   const [reading, setReading] = useState<{ token: string; core?: CoreUsage }>();
-  const [hover, setHover] = useState(false);
-  const [focus, setFocus] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const label = useId();
-  const wrapper = useRef<HTMLDivElement>(null);
-  const open = hover || focus || pinned;
 
   useEffect(() => {
     const update: UsageListener = (scope, snapshot) => {
@@ -61,6 +49,25 @@ export function GitHubUsage({
     };
   }, [token]);
 
+  return reading?.token === token ? reading : undefined;
+}
+
+export function GitHubUsage({
+  reading,
+  refresh,
+  refreshStale = false,
+}: {
+  reading: ReturnType<typeof useCoreUsage>;
+  refresh?: RefreshConsumption;
+  refreshStale?: boolean;
+}) {
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const label = useId();
+  const wrapper = useRef<HTMLDivElement>(null);
+  const open = hover || focus || pinned;
+
   useEffect(() => {
     if (!open) return;
     function dismiss(event: PointerEvent | KeyboardEvent) {
@@ -83,7 +90,7 @@ export function GitHubUsage({
     };
   }, [open]);
 
-  if (!reading || reading.token !== token) return null;
+  if (!reading) return null;
   const { limit, used, remaining, reset } = reading.core ?? {};
   const coreStale = reset !== undefined && reset * 1000 <= Date.now();
   const measuredUsed =

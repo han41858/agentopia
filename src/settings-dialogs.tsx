@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { KeyRound, X } from 'lucide-react';
 import { repositoryInput, repositoryOwner } from '../server/model.ts';
 import type { Region, Repository, RepositoryPage } from '../server/model.ts';
-import { getTokenStatus } from './settings.ts';
+import type { TokenStatus } from './token-status.ts';
 import {
   forgetHistory,
   historyKey,
@@ -21,7 +21,7 @@ export function TokenDialog({
   close,
 }: {
   token: string;
-  status: ReturnType<typeof getTokenStatus>;
+  status: TokenStatus;
   setToken: (token: string) => void;
   openAdd: () => void;
   close: () => void;
