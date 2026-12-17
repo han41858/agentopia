@@ -69,3 +69,15 @@ test('공유 주소는 왕국 순서와 표시 모드만 담는다', () => {
   );
   assert.equal(url.searchParams.get('repo'), 'old/repo');
 });
+
+test('공유 주소는 이중 슬래시 경로에서도 현재 출처를 유지한다', () => {
+  const shared = sharedWorldUrl(
+    new URL('https://app.example//other.example/map?token=secret#hash'),
+    { slugs: ['owner/repo'], mode: 'world' },
+  );
+  assert.equal(shared.origin, 'https://app.example');
+  assert.equal(
+    shared.href,
+    'https://app.example//other.example/map?repo=owner%2Frepo&mode=world',
+  );
+});
