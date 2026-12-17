@@ -556,7 +556,10 @@ test.describe('GitHub 토큰', () => {
               core: { limit: 60, used, remaining: 60 - used },
             }),
           },
-          json: alphaReport,
+          json:
+            previous && hold
+              ? { ...alphaReport, warnings: ['Actions'] }
+              : alphaReport,
         })
         // 토큰 교체로 취소된 요청에는 응답을 보낼 수 없습니다.
         .catch(() => {});
@@ -568,9 +571,12 @@ test.describe('GitHub 토큰', () => {
     await expect(ticket).toHaveAttribute('data-tone', 'verified');
     await expect(usage).toContainText('25.0%');
 
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    await expect(refresh).toHaveAttribute('data-status', 'success');
     hold = true;
-    await page.getByRole('button', { name: '새로 고침' }).click();
+    await refresh.click();
     await expect.poll(() => held).toBe(1);
+    await expect(refresh).toHaveAttribute('data-status', 'loading');
     await ticket.click();
     const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
     await connect.getByLabel('GitHub 토큰').fill(next);
@@ -583,9 +589,12 @@ test.describe('GitHub 토큰', () => {
     await expect(ticket).toHaveAccessibleName('토큰 접근 확인됨');
     await expect(usage).toContainText('25.0%');
 
+    await expect(refresh).toHaveAttribute('data-status', 'success');
     release();
-    await page.getByRole('button', { name: '새로 고침' }).click();
+    await refresh.click();
     await settled(page);
+    await expect(refresh).toHaveAttribute('data-status', 'success');
+    await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none');
     await expect(ticket).toHaveAccessibleName('토큰 접근 확인됨');
     await expect(ticket).toHaveAttribute('data-tone', 'verified');
     await expect(usage).toContainText('25.0%');

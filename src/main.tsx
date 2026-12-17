@@ -34,7 +34,7 @@ import type { Heritage } from '../server/heritage.ts';
 import { GitHubUsage, useCoreUsage } from './github-usage.tsx';
 import { placeBranchRoads } from './branch-road-map.tsx';
 import type { RoadPlacement } from './branch-road-map.tsx';
-import { reportForges } from './snapshot.ts';
+import { getRefreshResult, reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
 import { storeToken } from './settings.ts';
 import { getTokenStatus } from './token-status.ts';
@@ -57,11 +57,14 @@ import {
   remainingRefreshSeconds,
   stepRefreshProgress,
 } from './refresh-progress.ts';
-import type { RefreshWait } from './refresh.ts';
 import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
-import type { RefreshJobs, RefreshUsage } from './use-region-refresh.ts';
+import type {
+  RefreshJobs,
+  RefreshProgress,
+  RefreshUsage,
+} from './use-region-refresh.ts';
 import { useAppBadge } from './use-app-badge.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
@@ -74,6 +77,13 @@ import './styles.css';
 
 const initialSettings = initializeWorld();
 const legendCharacters: Character[] = ['codex', 'claude', 'grok', 'gemini'];
+const refreshMessages = {
+  unknown: '아직 GitHub 조회 결과를 확인하지 못했습니다.',
+  success: 'GitHub 조회를 완료했습니다.',
+  loading: 'GitHub 기록을 조회하고 있습니다.',
+  partial: '일부 GitHub 기록을 확인하지 못했습니다.',
+  failed: '모든 왕국의 GitHub 조회에 실패했습니다.',
+};
 
 function App() {
   const mode = useDisplayMode();
@@ -152,9 +162,12 @@ function App() {
     [],
   );
   const refresh = useRef<(() => void) | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [documentVisible, setDocumentVisible] = useState(
+    () => document.visibilityState === 'visible',
+  );
   const refreshInterval = token ? 20_000 : 60_000;
-  const [progress, setProgress] = useState<RefreshWait>();
+  const [progress, setProgress] = useState<RefreshProgress>();
   const [remaining, setRemaining] = useState(0);
   useLayoutEffect(() => {
     if (!loading && progress)
@@ -219,7 +232,6 @@ function App() {
       if (tokenChanged) {
         refreshJobs.current.jobs.clear();
         setSnapshots({});
-        setLoading(true);
       } else {
         setSnapshots((current) =>
           Object.fromEntries(
@@ -295,6 +307,7 @@ function App() {
     refresh,
     refreshJobs,
     setLoading,
+    setDocumentVisible,
     setProgress,
     setRefreshUsage,
     setSnapshots,
@@ -410,18 +423,14 @@ function App() {
     return placements;
   }, [snapshots]);
 
-  useAppBadge(worldRegions.map(({ slug }) => snapshots[slug]));
+  const regionSnapshots = worldRegions.map(({ slug }) => snapshots[slug]);
+  useAppBadge(regionSnapshots);
   const usageReading = useCoreUsage(token);
   const tokenStatus = getTokenStatus({
-    snapshots: worldRegions.map(({ slug }) => snapshots[slug]),
+    snapshots: regionSnapshots,
     core: usageReading?.core,
   });
-  const partial = worldRegions.some(
-    ({ slug }) =>
-      !snapshots[slug]?.report ||
-      snapshots[slug].error ||
-      snapshots[slug].report?.warnings.length,
-  );
+  const refreshStatus = loading ? 'loading' : getRefreshResult(regionSnapshots);
   const quest =
     selectedQuest &&
     selectedQuest.kind !== 'pull' &&
@@ -450,6 +459,13 @@ function App() {
   }, []);
 
   const toolsLabel = toolsOpen ? '상단 도구 접기' : '상단 도구 열기';
+  const waitMessage =
+    !loading && progress
+      ? `${progress.retry ? '다음 재시도' : '다음 자동 갱신'}까지 약 ${remaining}초`
+      : undefined;
+  const refreshDescription = [refreshMessages[refreshStatus], waitMessage]
+    .filter(Boolean)
+    .join(' ');
   const refreshFill = !loading && progress && (
     <span
       className="refresh-fill"
@@ -467,16 +483,14 @@ function App() {
       key="refresh"
       className="refresh-button"
       aria-label="새로 고침"
+      aria-description={refreshDescription}
       aria-busy={loading}
-      data-warning={!loading && partial}
+      data-status={refreshStatus}
+      data-spinning={loading && documentVisible && (!narrowHeader || toolsOpen)}
       title={
-        !loading && partial
-          ? '일부 GitHub 기록을 확인하지 못했습니다.'
-          : loading
-            ? 'GitHub 기록을 조회하고 있습니다.'
-            : progress
-              ? `다음 자동 갱신까지 약 ${remaining}초`
-              : undefined
+        refreshStatus === 'success' && waitMessage
+          ? waitMessage
+          : refreshDescription
       }
       disabled={!worldRegions.length}
       onMouseEnter={updateRemaining}
@@ -506,9 +520,12 @@ function App() {
               type="button"
               className="header-bookmark"
               aria-label={toolsLabel}
+              aria-description={!toolsOpen ? refreshDescription : undefined}
               aria-expanded={toolsOpen}
               aria-controls="world-controls"
               title={toolsLabel}
+              onMouseEnter={updateRemaining}
+              onFocus={updateRemaining}
               onClick={() => setToolsOpen(!toolsOpen)}
             >
               <span className="header-bookmark-face">

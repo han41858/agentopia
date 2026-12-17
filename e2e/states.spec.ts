@@ -36,11 +36,16 @@ test.describe('예외 상태', () => {
   }) => {
     await openWorld(page, [alpha, denied]);
     const refresh = page.getByRole('button', { name: '새로 고침' });
-    await expect(refresh).toHaveAttribute('data-warning', 'true');
+    await expect(refresh).toHaveAttribute('data-status', 'partial');
+    await expect(refresh.locator('svg')).toHaveCSS(
+      'color',
+      'rgb(230, 196, 136)',
+    );
     await expect(refresh).toHaveAttribute(
       'title',
-      '일부 GitHub 기록을 확인하지 못했습니다.',
+      /^일부 GitHub 기록을 확인하지 못했습니다\. 다음 자동 갱신까지 약 \d+초$/,
     );
+    await expect(refresh).toHaveAccessibleDescription(/일부 GitHub 기록/);
 
     const broken = page.getByRole('region', { name: 'denied' });
     await expect(broken.locator('.facility-marker')).toHaveCount(0);
@@ -133,7 +138,7 @@ test.describe('예외 상태', () => {
     ).toHaveCount(0);
     await expect(
       page.getByRole('button', { name: '새로 고침' }),
-    ).toHaveAttribute('data-warning', 'false');
+    ).toHaveAttribute('data-status', 'success');
 
     await kingdom.locator('.kingdom').click();
     await expect(
@@ -148,9 +153,16 @@ test.describe('예외 상태', () => {
     await seedSettings(page, []);
     await page.goto('/');
 
-    await expect(
-      page.getByRole('button', { name: '새로 고침' }),
-    ).toBeDisabled();
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    await expect(refresh).toBeDisabled();
+    await expect(refresh).toHaveAttribute('aria-busy', 'false');
+    await expect(refresh).toHaveAttribute('data-status', 'unknown');
+    await expect(refresh.locator('svg')).toHaveCSS(
+      'color',
+      'rgb(156, 163, 175)',
+    );
+    await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none');
+    await expect(refresh.locator('.refresh-fill')).toHaveCount(0);
     await expect(
       page.getByRole('region', { name: '저장소 왕국' }),
     ).toBeVisible();

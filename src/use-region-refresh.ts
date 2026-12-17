@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { Region, Report } from '../server/model.ts';
 import type { RefreshConsumption } from '../server/github-debug.ts';
@@ -35,6 +35,8 @@ export type RefreshJobs = {
 };
 const refreshTimeout = 120_000;
 
+export type RefreshProgress = RefreshWait & { retry: boolean };
+
 export type RefreshUsage = {
   token: string;
   usage: RefreshConsumption;
@@ -48,6 +50,7 @@ export function useRegionRefresh({
   refresh,
   refreshJobs,
   setLoading,
+  setDocumentVisible,
   setProgress,
   setRefreshUsage,
   setSnapshots,
@@ -58,11 +61,13 @@ export function useRegionRefresh({
   refresh: RefObject<(() => void) | null>;
   refreshJobs: RefObject<RefreshJobs>;
   setLoading: Dispatch<SetStateAction<boolean>>;
-  setProgress: Dispatch<SetStateAction<RefreshWait | undefined>>;
+  setDocumentVisible: Dispatch<SetStateAction<boolean>>;
+  setProgress: Dispatch<SetStateAction<RefreshProgress | undefined>>;
   setRefreshUsage: Dispatch<SetStateAction<RefreshUsage | undefined>>;
   setSnapshots: Dispatch<SetStateAction<Record<string, Snapshot>>>;
 }) {
-  useEffect(() => {
+  // Abort the old scope at commit when credentials or membership change.
+  useLayoutEffect(() => {
     const controller = new AbortController();
     if (refreshJobs.current.token !== token)
       refreshJobs.current = {
@@ -124,11 +129,14 @@ export function useRegionRefresh({
         from = waitFrom;
         until = due;
       }
+      const retry = Boolean(state.rateLimit);
       timer = window.setTimeout(schedule, until - now);
       setProgress((previous) =>
-        previous?.from === from && previous.until === until
+        previous?.from === from &&
+        previous.until === until &&
+        previous.retry === retry
           ? previous
-          : { from, until },
+          : { from, until, retry },
       );
       setLoading(false);
     }
@@ -326,6 +334,9 @@ export function useRegionRefresh({
           restricted: previous?.restricted,
           branchCheckedAt,
         });
+        const message =
+          (error instanceof Error && error.message) ||
+          'GitHub 동기화에 실패했습니다.';
         setSnapshots((current) => ({
           ...current,
           [slug]: {
@@ -336,8 +347,8 @@ export function useRegionRefresh({
               error instanceof RequestError &&
               error.rateLimited &&
               state.rateLimit
-                ? `${error.message} 다음 확인: ${new Date(state.rateLimit.until).toLocaleTimeString('ko-KR')}.`
-                : (error as Error).message,
+                ? `${message} 다음 확인: ${new Date(state.rateLimit.until).toLocaleTimeString('ko-KR')}.`
+                : message,
             httpStatus:
               error instanceof RequestError ? error.status : undefined,
             rateLimited: error instanceof RequestError && error.rateLimited,
@@ -354,13 +365,17 @@ export function useRegionRefresh({
       state.forceRequested = true;
       schedule();
     };
-    schedule();
-    document.addEventListener('visibilitychange', schedule);
+    function syncVisibility() {
+      setDocumentVisible(document.visibilityState === 'visible');
+      schedule();
+    }
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
     return () => {
       refresh.current = null;
-      document.removeEventListener('visibilitychange', schedule);
+      document.removeEventListener('visibilitychange', syncVisibility);
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [token, worldRegions, refreshInterval]);
+  }, [token, worldRegions, refreshInterval, setDocumentVisible]);
 }
