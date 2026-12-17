@@ -1,10 +1,14 @@
 .app-update {
   position: fixed;
   z-index: 1;
-  left: var(--legend-edge);
-  bottom: var(--legend-edge);
+  /* Keep the notice clear of notches and system bars; zero in a regular tab. */
+  left: calc(var(--legend-edge) + env(safe-area-inset-left, 0px));
+  bottom: calc(var(--legend-edge) + env(safe-area-inset-bottom, 0px));
   /* Leave the legend at the opposite corner reachable on narrow screens. */
-  max-width: calc(100% - var(--legend-edge) * 2 - var(--app-update-reserve));
+  max-width: calc(
+    100% - var(--legend-edge) * 2 - var(--app-update-reserve) -
+      env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+  );
   --app-update-reserve: 132px;
   display: flex;
   flex-wrap: wrap;

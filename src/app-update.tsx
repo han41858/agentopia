@@ -5,6 +5,7 @@ import {
   servedVersion,
   versionCheckDue,
   versionCheckInterval,
+  versionCheckTimeout,
   versionPath,
 } from './app-version.ts';
 import './app-update.css';
@@ -34,18 +35,25 @@ async function fetchVersion(signal: AbortSignal) {
 function useServedVersion() {
   const [served, setServed] = useState<string>();
   useEffect(() => {
-    const controller = new AbortController();
+    let disposed = false;
+    let request: AbortController | undefined;
     let last: number | undefined;
-    let checking = false;
 
     async function check() {
-      if (checking) return;
-      checking = true;
+      if (request) return;
+      const current = new AbortController();
+      request = current;
       last = Date.now();
-      const version = await fetchVersion(controller.signal);
-      checking = false;
-      // 조회 실패는 직전 결과를 바꾸지 않습니다.
-      if (version && !controller.signal.aborted) setServed(version);
+      // 응답이 끝나지 않으면 조회를 버려 다음 확인이 이어지게 합니다.
+      const timeout = window.setTimeout(
+        () => current.abort(),
+        versionCheckTimeout,
+      );
+      const version = await fetchVersion(current.signal);
+      window.clearTimeout(timeout);
+      request = undefined;
+      // 조회 실패와 버린 조회는 직전 결과를 바꾸지 않습니다.
+      if (version && !disposed && !current.signal.aborted) setServed(version);
     }
     function checkActive() {
       if (
@@ -67,7 +75,8 @@ function useServedVersion() {
     window.addEventListener('focus', checkActive);
     window.addEventListener('pageshow', checkRestored);
     return () => {
-      controller.abort();
+      disposed = true;
+      request?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', checkActive);
       window.removeEventListener('focus', checkActive);

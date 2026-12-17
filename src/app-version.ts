@@ -8,6 +8,9 @@ export const dismissedVersionKey = 'agentopia.dismissed-app-version';
 export const versionCheckInterval = 5 * 60_000;
 export const versionCheckGap = 60_000;
 
+/** 응답이 끝나지 않는 조회를 버리고 다음 확인을 이어가기 위한 제한 시간입니다. */
+export const versionCheckTimeout = 10_000;
+
 export type BuildKind = 'development' | 'preview' | 'production';
 
 export type VersionMetadata = { version: string; kind: BuildKind };

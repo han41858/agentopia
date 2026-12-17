@@ -9,14 +9,21 @@ const historyKey = 'agentopia.repository-history';
 const second = 'production-e2e000000002-20261217T000000Z';
 const third = 'production-e2e000000003-20261217T010000Z';
 
-type Served = { version?: string; status?: number; body?: string };
+type Served = {
+  version?: string;
+  status?: number;
+  body?: string;
+  hang?: boolean;
+};
 
 /** 배포의 버전 메타데이터 응답을 바꾸고 조회 횟수를 셉니다. */
 async function serveVersion(page: Page, served: Served) {
   const state = { served, requests: 0 };
   await page.route('**/version.json', async (route) => {
     state.requests += 1;
-    const { version, status = 200, body } = state.served;
+    const { version, status = 200, body, hang } = state.served;
+    // 응답을 끝내지 않는 서버입니다. 앱이 조회를 버릴 때까지 대기합니다.
+    if (hang) return;
     await route.fulfill({
       status,
       contentType: 'application/json; charset=utf-8',
@@ -337,4 +344,62 @@ test('연결이 끊겨 버전을 조회하지 못해도 기존 앱을 유지한�
   await page.getByRole('button', { name: '새로 고침' }).click();
   await settled(page);
   await sameDocument(page);
+});
+
+test('응답이 끝나지 않는 조회는 버리고 다음 확인에서 새 버전을 감지한다', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2026-12-17T03:00:00Z') });
+  await mockGitHub(page);
+  const version = await serveVersion(page, { hang: true });
+  await open(page);
+  const banner = notice(page);
+  expect(version.requests).toBe(1);
+
+  // 조회가 걸려 있는 동안에는 겹쳐 조회하지 않습니다.
+  await page.clock.fastForward(5_000);
+  await reactivate(page);
+  expect(version.requests).toBe(1);
+
+  // 제한 시간이 지나면 조회를 버리고, 다음 확인이 새 버전을 감지합니다.
+  version.served = { version: second };
+  await page.clock.fastForward(61_000);
+  await reactivate(page);
+  await expect.poll(() => version.requests).toBe(2);
+  await expect(banner).toBeVisible();
+  await sameDocument(page);
+});
+
+test('새 버전 안내는 Safe Area 안쪽에 놓이고 두 버튼을 누를 수 있다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockGitHub(page);
+  await serveVersion(page, { version: second });
+  await open(page);
+  const banner = notice(page);
+  await expect(banner).toBeVisible();
+  const plain = await banner.boundingBox();
+  if (!plain) throw new Error('안내가 보이지 않습니다.');
+
+  const insets = { top: 47, right: 20, bottom: 34, left: 10 };
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+  await expect
+    .poll(async () => (await banner.boundingBox())?.x)
+    .toBe(plain.x + insets.left);
+  const safe = await banner.boundingBox();
+  if (!safe) throw new Error('안내가 보이지 않습니다.');
+  expect(safe.y + safe.height).toBe(plain.y + plain.height - insets.bottom);
+  expect(safe.x + safe.width).toBeLessThanOrEqual(320 - insets.right);
+
+  for (const name of ['업데이트', '나중에']) {
+    const box = await banner.getByRole('button', { name }).boundingBox();
+    if (!box) throw new Error(`${name} 버튼이 보이지 않습니다.`);
+    expect(box.x).toBeGreaterThanOrEqual(insets.left);
+    expect(box.x + box.width).toBeLessThanOrEqual(320 - insets.right);
+    expect(box.y + box.height).toBeLessThanOrEqual(640 - insets.bottom);
+  }
+  await banner.getByRole('button', { name: '나중에' }).click();
+  await expect(banner).toHaveCount(0);
 });
