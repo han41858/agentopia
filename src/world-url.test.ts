@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   hasWorldConfiguration,
   readWorldConfiguration,
+  sharedWorldUrl,
   worldUrl,
 } from './world-url.ts';
 
@@ -43,5 +44,40 @@ test('월드 URL은 기존 경로·해시·다른 매개변수를 유지한다',
   assert.deepEqual(
     worldUrl(next, { slugs: [], mode: 'world' }).searchParams.getAll('repo'),
     [''],
+  );
+});
+
+test('공유 주소는 왕국 순서와 표시 모드만 담는다', () => {
+  const url = new URL(
+    'https://example.test/map?token=ghp_secret&other=1&repo=old%2Frepo#map',
+  );
+  const shared = sharedWorldUrl(url, {
+    slugs: ['org/b', 'org/a'],
+    mode: 'simple',
+  });
+  assert.equal(
+    shared.href,
+    'https://example.test/map?repo=org%2Fb&repo=org%2Fa&mode=simple',
+  );
+  assert.deepEqual(readWorldConfiguration(shared.searchParams), {
+    slugs: ['org/b', 'org/a'],
+    mode: 'simple',
+  });
+  assert.equal(
+    sharedWorldUrl(url, { slugs: [], mode: 'world' }).href,
+    'https://example.test/map?repo=&mode=world',
+  );
+  assert.equal(url.searchParams.get('repo'), 'old/repo');
+});
+
+test('공유 주소는 이중 슬래시 경로에서도 현재 출처를 유지한다', () => {
+  const shared = sharedWorldUrl(
+    new URL('https://app.example//other.example/map?token=secret#hash'),
+    { slugs: ['owner/repo'], mode: 'world' },
+  );
+  assert.equal(shared.origin, 'https://app.example');
+  assert.equal(
+    shared.href,
+    'https://app.example//other.example/map?repo=owner%2Frepo&mode=world',
   );
 });
