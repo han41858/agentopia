@@ -124,8 +124,37 @@ test('왕국 순서와 무관하게 더 확정적인 오류를 먼저 알린다'
   ]);
 });
 
+test('현재 토큰의 한도 소진은 저장소 접근 오류에 가려지지 않는다', () => {
+  const spent = { limit: 100, remaining: 0, reset: later };
+  for (const code of [403, 404]) {
+    assert.deepEqual(status([failure(code)], spent), [
+      'GitHub 요청 한도 도달',
+      'error',
+    ]);
+    assert.deepEqual(status([ok, failure(code)], spent), [
+      'GitHub 요청 한도 도달',
+      'error',
+    ]);
+  }
+  // 인증·형식 오류는 한도 소진보다 먼저 알린다.
+  assert.deepEqual(status([failure(404), failure(401)], spent), [
+    '토큰 인증 실패',
+    'error',
+  ]);
+  assert.deepEqual(status([failure(400)], spent), ['토큰 형식 오류', 'error']);
+  // 초기화 시각이 지난 소진 수치는 접근 오류를 가리지 않는다.
+  assert.deepEqual(status([failure(404)], { ...spent, reset: now / 1000 }), [
+    '저장소 접근 확인 필요',
+    'error',
+  ]);
+});
+
 test('확정 오류가 한도 경고보다, 한도 경고가 미확인 오류보다 앞선다', () => {
   const near = { limit: 100, used: 90, reset: later };
+  assert.deepEqual(status([failure(404)], near), [
+    '저장소 접근 확인 필요',
+    'error',
+  ]);
   assert.deepEqual(status([failure(401)], near), ['토큰 인증 실패', 'error']);
   assert.deepEqual(status([failure(500)], near), [
     'GitHub API 한도 접근',

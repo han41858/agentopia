@@ -510,6 +510,85 @@ test.describe('GitHub 토큰', () => {
     });
   }
 
+  test('토큰을 바꾸면 이전 토큰의 늦은 사용량 응답이 티켓과 사용량을 바꾸지 않는다', async ({
+    page,
+  }) => {
+    const next = 'github_pat_ui_next';
+    await mockGitHub(page);
+    await page.addInitScript(
+      ({ repo, token }) => {
+        if (localStorage.getItem('agentopia.github-settings')) return;
+        localStorage.setItem(
+          'agentopia.github-settings',
+          JSON.stringify({
+            version: 2,
+            token,
+            repositories: [{ slug: repo, private: false }],
+          }),
+        );
+      },
+      { repo: alpha, token },
+    );
+    // 이전 토큰의 갱신 응답은 한도를 모두 쓴 수치로 늦게 도착합니다.
+    let hold = false;
+    let held = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/github?**', async (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      const previous =
+        (await request.headerValue('authorization')) === `Bearer ${token}`;
+      if (previous && hold) {
+        held++;
+        await released;
+      }
+      const used = previous && hold ? 60 : 15;
+      await route
+        .fulfill({
+          headers: {
+            'X-Agentopia-GitHub-Usage': JSON.stringify({
+              core: { limit: 60, used, remaining: 60 - used },
+            }),
+          },
+          json: alphaReport,
+        })
+        // 토큰 교체로 취소된 요청에는 응답을 보낼 수 없습니다.
+        .catch(() => {});
+    });
+    await page.goto('/');
+    await settled(page);
+    const ticket = page.locator('.ticket-button');
+    const usage = page.locator('.github-usage-value');
+    await expect(ticket).toHaveAttribute('data-tone', 'verified');
+    await expect(usage).toContainText('25.0%');
+
+    hold = true;
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await expect.poll(() => held).toBe(1);
+    await ticket.click();
+    const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
+    await connect.getByLabel('GitHub 토큰').fill(next);
+    await connect.getByRole('button', { name: '토큰 변경' }).click();
+    await page
+      .getByRole('dialog', { name: '저장소 관리' })
+      .getByRole('button', { name: '닫기' })
+      .click();
+    await settled(page);
+    await expect(ticket).toHaveAccessibleName('토큰 접근 확인됨');
+    await expect(usage).toContainText('25.0%');
+
+    release();
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await settled(page);
+    await expect(ticket).toHaveAccessibleName('토큰 접근 확인됨');
+    await expect(ticket).toHaveAttribute('data-tone', 'verified');
+    await expect(usage).toContainText('25.0%');
+  });
+
   test('연결하면 요청에 토큰을 싣고, 해제하면 싣지 않는다', async ({
     page,
   }) => {

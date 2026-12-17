@@ -16,12 +16,13 @@ const resetTime = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
 });
 
+type Failure = { matches: (snapshot: Snapshot) => boolean; label: string };
+
 // Confirmed failures, most decisive first. A kingdom listed earlier on the map
-// must not hide a more decisive failure of another kingdom.
-const failures: {
-  matches: (snapshot: Snapshot) => boolean;
-  label: string;
-}[] = [
+// must not hide a more decisive failure of another kingdom. Token failures and
+// rate limits concern the whole token, so they come before the Core figures;
+// access failures concern single repositories and come after them.
+const tokenFailures: Failure[] = [
   { matches: ({ httpStatus }) => httpStatus === 401, label: '토큰 인증 실패' },
   { matches: ({ httpStatus }) => httpStatus === 400, label: '토큰 형식 오류' },
   {
@@ -29,6 +30,8 @@ const failures: {
       rateLimited === true || httpStatus === 429,
     label: 'GitHub 요청 한도 도달',
   },
+];
+const accessFailures: Failure[] = [
   {
     matches: ({ httpStatus }) => httpStatus === 403,
     label: '토큰 권한·한도 확인',
@@ -38,6 +41,17 @@ const failures: {
     label: '저장소 접근 확인 필요',
   },
 ];
+
+function confirmedFailure(
+  failed: (Snapshot | undefined)[],
+  failures: Failure[],
+): TokenStatus | undefined {
+  for (const { matches, label } of failures) {
+    const snapshot = failed.find((snapshot) => snapshot && matches(snapshot));
+    if (snapshot?.error)
+      return { label, description: snapshot.error, tone: 'error' };
+  }
+}
 
 function resetLabel(reset?: number) {
   return reset !== undefined && reset <= 8.64e12
@@ -80,11 +94,8 @@ export function getTokenStatus({
   now?: number;
 }): TokenStatus {
   const failed = snapshots.filter((snapshot) => snapshot?.error);
-  for (const { matches, label } of failures) {
-    const snapshot = failed.find((snapshot) => snapshot && matches(snapshot));
-    if (snapshot?.error)
-      return { label, description: snapshot.error, tone: 'error' };
-  }
+  const tokenFailure = confirmedFailure(failed, tokenFailures);
+  if (tokenFailure) return tokenFailure;
 
   const usage = coreStatus(core, now);
   if (usage?.exhausted)
@@ -93,6 +104,8 @@ export function getTokenStatus({
       description: usage.description,
       tone: 'error',
     };
+  const accessFailure = confirmedFailure(failed, accessFailures);
+  if (accessFailure) return accessFailure;
   if (usage)
     return {
       label: 'GitHub API 한도 접근',
