@@ -157,7 +157,8 @@ export function measureRoadLayout(
     return { x: rect.x + rect.width / 2, top: y, bottom: y };
   };
   const plazaArt = area.querySelector('[data-road-role="plaza"] img');
-  if (plaza && plazaArt) nodes.set(plaza, middle(plazaArt));
+  const plazaAnchor = plazaArt ? middle(plazaArt) : undefined;
+  if (plaza && plazaAnchor) nodes.set(plaza, plazaAnchor);
   const facilities = new Map(
     [...area.querySelectorAll<HTMLElement>('[data-road-pr]')].map((node) => {
       const marker = point(node);
@@ -169,29 +170,32 @@ export function measureRoadLayout(
   const paths: Path[] = [];
   const crossings: Crossing[] = [];
   const facilityFans = new Map<string, FacilityRoute[]>();
-  const hub = plaza ?? palace;
+  const hub = plazaAnchor ?? nodes.get(plaza ?? palace ?? '');
   for (const road of palaceRoad ? [palaceRoad, ...visible] : visible) {
     const start = nodes.get(road.name);
     if (!start) continue;
     const parent = road.parent ? nodes.get(road.parent) : undefined;
     if (parent && !(bridge && road.name === plaza && road.parent === palace)) {
+      // Only the drawing starts at the plaza; the PR still targets the palace.
+      const origin =
+        road.role === 'road' && road.parent === palace
+          ? (plazaAnchor ?? parent)
+          : parent;
       paths.push({
         key: road.name,
         from: road.name,
         merged:
           road.pulls.length > 0 && road.pulls.every((pull) => pull.merged),
-        d: roadPath(parent, start),
+        d: roadPath(origin, start),
       });
     } else if (!parent && road.role === 'road' && hub) {
       // A map guide keeps the junction reachable without assigning a parent.
-      const origin = nodes.get(hub);
-      if (origin)
-        paths.push({
-          key: road.name,
-          from: road.name,
-          guide: true,
-          d: roadPath(origin, start),
-        });
+      paths.push({
+        key: road.name,
+        from: road.name,
+        guide: true,
+        d: roadPath(hub, start),
+      });
     }
     for (const pull of road.pulls) {
       const endpoint = !pull.merged && facilities.get(pull.number);
