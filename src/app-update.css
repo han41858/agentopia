@@ -1,0 +1,47 @@
+.app-update {
+  position: fixed;
+  z-index: 1;
+  /* Keep the notice clear of notches and system bars; zero in a regular tab. */
+  left: calc(var(--legend-edge) + env(safe-area-inset-left, 0px));
+  bottom: calc(var(--legend-edge) + env(safe-area-inset-bottom, 0px));
+  /* Leave the legend at the opposite corner reachable on narrow screens. */
+  max-width: calc(
+    100% - var(--legend-edge) * 2 - var(--app-update-reserve) -
+      env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+  );
+  --app-update-reserve: 132px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  background: var(--panel);
+  color: #eee9f7;
+  font-size: 13px;
+}
+.app-update p {
+  word-break: keep-all;
+}
+.app-update-actions {
+  display: flex;
+  gap: 6px;
+}
+.app-update button {
+  padding: 6px 12px;
+  border: 1px solid #536372;
+  border-radius: 7px;
+  background: #15212f;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.app-update button:hover {
+  border-color: var(--gold);
+}
+.app-update .app-update-apply {
+  border-color: #ead097;
+  background: #ead097;
+  color: #281828;
+  font-weight: 700;
+}
