@@ -62,6 +62,7 @@ import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
 import type { RefreshJobs, RefreshUsage } from './use-region-refresh.ts';
+import { useAppBadge } from './use-app-badge.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
 import { observeLegendClearance } from './legend-clearance.ts';
@@ -407,6 +408,7 @@ function App() {
     return placements;
   }, [snapshots]);
 
+  useAppBadge(worldRegions.map(({ slug }) => snapshots[slug]));
   const usageReading = useCoreUsage(token);
   const tokenStatus = getTokenStatus({
     snapshots: worldRegions.map(({ slug }) => snapshots[slug]),
