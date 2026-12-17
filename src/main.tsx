@@ -62,12 +62,14 @@ import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
 import type { RefreshJobs, RefreshUsage } from './use-region-refresh.ts';
+import { useAppBadge } from './use-app-badge.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
 import { ShareWorldButton } from './share-world.tsx';
 import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
+import { AppUpdate } from './app-update.tsx';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -408,6 +410,7 @@ function App() {
     return placements;
   }, [snapshots]);
 
+  useAppBadge(worldRegions.map(({ slug }) => snapshots[slug]));
   const usageReading = useCoreUsage(token);
   const tokenStatus = getTokenStatus({
     snapshots: worldRegions.map(({ slug }) => snapshots[slug]),
@@ -624,6 +627,7 @@ function App() {
             {showLegend ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>
         </footer>
+        <AppUpdate />
       </main>
       <ErrorBoundary
         resetKey={[
