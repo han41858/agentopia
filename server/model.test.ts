@@ -3443,6 +3443,25 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
   );
   // With one open PR, the run of its issue can only work on that PR.
   assert.deepEqual(linkedBadges([pull], [failed, queued]), [undefined]);
+  // A run that names this PR and HEAD hides the failure. A run that names
+  // an earlier HEAD or another PR does not, even with one open PR.
+  assert.deepEqual(
+    linkedBadges(
+      [pull],
+      [failed, { ...queued, pull_requests: [{ number: pull.number }] }],
+    ),
+    [undefined],
+  );
+  for (const mismatch of [
+    { pull_requests: [{ number: pull.number }], head_sha: mergeSha },
+    { pull_requests: [{ number: second.number }] },
+  ])
+    for (const status of ['queued', 'in_progress'])
+      assert.deepEqual(
+        linkedBadges([pull], [failed, { ...queued, ...mismatch, status }]),
+        [true],
+        `${JSON.stringify(mismatch)} ${status}`,
+      );
 
   // The specific wording of the stage stays available for details.
   const waiting: RecoveryBadge = {

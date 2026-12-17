@@ -221,12 +221,15 @@ export function makeForges(
             ? outcome
             : undefined;
       // A queued or running recovery replaces a confirmed CI failure, but
-      // only a run whose target is this PR. A run that names just the issue
-      // counts when the issue has no other open PR to work on.
+      // only a run whose target is this PR and HEAD. A run that names just
+      // the issue counts when the issue has no other open PR to work on.
       const recoveryRun = runs.some((run) => {
         const number = runIssue(run);
         if (run.status === 'completed' || number === undefined) return false;
-        if (referencesPull(run, pull)) return true;
+        // A run that names PRs is checked against this PR and HEAD, and
+        // is never matched through its issue.
+        if (run.pull_requests.length)
+          return referencesPull(run, pull) && run.head_sha === pull.head.sha;
         if (!issues?.includes(number)) return false;
         const target = quests.find((quest) => quest.number === number);
         const current = target?.currentWorkPull ?? target?.workPull;
@@ -238,16 +241,12 @@ export function makeForges(
             index.get(other.number)?.issues?.includes(number),
         );
       });
+      // The repair badge is already checked against the PR and HEAD of the
+      // state record.
       const recovering =
         recoveryRun ||
-        automationActive ||
-        adventurers.some((member) => member.active) ||
         [...currentQuests, ...relatedWork].some(
-          (quest) =>
-            quest.workActive ||
-            quest.recoveryBadge?.kind === 'pending' ||
-            quest.recoveryBadge?.kind === 'waiting' ||
-            quest.recoveryBadge?.kind === 'repairing',
+          (quest) => quest.recoveryBadge?.kind === 'repairing',
         );
       const ciFailed =
         pull.state === 'open' &&
