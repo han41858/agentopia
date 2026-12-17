@@ -52,7 +52,11 @@ import {
 import type { HeritageSelection } from './detail-dialogs.tsx';
 import { TokenDialog, RepositoryDialog } from './settings-dialogs.tsx';
 import { observeKingdomMotion } from './kingdom-motion.ts';
-import { stepRefreshProgress } from './refresh-progress.ts';
+import {
+  remainingRefreshSeconds,
+  stepRefreshProgress,
+} from './refresh-progress.ts';
+import type { RefreshWait } from './refresh.ts';
 import { KingdomRegion } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
@@ -146,14 +150,17 @@ function App() {
   const refresh = useRef<(() => void) | null>(null);
   const [loading, setLoading] = useState(true);
   const refreshInterval = token ? 20_000 : 60_000;
-  const [progress, setProgress] = useState({
-    duration: refreshInterval,
-    key: 0,
-  });
+  const [progress, setProgress] = useState<RefreshWait>();
+  const [remaining, setRemaining] = useState(0);
   useLayoutEffect(() => {
-    if (!loading) return stepRefreshProgress(progress.duration);
+    if (!loading && progress)
+      return stepRefreshProgress(progress, setRemaining);
   }, [loading, progress]);
-  const refreshJobs = useRef<RefreshJobs>({ token, jobs: new Map() });
+  const refreshJobs = useRef<RefreshJobs>({
+    token,
+    interval: refreshInterval,
+    jobs: new Map(),
+  });
   const [showConnect, setShowConnect] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [showOrder, setShowOrder] = useState(false);
@@ -439,14 +446,17 @@ function App() {
   }, []);
 
   const toolsLabel = toolsOpen ? '상단 도구 접기' : '상단 도구 열기';
-  const refreshFill = !loading && (
+  const refreshFill = !loading && progress && (
     <span
-      key={progress.key}
       className="refresh-fill"
-      style={{ animationDuration: `${progress.duration}ms` }}
+      style={{ animationDuration: `${progress.until - progress.from}ms` }}
       aria-hidden="true"
     />
   );
+  const updateRemaining = () => {
+    if (!loading && progress)
+      setRemaining(remainingRefreshSeconds(progress.until));
+  };
 
   const refreshButton = (
     <button
@@ -458,9 +468,15 @@ function App() {
       title={
         !loading && partial
           ? '일부 GitHub 기록을 확인하지 못했습니다.'
-          : `다음 자동 갱신까지 약 ${Math.ceil(progress.duration / 1000)}초`
+          : loading
+            ? 'GitHub 기록을 조회하고 있습니다.'
+            : progress
+              ? `다음 자동 갱신까지 약 ${remaining}초`
+              : undefined
       }
       disabled={!worldRegions.length}
+      onMouseEnter={updateRemaining}
+      onFocus={updateRemaining}
       onClick={() => refresh.current?.()}
     >
       {refreshFill}
