@@ -17,21 +17,33 @@ function marker(
   };
 }
 
-for (const defaultBranch of ['main', 'develop']) {
+for (const [defaultBranch, palace] of [
+  ['main', 'main'],
+  ['master', 'master'],
+  ['develop', 'main'],
+  ['trunk', 'trunk'],
+] as const) {
   test(`keeps PR and guide roads connected with ${defaultBranch} as default`, () => {
     const inventory = {
       defaultBranch,
-      names: ['main', 'feature', 'unrelated'],
+      names: [palace, 'feature', 'unrelated', 'release-topic', 'child'],
       partial: false,
     };
     const centers = branchCenters(inventory);
+    assert.equal(centers.palace, palace);
+    assert.equal(
+      centers.plaza,
+      defaultBranch === palace ? undefined : defaultBranch,
+    );
     const roads = buildBranchRoads(inventory, [
       { number: 7, head: 'feature', base: defaultBranch, merged: false },
+      { number: 8, head: 'release-topic', base: palace, merged: true },
+      { number: 9, head: 'child', base: 'feature', merged: false },
     ]);
     const palaceRoad = roads.find(({ role }) => role === 'palace');
     const visible = roads.filter(({ role }) => role !== 'palace');
     const palaceMarker = marker(45, 10);
-    const plazaArt = centers.plaza ? marker(45, 35) : null;
+    const plazaArt = marker(35, 25, {}, 30, 30);
     const area = {
       getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 200 }),
       querySelector: (selector: string) => {
@@ -44,6 +56,8 @@ for (const defaultBranch of ['main', 'develop']) {
           return [
             marker(15, 65, { roadNode: 'feature' }),
             marker(75, 65, { roadNode: 'unrelated' }),
+            marker(55, 65, { roadNode: 'release-topic' }),
+            marker(15, 125, { roadNode: 'child' }),
           ];
         if (selector === '[data-road-pr]')
           return [marker(15, 95, { roadPr: '7' })];
@@ -56,15 +70,26 @@ for (const defaultBranch of ['main', 'develop']) {
       visible,
       roads,
     });
-    const origin = centers.plaza ? 'M50 40 ' : 'M50 20 ';
+    assert.equal(paths.length, 5);
     const branchPath = paths.find(({ key }) => key === 'feature');
     const guidePath = paths.find(({ key }) => key === 'unrelated');
+    const palacePath = paths.find(({ key }) => key === 'release-topic');
     assert.ok(branchPath);
-    assert.ok(branchPath.d.startsWith(origin));
+    assert.equal(branchPath.d, 'M50 40 C50 52.5 20 52.5 20 65');
     assert.equal(branchPath.guide, undefined);
-    assert.ok(guidePath);
-    assert.ok(guidePath.d.startsWith(origin));
-    assert.equal(guidePath.guide, true);
+    assert.equal(branchPath.merged, false);
+    assert.equal(guidePath?.d, 'M50 40 C50 52.5 80 52.5 80 65');
+    assert.equal(guidePath?.guide, true);
+    assert.equal(palacePath?.d, 'M50 40 C50 52.5 60 52.5 60 65');
+    assert.equal(palacePath?.guide, undefined);
+    assert.equal(palacePath?.merged, true);
+    const palaceTarget = roads.find(({ name }) => name === 'release-topic');
+    assert.equal(palaceTarget?.parent, palace);
+    assert.equal(palaceTarget?.pulls[0].base, palace);
+    assert.equal(
+      paths.find(({ key }) => key === 'child')?.d,
+      'M20 75 C20 100 20 100 20 125',
+    );
     assert.equal(
       roads.find(({ name }) => name === 'unrelated')?.parent,
       undefined,
