@@ -17,6 +17,7 @@ import monster from '../assets/characters/monster.svg';
 import partyLeader from '../assets/characters/party-leader.svg';
 import architectureWorkshop from '../assets/facilities/architecture-workshop.svg';
 import controlTower from '../assets/facilities/control-tower.svg';
+import demolitionSite from '../assets/facilities/demolition-site.svg';
 import forge from '../assets/facilities/forge.svg';
 import garden from '../assets/facilities/garden.svg';
 import guardTower from '../assets/facilities/guard-tower.svg';
@@ -51,6 +52,7 @@ const images = {
   partyLeader,
   architectureWorkshop,
   controlTower,
+  demolitionSite,
   forge,
   garden,
   guardTower,

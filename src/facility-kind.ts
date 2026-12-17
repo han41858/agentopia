@@ -11,26 +11,42 @@ export type FacilityKind =
   | 'control'
   | 'supply'
   | 'observatory'
-  | 'portal';
+  | 'portal'
+  | 'demolition';
 
 const kindsByMoji: Readonly<Record<string, FacilityKind>> = {
   '✨': 'forge',
   '🐛': 'wall',
   '💄': 'garden',
+  '🎨': 'garden',
+  '💬': 'garden',
   '📝': 'library',
   '✅': 'training',
+  '🧪': 'training',
   '⚡': 'machine',
   '♻': 'repair',
+  '🔀': 'repair',
+  '🧹': 'repair',
+  '🗂': 'repair',
   '🔒': 'guard',
+  '🔐': 'guard',
   '👷': 'control',
   '💚': 'control',
+  '🤖': 'control',
+  '🚦': 'control',
   '🔧': 'supply',
   '📦': 'supply',
   '⬆': 'supply',
   '⬇': 'supply',
+  '🏷': 'supply',
+  '🍱': 'supply',
+  '🗃': 'supply',
   '📈': 'observatory',
   '🔊': 'observatory',
+  '📊': 'observatory',
   '🚀': 'portal',
+  '🔖': 'portal',
+  '🔥': 'demolition',
 };
 
 export function facilityKind(title: string): FacilityKind {
