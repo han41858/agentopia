@@ -187,13 +187,16 @@ svg {
 .ticket-button {
   justify-content: center;
 }
-.ticket-button[data-tone='checking'] {
-  color: #e6c488;
+.ticket-button[data-tone='neutral'] {
+  color: #9ca3af;
 }
 .ticket-button[data-tone='verified'] {
   color: #a5e1bc;
 }
-.ticket-button[data-tone='warning'] {
+.ticket-button[data-tone='caution'] {
+  color: #e6c488;
+}
+.ticket-button[data-tone='error'] {
   color: #ffb6ad;
 }
 .ticket-button[data-filled='true'] svg path:first-child {
@@ -203,7 +206,7 @@ svg {
   stroke: #15212f;
 }
 .token-status {
-  --token-tone: #e6c488;
+  --token-tone: #9ca3af;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -212,7 +215,10 @@ svg {
 .token-status[data-tone='verified'] {
   --token-tone: #a5e1bc;
 }
-.token-status[data-tone='warning'] {
+.token-status[data-tone='caution'] {
+  --token-tone: #e6c488;
+}
+.token-status[data-tone='error'] {
   --token-tone: #ffb6ad;
 }
 .token-status::before {

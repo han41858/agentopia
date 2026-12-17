@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
   added,
   alpha,
+  alphaReport,
   denied,
   empty,
   emptyReport,
@@ -356,6 +357,238 @@ test.describe('저장소 설정', () => {
 });
 
 test.describe('GitHub 토큰', () => {
+  for (const [width, mode] of [
+    [1280, 'world'],
+    [390, 'simple'],
+  ] as const) {
+    test(`${width}px ${mode}: 인증 상태와 API 사용량에 맞춰 티켓 색과 안내를 바꾼다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await mockGitHub(page);
+      await page.addInitScript(
+        ({ repo, token, mode }) => {
+          localStorage.setItem(
+            'agentopia.github-settings',
+            JSON.stringify({
+              version: 2,
+              token,
+              repositories: [{ slug: repo, private: false }],
+            }),
+          );
+          localStorage.setItem('agentopia.display-mode', mode);
+        },
+        { repo: alpha, token, mode },
+      );
+      type Answer =
+        { used: number } | { status: number; error: string } | 'offline';
+      let answer: Answer = { used: 15 };
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('measure') !== 'refresh') return route.fallback();
+        if (answer === 'offline') return route.abort();
+        if ('status' in answer)
+          return route.fulfill({
+            status: answer.status,
+            json: { error: answer.error },
+          });
+        return route.fulfill({
+          headers: {
+            'X-Agentopia-GitHub-Usage': JSON.stringify({
+              core: {
+                limit: 60,
+                used: answer.used,
+                remaining: 60 - answer.used,
+              },
+            }),
+          },
+          json: alphaReport,
+        });
+      });
+      await page.goto('/');
+      await settled(page);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+
+      const ticket = page.locator('.ticket-button');
+      const dialog = page.getByRole('dialog', { name: 'GitHub 연결' });
+      async function expectStatus(
+        next: Answer | undefined,
+        label: string,
+        tone: string,
+        color: string,
+        description: RegExp,
+      ) {
+        // 좁은 화면에서는 접힌 상단 도구를 펼친 뒤 조작하고 확인합니다.
+        const reveal = page.getByRole('button', { name: '상단 도구 열기' });
+        if (await reveal.isVisible()) await reveal.click();
+        if (next) {
+          answer = next;
+          await page.getByRole('button', { name: '새로 고침' }).click();
+          await settled(page);
+          if (await reveal.isVisible()) await reveal.click();
+        }
+        await expect(ticket).toHaveAttribute('data-tone', tone);
+        await expect(ticket).toHaveAttribute('data-filled', 'true');
+        await expect(ticket).toHaveAccessibleName(label);
+        await expect(ticket).toHaveAttribute('title', label);
+        await expect(ticket).toHaveCSS('color', color);
+        await ticket.click();
+        const status = dialog.locator('.token-status');
+        await expect(status).toHaveText(label);
+        await expect(status).toHaveAttribute('data-tone', tone);
+        await expect(status).toHaveCSS('color', color);
+        await expect(dialog.locator('.token-result p')).toHaveText(description);
+        await dialog.getByRole('button', { name: '닫기' }).click();
+        await expect(dialog).toBeHidden();
+      }
+
+      const green = 'rgb(165, 225, 188)';
+      const yellow = 'rgb(230, 196, 136)';
+      const red = 'rgb(255, 182, 173)';
+      const gray = 'rgb(156, 163, 175)';
+      await expectStatus(
+        undefined,
+        '토큰 접근 확인됨',
+        'verified',
+        green,
+        /조회했습니다/,
+      );
+      await expectStatus(
+        { used: 48 },
+        'GitHub API 한도 접근',
+        'caution',
+        yellow,
+        /80\.0%.*48 \/ 60/,
+      );
+      await expectStatus(
+        { used: 60 },
+        'GitHub 요청 한도 도달',
+        'error',
+        red,
+        /한도 60회를 모두 사용/,
+      );
+      // 사용량이 내려간 정상 조회에서는 경고가 해제됩니다.
+      await expectStatus(
+        { used: 15 },
+        '토큰 접근 확인됨',
+        'verified',
+        green,
+        /조회했습니다/,
+      );
+      await expectStatus(
+        { status: 401, error: '토큰을 확인할 수 없습니다.' },
+        '토큰 인증 실패',
+        'error',
+        red,
+        /토큰을 확인할 수 없습니다/,
+      );
+      await expectStatus(
+        { status: 404, error: '저장소를 찾을 수 없습니다.' },
+        '저장소 접근 확인 필요',
+        'error',
+        red,
+        /저장소를 찾을 수 없습니다/,
+      );
+      await expectStatus(
+        'offline',
+        '토큰 상태 확인 불가',
+        'neutral',
+        gray,
+        /다시 시도/,
+      );
+      await expectStatus(
+        { used: 15 },
+        '토큰 접근 확인됨',
+        'verified',
+        green,
+        /조회했습니다/,
+      );
+      expect(await page.content()).not.toContain(token);
+    });
+  }
+
+  test('토큰을 바꾸면 이전 토큰의 늦은 사용량 응답이 티켓과 사용량을 바꾸지 않는다', async ({
+    page,
+  }) => {
+    const next = 'github_pat_ui_next';
+    await mockGitHub(page);
+    await page.addInitScript(
+      ({ repo, token }) => {
+        if (localStorage.getItem('agentopia.github-settings')) return;
+        localStorage.setItem(
+          'agentopia.github-settings',
+          JSON.stringify({
+            version: 2,
+            token,
+            repositories: [{ slug: repo, private: false }],
+          }),
+        );
+      },
+      { repo: alpha, token },
+    );
+    // 이전 토큰의 갱신 응답은 한도를 모두 쓴 수치로 늦게 도착합니다.
+    let hold = false;
+    let held = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/github?**', async (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      const previous =
+        (await request.headerValue('authorization')) === `Bearer ${token}`;
+      if (previous && hold) {
+        held++;
+        await released;
+      }
+      const used = previous && hold ? 60 : 15;
+      await route
+        .fulfill({
+          headers: {
+            'X-Agentopia-GitHub-Usage': JSON.stringify({
+              core: { limit: 60, used, remaining: 60 - used },
+            }),
+          },
+          json: alphaReport,
+        })
+        // 토큰 교체로 취소된 요청에는 응답을 보낼 수 없습니다.
+        .catch(() => {});
+    });
+    await page.goto('/');
+    await settled(page);
+    const ticket = page.locator('.ticket-button');
+    const usage = page.locator('.github-usage-value');
+    await expect(ticket).toHaveAttribute('data-tone', 'verified');
+    await expect(usage).toContainText('25.0%');
+
+    hold = true;
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await expect.poll(() => held).toBe(1);
+    await ticket.click();
+    const connect = page.getByRole('dialog', { name: 'GitHub 연결' });
+    await connect.getByLabel('GitHub 토큰').fill(next);
+    await connect.getByRole('button', { name: '토큰 변경' }).click();
+    await page
+      .getByRole('dialog', { name: '저장소 관리' })
+      .getByRole('button', { name: '닫기' })
+      .click();
+    await settled(page);
+    await expect(ticket).toHaveAccessibleName('토큰 접근 확인됨');
+    await expect(usage).toContainText('25.0%');
+
+    release();
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await settled(page);
+    await expect(ticket).toHaveAccessibleName('토큰 접근 확인됨');
+    await expect(ticket).toHaveAttribute('data-tone', 'verified');
+    await expect(usage).toContainText('25.0%');
+  });
+
   test('연결하면 요청에 토큰을 싣고, 해제하면 싣지 않는다', async ({
     page,
   }) => {

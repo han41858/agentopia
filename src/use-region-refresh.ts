@@ -340,6 +340,7 @@ export function useRegionRefresh({
                 : (error as Error).message,
             httpStatus:
               error instanceof RequestError ? error.status : undefined,
+            rateLimited: error instanceof RequestError && error.rateLimited,
           },
         }));
         return { needsBase: true, usage };

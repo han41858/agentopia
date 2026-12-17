@@ -17,6 +17,8 @@ export type Snapshot = {
   report?: Report;
   error?: string;
   httpStatus?: number;
+  // The server confirmed that GitHub refused the request for a rate limit.
+  rateLimited?: boolean;
   pulses?: Record<string, number>;
 };
 
