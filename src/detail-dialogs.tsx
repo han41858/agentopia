@@ -19,6 +19,7 @@ import { alerts } from './snapshot.ts';
 import {
   issueMarkerBadge,
   pullMarkerBadge,
+  recoveryDetail,
   pullStatus,
   recoveryLabel,
   Badge,
@@ -283,7 +284,14 @@ export function PullDetail({
   const iconLabel = facilities[kind].name + (pull.draft ? ' · 초안 PR' : '');
   const badge = pullMarkerBadge(pull);
   const intervention =
-    badge?.kind === 'stopped' || badge?.kind === 'failed' ? badge : undefined;
+    badge?.kind === 'stopped' || badge?.kind === 'failed' || badge?.ciFailed
+      ? badge
+      : undefined;
+  const interventionReason =
+    intervention &&
+    [recoveryDetail(intervention), intervention.reason]
+      .filter(Boolean)
+      .join(' · ');
   const { activity, status } = useActivitySummary({
     region: region.slug,
     token,
@@ -331,7 +339,7 @@ export function PullDetail({
         <RecoveryStatus
           label={recoveryLabel(badge)}
           previewUrl={badge.kind === 'preview' ? badge.previewUrl : undefined}
-          reason={intervention?.reason}
+          reason={interventionReason || undefined}
           unverified={badge.kind === 'unverified'}
           lastConfirmedAt={pull.lastConfirmedAt}
           lastStage={stages[pull.stage]}

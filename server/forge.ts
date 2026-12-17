@@ -162,13 +162,13 @@ export function makeForges(
       const automationActive = currentQuests.some(
         (quest) => quest.issueAutomationRun,
       );
-      const recoveryBadge =
+      // Only a state that names this PR is shown here. The state of a linked
+      // issue stays on the issue.
+      const ownBadge =
         cancelled || pull.merged_at
           ? undefined
-          : (currentQuests.find((quest) => quest.issueRecoveryBadge)
-              ?.issueRecoveryBadge ??
-            relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
-            approvalRequired(ci));
+          : (quests.find((quest) => quest.pullRecovery?.number === pull.number)
+              ?.pullRecovery?.badge ?? approvalRequired(ci));
       const workers = new Map<Agent, Adventurer>();
       for (const quest of relatedWork) {
         for (const member of quest.adventurers ?? []) {
@@ -220,6 +220,58 @@ export function makeForges(
           : outcome === 'attention' || outcome === 'failed'
             ? outcome
             : undefined;
+      // A queued or running recovery replaces a confirmed CI failure, but
+      // only a run whose target is this PR and HEAD. A run that names just
+      // the issue counts when the issue has no other open PR to work on.
+      const recoveryRun = runs.some((run) => {
+        const number = runIssue(run);
+        if (run.status === 'completed' || number === undefined) return false;
+        // A run that names PRs is checked against this PR and HEAD, and
+        // is never matched through its issue.
+        if (run.pull_requests.length)
+          return referencesPull(run, pull) && run.head_sha === pull.head.sha;
+        if (!issues?.includes(number)) return false;
+        const target = quests.find((quest) => quest.number === number);
+        const current = target?.currentWorkPull ?? target?.workPull;
+        if (current !== undefined) return current === pull.number;
+        return !pulls.some(
+          (other) =>
+            other.number !== pull.number &&
+            other.state === 'open' &&
+            index.get(other.number)?.issues?.includes(number),
+        );
+      });
+      // The repair badge is already checked against the PR and HEAD of the
+      // state record.
+      const recovering =
+        recoveryRun ||
+        [...currentQuests, ...relatedWork].some(
+          (quest) => quest.recoveryBadge?.kind === 'repairing',
+        );
+      const ciFailed =
+        pull.state === 'open' &&
+        outcome === 'failed' &&
+        ci?.conclusion !== 'timed_out' &&
+        !recovering &&
+        ownBadge?.kind !== 'repairing' &&
+        ownBadge?.kind !== 'preview';
+      const recoveryBadge: RecoveryBadge | undefined = ciFailed
+        ? {
+            ...(ownBadge ?? {
+              kind: 'failed',
+              reason: `CI · ${ci?.conclusion ?? ci?.status}`,
+            }),
+            ciFailed: true,
+          }
+        : // A cancelled or timed-out CI of the current HEAD is the PR's own
+          // stop, also for a PR without an issue.
+          (ownBadge ??
+          (pull.state === 'open' &&
+          ci?.status === 'completed' &&
+          (ci.conclusion === 'cancelled' || ci.conclusion === 'timed_out') &&
+          !recovering
+            ? { kind: 'stopped', stageLabel: '취소됨' }
+            : undefined));
       const stage = pull.merged_at
         ? 'complete'
         : cancelled

@@ -40,6 +40,7 @@ import {
   issueMarkerBadge,
   partyLeaderState,
   pullMarkerBadge,
+  recoveryDetail,
   recoveryLabel,
 } from './stage-display.ts';
 
@@ -47,6 +48,7 @@ export {
   issueMarkerBadge,
   partyLeaderState,
   pullMarkerBadge,
+  recoveryDetail,
   recoveryLabel,
 } from './stage-display.ts';
 
@@ -112,7 +114,7 @@ function markerMemberLabel(member: NonNullable<Quest['adventurers']>[number]) {
 
 function recoveryTooltip(title: string, badge?: RecoveryBadge) {
   if (!badge) return title;
-  return [title, recoveryLabel(badge), badge.reason]
+  return [title, recoveryLabel(badge), recoveryDetail(badge), badge.reason]
     .filter(Boolean)
     .join(' · ');
 }

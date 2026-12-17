@@ -110,6 +110,7 @@ function uncertainIssue(quest: Quest): Quest {
     adventurers: quest.adventurers?.map(({ active: _, ...member }) => member),
     issueRecoveryBadge: { kind: 'unverified' },
     recoveryBadge: undefined,
+    pullRecovery: undefined,
     issueLeader: quest.issueLeader && 'resting',
     issueAutomationRun: undefined,
     issueCIStatus: undefined,
