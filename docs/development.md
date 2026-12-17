@@ -185,7 +185,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 상태 기록 공통 필드
 
-진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/000209cc8d7b4a403dce5fbd20cae5478528d351/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
+진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
 
 - 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. 내부 상태에 이슈 번호, 실행 ID, 시도 번호가 없거나 아래 표에 없는 상태이면 `common`을 기록하지 않으며, 그 기록은 구형으로 남습니다.
 - `runId`와 `attempt`는 내부 상태와 같이 이 상태를 소유한 개발 실행입니다. 완료·동기화 단계가 상태를 갱신해도 바뀌지 않습니다.
@@ -247,7 +247,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 기준 갱신과 수동 재개
 
-공통 엔진은 기준 브랜치가 바뀌었을 때 작업 HEAD와 검증 근거를 다시 대조합니다. 변경된 HEAD에는 새 리뷰와 필수 CI가 필요합니다. 쓰기 권한자가 **AI 자동 개발 → Run workflow**에서 이슈 번호와 `resume=true`를 사용해 재개합니다. 보충 자료는 `development_note`로 전달하고, 최신 실패 CI에 대한 추가 수정은 `manual_ci_attempt`에 실행 ID와 시도 번호를 입력합니다. 재개 근거는 [공통 엔진의 수동 재개 절차](https://github.com/han41858/ai-dev-workflows/blob/141c878c6879f9e44dc3fbf837b778606634ccc1628eb041b12654ddd01b1b03/docs/troubleshooting.md#수동-재개)를 따릅니다.
+공통 엔진은 기준 브랜치가 바뀌었을 때 작업 HEAD와 검증 근거를 다시 대조합니다. 변경된 HEAD에는 새 리뷰와 필수 CI가 필요합니다. 쓰기 권한자가 **AI 자동 개발 → Run workflow**에서 이슈 번호와 `resume=true`를 사용해 재개합니다. 보충 자료는 `development_note`로 전달하고, 최신 실패 CI에 대한 추가 수정은 `manual_ci_attempt`에 실행 ID와 시도 번호를 입력합니다. 재개 근거는 [공통 엔진의 수동 재개 절차](https://github.com/han41858/ai-dev-workflows/blob/e617af944552ed5f652bade95b9a75cfc478e9f7a2b6b01944991080a45296a7/docs/troubleshooting.md#수동-재개)를 따릅니다.
 
 ### 모델 사용량
 
@@ -305,7 +305,7 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 
 ### 공통 엔진 전환 점검
 
-검토한 공통 엔진은 `han41858/ai-dev-workflows@141c878c6879f9e44dc3fbf837b778606634ccc1628eb041b12654ddd01b1b03`입니다. 선택 기능 `reviewReadOnly`는 설정하지 않습니다. 부모 이슈 검증 및 종료도 같은 커밋의 엔진을 패치 없이 가져와 순차 판정에 사용하며, 개발 호출부와 고정 커밋이 다르면 실행을 중단합니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
+검토한 공통 엔진은 `han41858/ai-dev-workflows@e617af944552ed5f652bade95b9a75cfc478e9f7a2b6b01944991080a45296a7`입니다. 선택 기능 `reviewReadOnly`는 설정하지 않습니다. 부모 이슈 검증 및 종료도 같은 커밋의 엔진을 패치 없이 가져와 순차 판정에 사용하며, 개발 호출부와 고정 커밋이 다르면 실행을 중단합니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
 
 1. 공통 엔진의 필수 보호 조건은 아래 적용 기록과 저장소 Ruleset 정의를 확인합니다.
 2. 프리뷰의 운영 점검은 [Vercel 배포](#vercel-배포)를 따릅니다.
@@ -357,18 +357,18 @@ jq '{environment: "agentopia-preview", vercel: {
 
 ### 공통 지침 적용 기록
 
-자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/000209cc8d7b4a403dce5fbd20cae5478528d351/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/000209cc8d7b4a403dce5fbd20cae5478528d351/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/000209cc8d7b4a403dce5fbd20cae5478528d351/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
+자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
 
 | 항목                       | 현재 값                                                                                                                       |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 검토한 ai-native 커밋      | `000209cc8d7b4a403dce5fbd20cae5478528d351`                                                                                    |
+| 검토한 ai-native 커밋      | `2bf78947bacd001ac0d3c82b2490920f59232bcc`                                                                                    |
 | 자동화 엔진                | [ai-dev-workflows](https://github.com/han41858/ai-dev-workflows)와 Agentopia 부모 통합 검증.                                  |
 | 프로젝트 설정 위치         | 한도는 `.github/ai-development.json`, 모델 이름과 키는 `ai-development` Environment, 필수 검사는 `.github/rulesets/main.json` |
 | 기준 브랜치                | `main` 하나. 작업 분기 기준이자 PR 대상이며 운영 배포 기준입니다.                                                             |
 | 모델과 실행 승인           | [이슈에서 AI 초안 PR 만들기](#이슈에서-ai-초안-pr-만들기)의 라벨과 Environment 변수                                           |
 | 자동 머지 대상과 검증 명령 | 개발 승인 라벨이 붙은 이슈의 PR. 게시 전 검사와 필수 CI는 같은 절과 [검증](#검증)                                             |
 
-운영 호출부는 공통 엔진의 세 템플릿을 같은 SHA로 고정합니다. 후속 작업 대조는 예약·수동 실행과 함께 `ai/issue-*` 작업 PR의 `CI` 워크플로가 끝났을 때도 시작합니다. `CI` 워크플로의 `name`을 바꾸면 공통 엔진의 설치 명령으로 호출부를 다시 생성합니다. 기존 엔진 스크립트는 전환 이전 기록 처리와 롤백 검증에 사용합니다. 기존 실행의 결과 집계, PR 진행 댓글 복제, 실패 안내 및 포맷 전용 복구 통계는 기존 형식에 해당합니다. v2에서는 공통 엔진의 이슈 진행 기록과 Actions 결과를 확인합니다. 부모 종료는 Agentopia가 담당하며, 순차 예약의 실행 주체는 공통 엔진입니다. 기본 토큰이 자식을 종료해 이슈 이벤트가 생략될 경우 부모 워크플로가 매시간 27분과 57분에 열린 부모를 대조합니다. 순차 부모는 공통 엔진이 서명한 완료 기록·리뷰·CI·머지와 현재 순서를 다시 검증한 뒤 기존 통합 검증으로 넘깁니다. `ai:tracking-only` 및 `ai:verify-api-queries`의 종료 조건은 부모 워크플로에서 적용합니다.
+운영 호출부는 공통 엔진의 세 템플릿을 같은 SHA로 고정합니다. 독립 리뷰의 최신 판정과 검증 상태는 공통 엔진이 작업 PR의 봇 댓글 한 건과 Actions 실행 요약에 표시합니다. 이 댓글은 표시용이며 승인 근거로 읽지 않습니다. 후속 작업 대조는 예약·수동 실행과 함께 `ai/issue-*` 작업 PR의 `CI` 워크플로가 끝났을 때도 시작합니다. `CI` 워크플로의 `name`을 바꾸면 공통 엔진의 설치 명령으로 호출부를 다시 생성합니다. 기존 엔진 스크립트는 전환 이전 기록 처리와 롤백 검증에 사용합니다. 기존 실행의 결과 집계, PR 진행 댓글 복제, 실패 안내 및 포맷 전용 복구 통계는 기존 형식에 해당합니다. v2에서는 공통 엔진의 이슈 진행 기록과 Actions 결과를 확인합니다. 부모 종료는 Agentopia가 담당하며, 순차 예약의 실행 주체는 공통 엔진입니다. 기본 토큰이 자식을 종료해 이슈 이벤트가 생략될 경우 부모 워크플로가 매시간 27분과 57분에 열린 부모를 대조합니다. 순차 부모는 공통 엔진이 서명한 완료 기록·리뷰·CI·머지와 현재 순서를 다시 검증한 뒤 기존 통합 검증으로 넘깁니다. `ai:tracking-only` 및 `ai:verify-api-queries`의 종료 조건은 부모 워크플로에서 적용합니다.
 
 적용하지 않았거나 확인하지 못한 항목은 다음과 같습니다.
 
