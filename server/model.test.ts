@@ -2177,9 +2177,40 @@ test('facility classification uses the leading GitMoji and keeps a neutral defau
   assert.equal(facilityKind('📦 Dependencies'), 'supply');
   assert.equal(facilityKind('📈 Analytics'), 'observatory');
   assert.equal(facilityKind('✨🐛 Mixed'), 'forge');
-  assert.equal(facilityKind('🎨 Ordinary title ✨'), 'workshop');
+  assert.equal(facilityKind('🌱 Ordinary title ✨'), 'workshop');
   assert.equal(facilityKind('Ordinary title'), 'workshop');
   assert.equal(facilityKind(''), 'workshop');
+});
+
+test('facility classification covers every registered GitMoji', () => {
+  const expected: [string, string[]][] = [
+    ['forge', ['✨']],
+    ['wall', ['🐛']],
+    ['garden', ['💄', '🎨', '💬']],
+    ['library', ['📝']],
+    ['training', ['✅', '🧪']],
+    ['machine', ['⚡️', '⚡']],
+    ['repair', ['♻️', '♻', '🔀', '🧹', '🗂️', '🗂']],
+    ['guard', ['🔒', '🔐']],
+    ['portal', ['🚀', '🔖']],
+    ['control', ['👷', '💚', '🤖', '🚦']],
+    ['supply', ['🔧', '📦', '⬆️', '⬇️', '🏷️', '🏷', '🍱', '🗃️', '🗃']],
+    ['observatory', ['📈', '🔊', '📊']],
+    ['demolition', ['🔥']],
+  ];
+  const registered = new Set<string>();
+  for (const [kind, emojis] of expected) {
+    for (const emoji of emojis) {
+      // 선행 공백과 Variation Selector 유무에 관계없이 같은 시설입니다.
+      assert.equal(facilityKind(`${emoji} 변경`), kind, emoji);
+      assert.equal(facilityKind(`  ${emoji}: 변경`), kind, emoji);
+      registered.add(emoji.replace('\uFE0F', ''));
+    }
+  }
+  assert.equal(registered.size, 32);
+  // 제목 맨 앞이 아니거나 등록되지 않은 이모지는 기본 공방입니다.
+  assert.equal(facilityKind('정리 🔥'), 'workshop');
+  assert.equal(facilityKind('🌱 새싹'), 'workshop');
 });
 
 test('closed facilities go to history immediately and reopened facilities return', () => {

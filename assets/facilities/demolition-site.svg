@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <title>철거 현장 — 코드·기능 제거</title>
+  <style>
+    * {
+      vector-effect: non-scaling-stroke;
+    }
+  </style>
+  <g stroke="#231a3d" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M4 43V11h8v8h6v8h6v16z" fill="#d9d2c5" />
+    <path d="M4 19h8M4 27h14M4 35h20M11 27v8M15 35v8" fill="none" stroke-width="1.125" />
+    <rect x="29" y="35" width="8" height="8" fill="#b3aa9c" />
+    <rect x="37" y="35" width="8" height="8" fill="#d9d2c5" />
+    <rect x="33" y="27" width="8" height="8" fill="#f1ece2" />
+    <g transform="translate(22 43) rotate(24)">
+      <rect x="-1.500" y="-27" width="3" height="27" rx="1" fill="#c98a4b" stroke-width="1.125" />
+      <path d="M-10 -21q10-9 20 0l-2 2.500q-8-6-16 0z" fill="#cfd8e3" />
+    </g>
+  </g>
+</svg>
