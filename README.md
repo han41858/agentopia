@@ -3,7 +3,7 @@
   <h1>Agentopia</h1>
   <p><strong>GitHub 저장소를 RPG 월드맵으로 보는 읽기 전용 웹앱</strong></p>
   <p>
-    <a href="https://agentopia-world.vercel.app/">월드맵 열기</a>
+    <a href="https://agentopia-five.vercel.app/">월드맵 열기</a>
     · <a href="docs/world-map.md">월드맵 읽기</a>
     · <a href="docs/assets.md">SVG 도감</a>
   </p>
