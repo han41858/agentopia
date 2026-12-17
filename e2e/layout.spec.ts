@@ -1844,14 +1844,14 @@ for (const width of [1280, 411, 390, 320]) {
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await page.evaluate(() => window.scrollTo(0, 0));
 
-        if (mode === 'world') {
-          const idleAvatar = page
-            .locator(
-              '.kingdoms .adventurer-glyph:not(.active) .adventurer-avatar',
-            )
-            .first();
-          await expect(idleAvatar).toHaveCSS('opacity', '0.67');
+        const idleAvatar = page
+          .locator(
+            '.kingdoms .adventurer-glyph:not(.active) .adventurer-avatar',
+          )
+          .first();
+        await expect(idleAvatar).toHaveCSS('opacity', '1');
 
+        if (mode === 'world') {
           if (width < 640) {
             await page.locator('.header-bookmark').tap();
           }
@@ -1862,6 +1862,7 @@ for (const width of [1280, 411, 390, 320]) {
               'data-display-mode',
               nextMode,
             );
+            await expect(idleAvatar).toHaveCSS('opacity', '1');
             await expect(legendFor(nextMode)).toBeInViewport({ ratio: 1 });
             await expectLegendStyle(nextMode);
             const switched = await measure();
@@ -1879,7 +1880,6 @@ for (const width of [1280, 411, 390, 320]) {
               expect(switched.height).toBeCloseTo(before.height, 1);
             }
           }
-          await expect(idleAvatar).toHaveCSS('opacity', '0.67');
         }
       });
     }

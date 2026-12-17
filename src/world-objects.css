@@ -224,9 +224,6 @@
   position: relative;
   place-items: center;
 }
-.adventurer-glyph:not(.active) .adventurer-avatar {
-  opacity: 0.67;
-}
 .adventurer-glyph.fallen .adventurer-avatar {
   transform: rotate(-70deg) scale(0.8);
   filter: grayscale(0.75);
