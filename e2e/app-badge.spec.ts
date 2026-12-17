@@ -255,7 +255,7 @@ test.describe('앱 아이콘 배지', () => {
   });
 
   for (const event of ['visibility', 'focus'] as const) {
-    test(`활성화된 적 없는 창은 배지를 쓰지 않고 활성화되면 쓴다 (${event})`, async ({
+    test(`비활성 창은 배지를 쓰지 않고 활성화되면 쓴다 (${event})`, async ({
       page,
     }) => {
       let reply = mixed;
@@ -275,20 +275,20 @@ test.describe('앱 아이콘 배지', () => {
     });
   }
 
-  test('마지막으로 활성화된 창의 월드만 배지를 갱신한다', async ({
-    page,
-    context,
-  }) => {
+  test('활성 창의 월드만 배지를 갱신한다', async ({ page, context }) => {
     let reply = mixed;
     await stubBadge(page);
     await openBadgeWorld(page, [alpha], { [alpha]: () => reply });
     expect(await badgeCalls(page)).toEqual([3]);
 
-    // 다른 창이 활성화되기 전에는 뒤로 간 창도 자신의 집계를 갱신합니다.
+    // 비활성 중에 끝난 갱신은 배지를 쓰지 않습니다.
     await page.evaluate(() => window.setWindowActive(false, 'visibility'));
     reply = single;
     await refresh(page);
-    expect(await badgeCalls(page)).toEqual([3, 1]);
+    await expect(page.locator('.facility-marker[data-recovery]')).toHaveCount(
+      1,
+    );
+    expect(await badgeCalls(page)).toEqual([3]);
 
     const other = await context.newPage();
     const otherErrors: string[] = [];
@@ -298,21 +298,21 @@ test.describe('앱 아이콘 배지', () => {
     await openBadgeWorld(other, [noPlaza], { [noPlaza]: () => otherReply });
     expect(await badgeCalls(other)).toEqual([]);
 
+    // 다른 월드의 창이 활성화되면 그 창만 자신의 집계를 씁니다.
     await other.evaluate(() => window.setWindowActive(true, 'focus'));
     expect(await badgeCalls(other)).toEqual([1]);
-    await other.evaluate(() => window.setWindowActive(false, 'visibility'));
-
-    // 소유권을 넘긴 창은 데이터가 바뀌어도 배지를 덮어쓰지 않습니다.
     reply = mixed;
     await refresh(page);
     await expect(page.locator('.facility-marker[data-recovery]')).toHaveCount(
       3,
     );
-    expect(await badgeCalls(page)).toEqual([3, 1]);
+    expect(await badgeCalls(page)).toEqual([3]);
 
-    // 다시 활성화되면 자신의 집계를 쓰고, 이전 창은 더 쓰지 않습니다.
+    // 다시 활성화된 창은 비활성 중에 바뀐 집계를 곧바로 쓰고, 비활성이 된
+    // 창은 더 쓰지 않습니다.
+    await other.evaluate(() => window.setWindowActive(false, 'visibility'));
     await page.evaluate(() => window.setWindowActive(true, 'visibility'));
-    expect(await badgeCalls(page)).toEqual([3, 1, 3]);
+    expect(await badgeCalls(page)).toEqual([3, 3]);
     otherReply = noPlazaReport;
     await refresh(other);
     await expect(other.locator('.monster-marker[data-recovery]')).toHaveCount(

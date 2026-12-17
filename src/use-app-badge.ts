@@ -2,8 +2,6 @@ import { useEffect, useRef } from 'react';
 import { attentionCount } from './app-badge.ts';
 import type { Snapshot } from './snapshot.ts';
 
-const channelName = 'agentopia.app-badge';
-
 function windowActive() {
   return document.visibilityState === 'visible' && document.hasFocus();
 }
@@ -21,53 +19,35 @@ function writeBadge(count: number) {
 }
 
 // Shows on the app icon how many works of the displayed kingdoms need a
-// person. The window that was active last owns the badge, so a window with
-// another world does not overwrite it from the background.
+// person. Only the active window writes, so a window with another world does
+// not overwrite the badge from the background.
 export function useAppBadge(snapshots: (Snapshot | undefined)[]) {
   // The count is unknown until every displayed kingdom has answered once.
   const count = snapshots.every(Boolean)
     ? attentionCount(snapshots.map((snapshot) => snapshot?.report))
     : undefined;
   const latest = useRef(count);
-  // Without a channel no window can hand the badge over, so only the active
-  // window writes.
-  const owns = useRef<() => boolean>(() => false);
 
   useEffect(() => {
     if (!('setAppBadge' in navigator)) return;
-    const channel =
-      typeof BroadcastChannel === 'undefined'
-        ? undefined
-        : new BroadcastChannel(channelName);
 
-    let owner = false;
-    owns.current = () => (channel ? owner : windowActive());
-
-    function claim() {
-      if (!windowActive()) return;
-      owner = true;
-      channel?.postMessage('claim');
-      if (latest.current !== undefined) writeBadge(latest.current);
+    // A window that becomes active applies the count it kept while inactive.
+    function apply() {
+      if (windowActive() && latest.current !== undefined)
+        writeBadge(latest.current);
     }
 
-    function release() {
-      owner = false;
-    }
-
-    channel?.addEventListener('message', release);
-    window.addEventListener('focus', claim);
-    document.addEventListener('visibilitychange', claim);
-    claim();
+    window.addEventListener('focus', apply);
+    document.addEventListener('visibilitychange', apply);
     return () => {
-      channel?.removeEventListener('message', release);
-      channel?.close();
-      window.removeEventListener('focus', claim);
-      document.removeEventListener('visibilitychange', claim);
+      window.removeEventListener('focus', apply);
+      document.removeEventListener('visibilitychange', apply);
     };
   }, []);
 
   useEffect(() => {
     latest.current = count;
-    if (count !== undefined && owns.current()) writeBadge(count);
+    if (count !== undefined && 'setAppBadge' in navigator && windowActive())
+      writeBadge(count);
   }, [count]);
 }
