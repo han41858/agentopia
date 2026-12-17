@@ -11,26 +11,26 @@ const recoveryLabels: Record<RecoveryBadge['kind'], string> = {
 };
 
 export function recoveryLabel(badge: RecoveryBadge) {
+  if (badge.ciFailed) return 'CI 실패';
   return badge.stageLabel?.trim() || recoveryLabels[badge.kind];
 }
 
-function markerBadge(
-  recovery?: RecoveryBadge,
-  ciQueued = false,
-): RecoveryBadge | undefined {
-  if (ciQueued && !recovery) return { kind: 'pending' };
-  return recovery;
+// The more specific wording that a CI failure badge keeps for details.
+export function recoveryDetail(badge: RecoveryBadge) {
+  if (!badge.ciFailed) return;
+  return (
+    badge.stageLabel?.trim() ||
+    (badge.kind === 'failed' ? undefined : recoveryLabels[badge.kind])
+  );
 }
 
+// Waiting for CI belongs to the PR, so the issue shows only its own state.
 export function issueMarkerBadge(quest: Quest) {
   if (quest.state === 'closed') return;
   const badge = quest.issueRecoveryBadge;
-  return markerBadge(
-    quest.issueCIStatus === 'running' && badge?.kind === 'failed'
-      ? undefined
-      : badge,
-    quest.issueCIStatus === 'waiting',
-  );
+  return quest.issueCIStatus === 'running' && badge?.kind === 'failed'
+    ? undefined
+    : badge;
 }
 
 export function partyLeaderState(pull: PullQuest) {
@@ -40,13 +40,14 @@ export function partyLeaderState(pull: PullQuest) {
   if (pull.ciParticipated || pull.automationParticipated) return 'resting';
 }
 
-export function pullMarkerBadge(pull: PullQuest) {
+export function pullMarkerBadge(pull: PullQuest): RecoveryBadge | undefined {
   const runningCI =
     partyLeaderState(pull) === 'active' && pull.quality === 'ci';
-  return markerBadge(
+  const badge =
     runningCI && pull.recoveryBadge?.kind === 'failed'
       ? undefined
-      : pull.recoveryBadge,
-    pull.stage === 'ci' && pull.ciQueued,
-  );
+      : pull.recoveryBadge;
+  if (!badge && pull.stage === 'ci' && pull.ciQueued)
+    return { kind: 'pending' };
+  return badge;
 }

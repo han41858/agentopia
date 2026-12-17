@@ -162,13 +162,13 @@ export function makeForges(
       const automationActive = currentQuests.some(
         (quest) => quest.issueAutomationRun,
       );
-      const recoveryBadge =
+      // Only a state that names this PR is shown here. The state of a linked
+      // issue stays on the issue.
+      const ownBadge =
         cancelled || pull.merged_at
           ? undefined
-          : (currentQuests.find((quest) => quest.issueRecoveryBadge)
-              ?.issueRecoveryBadge ??
-            relatedWork.find((quest) => quest.recoveryBadge)?.recoveryBadge ??
-            approvalRequired(ci));
+          : (quests.find((quest) => quest.pullRecovery?.number === pull.number)
+              ?.pullRecovery?.badge ?? approvalRequired(ci));
       const workers = new Map<Agent, Adventurer>();
       for (const quest of relatedWork) {
         for (const member of quest.adventurers ?? []) {
@@ -220,6 +220,45 @@ export function makeForges(
           : outcome === 'attention' || outcome === 'failed'
             ? outcome
             : undefined;
+      // A queued or running recovery replaces a confirmed CI failure.
+      const recoveryRun = runs.some((run) => {
+        const number = runIssue(run);
+        if (run.status === 'completed' || number === undefined) return false;
+        if (referencesPull(run, pull)) return true;
+        const target = quests.find((quest) => quest.number === number);
+        const current = target?.currentWorkPull ?? target?.workPull;
+        return (
+          Boolean(issues?.includes(number)) &&
+          (current === undefined || current === pull.number)
+        );
+      });
+      const recovering =
+        recoveryRun ||
+        automationActive ||
+        adventurers.some((member) => member.active) ||
+        [...currentQuests, ...relatedWork].some(
+          (quest) =>
+            quest.workActive ||
+            quest.recoveryBadge?.kind === 'pending' ||
+            quest.recoveryBadge?.kind === 'waiting' ||
+            quest.recoveryBadge?.kind === 'repairing',
+        );
+      const ciFailed =
+        pull.state === 'open' &&
+        outcome === 'failed' &&
+        ci?.conclusion !== 'timed_out' &&
+        !recovering &&
+        ownBadge?.kind !== 'repairing' &&
+        ownBadge?.kind !== 'preview';
+      const recoveryBadge: RecoveryBadge | undefined = ciFailed
+        ? {
+            ...(ownBadge ?? {
+              kind: 'failed',
+              reason: `CI · ${ci?.conclusion ?? ci?.status}`,
+            }),
+            ciFailed: true,
+          }
+        : ownBadge;
       const stage = pull.merged_at
         ? 'complete'
         : cancelled
