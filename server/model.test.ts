@@ -3362,6 +3362,88 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
   };
   assert.deepEqual(badges([pull, sibling], [failed]), [ciFailure, undefined]);
 
+  // A cancelled or timed-out CI of the current HEAD is the PR's own stop,
+  // until a newer run replaces it.
+  const cancelled = { kind: 'stopped', stageLabel: '취소됨' };
+  for (const conclusion of ['cancelled', 'timed_out']) {
+    const interrupted = { ...failed, conclusion };
+    assert.deepEqual(badges([pull], [interrupted]), [cancelled]);
+    assert.deepEqual(
+      badges(
+        [pull],
+        [interrupted, { ...failed, id: 501, conclusion: 'success' }],
+      ),
+      [undefined],
+    );
+    assert.deepEqual(
+      badges(
+        [pull],
+        [
+          interrupted,
+          { ...failed, id: 501, status: 'in_progress', conclusion: null },
+        ],
+      ),
+      [undefined],
+    );
+    assert.deepEqual(
+      badges(
+        [{ ...pull, head: { ...pull.head, sha: mergeSha } }],
+        [interrupted],
+      ),
+      [undefined],
+    );
+  }
+
+  // A run that names only the issue does not hide the failures of several
+  // PRs of that issue. A run that names one PR hides only that failure.
+  const second = {
+    ...sibling,
+    html_url: 'https://github.com/han41858/commit-trail/pull/21',
+  };
+  const secondFailed = {
+    ...failed,
+    id: 510,
+    head_branch: second.head.ref,
+    pull_requests: [{ number: second.number }],
+  };
+  const links = new Map([
+    [pull.number, { issues: [2] }],
+    [second.number, { issues: [2] }],
+  ]);
+  const linkedBadges = (pulls: Pull[], runs: Run[]) => {
+    const quests = makeQuests(
+      commitTrail,
+      [issue(2)],
+      pulls,
+      runs,
+      [],
+      new Map(),
+      [],
+      links,
+    );
+    return makeForges(commitTrail, pulls, runs, links, quests).map(
+      (forge) => pullMarkerBadge(forge)?.ciFailed,
+    );
+  };
+  const queued = run(2, { id: 600, status: 'queued' });
+  assert.deepEqual(
+    linkedBadges([pull, second], [failed, secondFailed, queued]),
+    [true, true],
+  );
+  assert.deepEqual(
+    linkedBadges(
+      [pull, second],
+      [
+        failed,
+        secondFailed,
+        { ...queued, pull_requests: [{ number: second.number }] },
+      ],
+    ),
+    [true, undefined],
+  );
+  // With one open PR, the run of its issue can only work on that PR.
+  assert.deepEqual(linkedBadges([pull], [failed, queued]), [undefined]);
+
   // The specific wording of the stage stays available for details.
   const waiting: RecoveryBadge = {
     kind: 'waiting',

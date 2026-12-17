@@ -94,7 +94,7 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 
 앞의 일곱 단계는 일시정지, 마지막 두 단계는 물음표로 표시합니다. `ai:stop`, 개발 실행의 실패, 완료 단계 실패와 PR 단계로 기록되지 않은 `needs_human`·`failed`는 이슈의 물음표로 표시하고 이슈의 단계 문구보다 우선합니다. 상태 기록의 `pullNumber`와 `head`가 열린 PR의 현재 HEAD와 일치하고 `phase`가 `ci`·`ci_repair`·`review`·`revision`이거나 `reasonCode`가 `pre_review_ci_repair_limit`·`human_review_required`인 `needs_human`·`failed`는 그 PR에만 표시합니다. 이슈의 중단은 PR의 단계 문구를 가리지 않습니다.
 
-열린 PR의 현재 HEAD에서 최신 CI가 실패(`failure`, `startup_failure`, `stale`)로 끝났고, 연결된 이슈의 자동 개발 실행이 대기 중이거나 진행 중이지 않으면 PR 상태에 `ciFailed`를 기록해 ‘CI 실패’로 표시합니다. 이슈에 연결되지 않은 PR도 같습니다. 이때 기존 단계 문구와 사유는 상세에 남습니다.
+열린 PR의 현재 HEAD에서 최신 CI가 실패(`failure`, `startup_failure`, `stale`)로 끝났고, 그 PR을 대상으로 하는 자동 개발 실행이 대기 중이거나 진행 중이지 않으면 PR 상태에 `ciFailed`를 기록해 ‘CI 실패’로 표시합니다. 이슈에 연결되지 않은 PR도 같습니다. 이때 기존 단계 문구와 사유는 상세에 남습니다.
 
 ### 상태 기록의 구분
 
