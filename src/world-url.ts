@@ -48,6 +48,19 @@ export function worldUrl(current: URL, { slugs, mode }: WorldConfiguration) {
   return next;
 }
 
+/** 왕국 목록·순서·표시 모드만 담은 공유 주소. 다른 매개변수와 해시는 뺍니다. */
+export function sharedWorldUrl(
+  current: URL,
+  configuration: WorldConfiguration,
+) {
+  // 경로를 다시 해석하면 '//'로 시작하는 경로가 다른 호스트로 읽히므로 현재
+  // 주소를 복제해 검색 매개변수와 해시만 지웁니다.
+  const base = new URL(current);
+  base.search = '';
+  base.hash = '';
+  return worldUrl(base, configuration);
+}
+
 export function currentWorld() {
   return readWorldConfiguration(new URLSearchParams(location.search));
 }

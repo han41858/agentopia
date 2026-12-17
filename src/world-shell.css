@@ -53,11 +53,17 @@ svg {
 }
 .world {
   --legend-edge: clamp(12px, 3vw, 32px);
+  /* Keep content clear of notches and system bars; zero in a regular tab. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
   min-height: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  padding-bottom: var(--legend-clearance, 0px);
+  padding-inline: var(--safe-left) var(--safe-right);
+  padding-bottom: calc(var(--legend-clearance, 0px) + var(--safe-bottom));
   background-color: #213e2c;
   /* Tile periods differ so the tufts and the colour patches do not repeat together. */
   background-image:
@@ -74,8 +80,8 @@ svg {
 .world-footer {
   position: fixed;
   z-index: 1;
-  right: var(--legend-edge);
-  bottom: var(--legend-edge);
+  right: calc(var(--legend-edge) + var(--safe-right));
+  bottom: calc(var(--legend-edge) + var(--safe-bottom));
   padding: 8px;
   border: 1px solid var(--rim);
   border-radius: 7px;
@@ -88,7 +94,7 @@ svg {
   --header-button-size: 38px;
   --header-usage-space: 16px;
   --crest-size: 42px;
-  --header-top: clamp(8px, 1vw, 12px);
+  --header-top: calc(clamp(8px, 1vw, 12px) + var(--safe-top));
   --header-row-size: max(var(--crest-size), var(--header-button-size));
   /* Reserve only the initial clearance; the two fixed groups have no shared hit area. */
   margin-block-start: var(--header-top);
@@ -103,7 +109,7 @@ svg {
   align-items: center;
 }
 .header-tools {
-  right: var(--legend-edge);
+  right: calc(var(--legend-edge) + var(--safe-right));
   z-index: 11;
 }
 .header-tools,
@@ -114,11 +120,14 @@ svg {
 .world-controls {
   position: relative;
   display: grid;
-  grid-template-areas: 'mode add token refresh';
+  grid-template-areas: 'mode share add token refresh';
   align-items: center;
 }
 .world-controls > .mode-switch {
   grid-area: mode;
+}
+.world-controls > .share-world-button {
+  grid-area: share;
 }
 .world-controls > .add-repository-button {
   grid-area: add;
@@ -138,7 +147,7 @@ svg {
   left: 0;
 }
 .world-heading {
-  left: var(--legend-edge);
+  left: calc(var(--legend-edge) + var(--safe-left));
   z-index: 10;
   gap: 10px;
   height: var(--crest-size);
@@ -175,6 +184,7 @@ svg {
 .connect:hover {
   border-color: var(--gold);
 }
+.share-world-button,
 .add-repository-button,
 .ticket-button,
 .refresh-button,
@@ -183,9 +193,16 @@ svg {
   height: var(--header-button-size);
   padding: 0;
 }
+.share-world-button,
 .add-repository-button,
 .ticket-button {
   justify-content: center;
+}
+.share-world-button[data-result='copied'] {
+  color: #a5e1bc;
+}
+.share-world-button[data-result='failed'] {
+  color: #ffb6ad;
 }
 .ticket-button[data-tone='neutral'] {
   color: #9ca3af;
