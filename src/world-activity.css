@@ -800,7 +800,7 @@
   .header-tools {
     --header-tool-gap: 4px;
     --header-tool-duration: 160ms;
-    right: 0;
+    right: var(--safe-right);
     /* Keep the bookmark first in tab order and at the right edge in both states. */
     flex-direction: row-reverse;
     pointer-events: none;
@@ -815,7 +815,7 @@
     );
     --tools-reveal-right: calc(100% + var(--tools-backdrop-overhang));
     --tools-reveal-edge: var(--tools-reveal-right);
-    grid-template-areas: 'refresh mode add token';
+    grid-template-areas: 'refresh mode share add token';
     isolation: isolate;
     visibility: hidden;
     /* Extend the reveal behind the bookmark without clipping usage below. */
@@ -841,8 +841,8 @@
     pointer-events: none;
   }
   .refresh-usage .github-usage-tooltip {
-    /* Let the tooltip extend under the four tools to the right of refresh. */
-    right: calc(-4 * (var(--header-button-size) + var(--header-tool-gap)));
+    /* Let the tooltip extend under the five tools to the right of refresh. */
+    right: calc(-5 * (var(--header-button-size) + var(--header-tool-gap)));
   }
   .header-bookmark {
     position: relative;

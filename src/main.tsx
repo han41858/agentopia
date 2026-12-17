@@ -65,6 +65,7 @@ import type { RefreshJobs, RefreshUsage } from './use-region-refresh.ts';
 import { useAppBadge } from './use-app-badge.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
+import { ShareWorldButton } from './share-world.tsx';
 import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
@@ -525,6 +526,7 @@ function App() {
             >
               {narrowHeader && refreshButton}
               <ModeSwitch />
+              <ShareWorldButton />
               <button
                 className="connect add-repository-button"
                 aria-label="저장소 관리"
