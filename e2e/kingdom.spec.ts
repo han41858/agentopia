@@ -1883,6 +1883,103 @@ for (const viewport of ['desktop', 'mobile']) {
   });
 }
 
+test.describe('PR 시설 분류', () => {
+  for (const mode of ['world', 'simple'] as const) {
+    for (const width of [1280, 390]) {
+      test(`${mode} ${width}px: 제목 첫 GitMoji로 시설을 정하고 철거 현장을 모든 위치에 표시한다`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        let title = '🔥 지도: 쓰지 않는 경로 제거';
+        await mockGitHub(page);
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            params.get('repo') !== alpha ||
+            ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+              (key) => params.has(key),
+            )
+          ) {
+            await route.fallback();
+            return;
+          }
+          await route.fulfill({
+            json: {
+              ...alphaReport,
+              forges: alphaReport.forges!.map((item) =>
+                item.number === 11 ? { ...item, title, adventurers: [] } : item,
+              ),
+            },
+          });
+        });
+        await seedSettings(page, [alpha], mode);
+        await page.goto('/');
+        await settled(page);
+
+        const kingdom = page.getByRole('region', { name: 'alpha' });
+        const marker = kingdom.locator('[data-road-pr="11"] .facility-marker');
+        const art = marker.locator('.facility-sprite');
+        await expect(art).toHaveAttribute('data-sprite', 'demolitionSite');
+        // 간단 모드는 모든 시설이 같은 기호를 쓰고, 작업 도구로 구분합니다.
+        const source = await art.getAttribute('src');
+        const neighbor = await kingdom
+          .locator('[data-road-pr="12"] .facility-sprite')
+          .getAttribute('src');
+        if (mode === 'world') {
+          expect(source).not.toBe(neighbor);
+          expect(decodeURIComponent(source ?? '')).toContain('철거 현장');
+        } else expect(source).toBe(neighbor);
+        const size = await art.boundingBox();
+        const other = await kingdom
+          .locator('[data-road-pr="12"] .facility-sprite')
+          .boundingBox();
+        expect(size?.width).toBe(other?.width);
+        expect(size?.height).toBe(other?.height);
+
+        await marker.click();
+        const dialog = page.getByRole('dialog');
+        await expect(
+          dialog.getByRole('img', { name: '철거 현장' }),
+        ).toBeVisible();
+        await expect(
+          dialog.locator('[data-sprite="demolitionSite"]'),
+        ).toBeVisible();
+        await dialog.getByRole('button', { name: '닫기' }).click();
+
+        // 담당 캐릭터가 없는 개발 중 시설은 곡괭이 작업 도구를 보입니다.
+        await expect(
+          marker.locator('.facility-tool.lucide-pickaxe'),
+        ).toHaveCount(1);
+
+        // 광장의 PR 목록도 같은 분류를 씁니다.
+        await kingdom.getByRole('button', { name: '개발 광장 · dev' }).click();
+        const row = dialog
+          .locator('.quest-row')
+          .filter({ hasText: 'PR #11' })
+          .first();
+        await expect(row.getByRole('img', { name: '철거 현장' })).toBeVisible();
+        await expect(row.locator('[data-sprite="demolitionSite"]')).toHaveCount(
+          1,
+        );
+        await dialog.getByRole('button', { name: '닫기' }).click();
+
+        // 제목이 바뀌면 새 분류를 따르고, 등록되지 않은 이모지는 기본 공방입니다.
+        title = '🤖 자동화: 실행 제어 정리';
+        await page.reload();
+        await settled(page);
+        await expect(art).toHaveAttribute('data-sprite', 'controlTower');
+        title = '🌱 지도: 분류되지 않는 작업';
+        await page.reload();
+        await settled(page);
+        await expect(art).toHaveAttribute(
+          'data-sprite',
+          'architectureWorkshop',
+        );
+      });
+    }
+  }
+});
+
 test.describe('왕국 테마', () => {
   const fallback = { gold: 'rgb(242, 184, 75)', shade: 'rgb(201, 138, 38)' };
   const heritage = [

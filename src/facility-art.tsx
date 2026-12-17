@@ -8,6 +8,7 @@ import {
   Telescope,
   Hammer,
   KeyRound,
+  Pickaxe,
   Rocket,
   Sprout,
   Target,
@@ -29,6 +30,7 @@ export const facilities = {
   supply: { sprite: 'supplyDepot', name: '보급소', Tool: Package },
   observatory: { sprite: 'observatory', name: '관측소', Tool: Telescope },
   portal: { sprite: 'portal', name: '릴리즈 포탈', Tool: Rocket },
+  demolition: { sprite: 'demolitionSite', name: '철거 현장', Tool: Pickaxe },
 } satisfies Record<
   FacilityKind,
   { sprite: WorldSprite; name: string; Tool: typeof Hammer }

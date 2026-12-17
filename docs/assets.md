@@ -35,20 +35,23 @@
 
 PR 제목 맨 앞의 GitMoji가 시설을 결정합니다.
 
-| 미리보기                                                     | 이름           | 표시 기준                                                    | 원본                                                                        |
-| ------------------------------------------------------------ | -------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| ![대장간](../assets/facilities/forge.svg)                    | 대장간         | ✨ 기능 추가                                                 | [forge.svg](../assets/facilities/forge.svg)                                 |
-| ![성벽 수리 현장](../assets/facilities/wall-repair.svg)      | 성벽 수리 현장 | 🐛 버그 수정                                                 | [wall-repair.svg](../assets/facilities/wall-repair.svg)                     |
-| ![정원](../assets/facilities/garden.svg)                     | 정원           | 💄 UI·스타일                                                 | [garden.svg](../assets/facilities/garden.svg)                               |
-| ![도서관](../assets/facilities/library.svg)                  | 도서관         | 📝 문서                                                      | [library.svg](../assets/facilities/library.svg)                             |
-| ![훈련장](../assets/facilities/training-ground.svg)          | 훈련장         | ✅ 테스트                                                    | [training-ground.svg](../assets/facilities/training-ground.svg)             |
-| ![기계 공방](../assets/facilities/machine-workshop.svg)      | 기계 공방      | ⚡ 성능                                                      | [machine-workshop.svg](../assets/facilities/machine-workshop.svg)           |
-| ![건축 공방](../assets/facilities/architecture-workshop.svg) | 건축 공방      | ♻️ 리팩터링. 미분류 PR의 기본 공방도 같은 그림을 사용합니다. | [architecture-workshop.svg](../assets/facilities/architecture-workshop.svg) |
-| ![경비탑](../assets/facilities/guard-tower.svg)              | 경비탑         | 🔒 보안                                                      | [guard-tower.svg](../assets/facilities/guard-tower.svg)                     |
-| ![릴리즈 포탈](../assets/facilities/portal.svg)              | 릴리즈 포탈    | 🚀 배포                                                      | [portal.svg](../assets/facilities/portal.svg)                               |
-| ![관제탑](../assets/facilities/control-tower.svg)            | 관제탑         | 👷 💚 CI·자동화                                              | [control-tower.svg](../assets/facilities/control-tower.svg)                 |
-| ![보급소](../assets/facilities/supply-depot.svg)             | 보급소         | 🔧 📦 ⬆️ ⬇️ 설정·패키지·의존성                               | [supply-depot.svg](../assets/facilities/supply-depot.svg)                   |
-| ![관측소](../assets/facilities/observatory.svg)              | 관측소         | 📈 🔊 분석·로그                                              | [observatory.svg](../assets/facilities/observatory.svg)                     |
+| 미리보기                                                     | 이름           | 표시 기준                                                                            | 원본                                                                        |
+| ------------------------------------------------------------ | -------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| ![대장간](../assets/facilities/forge.svg)                    | 대장간         | ✨ 기능 추가                                                                         | [forge.svg](../assets/facilities/forge.svg)                                 |
+| ![성벽 수리 현장](../assets/facilities/wall-repair.svg)      | 성벽 수리 현장 | 🐛 버그 수정                                                                         | [wall-repair.svg](../assets/facilities/wall-repair.svg)                     |
+| ![정원](../assets/facilities/garden.svg)                     | 정원           | 💄 🎨 💬 디자인·문구 개선                                                            | [garden.svg](../assets/facilities/garden.svg)                               |
+| ![도서관](../assets/facilities/library.svg)                  | 도서관         | 📝 문서                                                                              | [library.svg](../assets/facilities/library.svg)                             |
+| ![훈련장](../assets/facilities/training-ground.svg)          | 훈련장         | ✅ 🧪 테스트·검증                                                                    | [training-ground.svg](../assets/facilities/training-ground.svg)             |
+| ![기계 공방](../assets/facilities/machine-workshop.svg)      | 기계 공방      | ⚡ 성능                                                                              | [machine-workshop.svg](../assets/facilities/machine-workshop.svg)           |
+| ![건축 공방](../assets/facilities/architecture-workshop.svg) | 건축 공방      | ♻️ 🔀 🧹 🗂️ 리팩터링·통합·구조 정리. 미분류 PR의 기본 공방도 같은 그림을 사용합니다. | [architecture-workshop.svg](../assets/facilities/architecture-workshop.svg) |
+| ![경비탑](../assets/facilities/guard-tower.svg)              | 경비탑         | 🔒 🔐 보안·인증·권한                                                                 | [guard-tower.svg](../assets/facilities/guard-tower.svg)                     |
+| ![릴리즈 포탈](../assets/facilities/portal.svg)              | 릴리즈 포탈    | 🚀 🔖 배포·릴리스                                                                    | [portal.svg](../assets/facilities/portal.svg)                               |
+| ![관제탑](../assets/facilities/control-tower.svg)            | 관제탑         | 👷 💚 🤖 🚦 CI·AI 자동화·실행 제어                                                   | [control-tower.svg](../assets/facilities/control-tower.svg)                 |
+| ![보급소](../assets/facilities/supply-depot.svg)             | 보급소         | 🔧 📦 ⬆️ ⬇️ 🏷️ 🍱 🗃️ 설정·의존성·에셋·데이터                                         | [supply-depot.svg](../assets/facilities/supply-depot.svg)                   |
+| ![관측소](../assets/facilities/observatory.svg)              | 관측소         | 📈 🔊 📊 분석·로그·계측                                                              | [observatory.svg](../assets/facilities/observatory.svg)                     |
+| ![철거 현장](../assets/facilities/demolition-site.svg)       | 철거 현장      | 🔥 코드·기능 제거                                                                    | [demolition-site.svg](../assets/facilities/demolition-site.svg)             |
+
+등록되지 않은 이모지로 시작하거나 이모지가 없는 제목은 기본 공방으로 표시합니다. 철거 현장은 계단식으로 해체한 벽, 가지런히 쌓은 돌과 곡괭이로 의도한 철거를 나타내며, 성벽 수리 현장이나 왕궁의 균열과 구분되도록 불·연기·경고색을 쓰지 않습니다. 간단 모드에서는 모든 시설이 같은 사각형 기호를 쓰고, 철거 현장의 작업 도구는 곡괭이입니다.
 
 그림과 화면의 대응 관계는 [SVG 등록 목록](../src/world-art.tsx), PR 제목 분류 규칙은 [시설 분류 코드](../src/facility-kind.ts)에서 확인할 수 있습니다.
 
