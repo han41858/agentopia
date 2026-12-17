@@ -68,6 +68,7 @@ import { ShareWorldButton } from './share-world.tsx';
 import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
+import { AppUpdate } from './app-update.tsx';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -624,6 +625,7 @@ function App() {
             {showLegend ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>
         </footer>
+        <AppUpdate />
       </main>
       <ErrorBoundary
         resetKey={[
