@@ -56,40 +56,63 @@ test.describe('예외 상태', () => {
     await expect(healthy.locator('.monster-marker')).toHaveCount(4);
   });
 
-  test('왕궁과 기본 브랜치가 같아도 개발 광장에서 PR 목록을 연다', async ({
-    page,
-  }) => {
-    await openWorld(page, [noPlaza]);
-    const kingdom = page.getByRole('region', { name: 'noplaza' });
-    await expect(kingdom.locator('.branch-bridge')).toBeVisible();
-    await expect(kingdom.locator('[data-road-node="main"]')).toHaveCount(0);
-    await expect(kingdom.locator('[data-road-key="perf/cache"]')).toHaveCount(
-      1,
-    );
-    await expect(kingdom.locator('[data-road-key="pr-21"]')).toHaveCount(1);
-    await expect(kingdom.locator('.facility-marker')).toHaveText(['PR #21']);
+  for (const mode of ['world', 'simple'] as const) {
+    for (const width of [390, 1280]) {
+      test(`왕궁과 기본 브랜치가 같아도 광장에서 단일 도로와 PR 목록을 연결한다 (${mode}, ${width}px)`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await openWorld(page, [noPlaza], mode);
+        const kingdom = page.getByRole('region', { name: 'noplaza' });
+        const bridge = kingdom.locator('.branch-bridge');
+        if (mode === 'world') await expect(bridge).toBeVisible();
+        else await expect(bridge).toHaveCount(0);
+        await expect(kingdom.locator('[data-road-node="main"]')).toHaveCount(0);
+        await expect(kingdom.locator('[data-road-key]')).toHaveCount(2);
+        await expect(kingdom.locator('[data-road-key="pr-21"]')).toHaveCount(1);
+        await expect(kingdom.locator('.facility-marker')).toHaveText([
+          'PR #21',
+        ]);
 
-    await kingdom.getByRole('button', { name: '개발 광장' }).click();
-    const dialog = page.getByRole('dialog', { name: '개발 광장' });
-    await expect(dialog.locator('.quest-row small')).toHaveText(['PR #21']);
-    await expect(dialog.getByText('장비 검수 중')).toBeVisible();
-    await expect(
-      dialog.getByRole('region', { name: '작업 이력', exact: true }),
-    ).toHaveCount(0);
-  });
+        await expect
+          .poll(() =>
+            kingdom.evaluate((node) => {
+              const path = node.querySelector<SVGPathElement>(
+                '[data-road-key="perf/cache"]',
+              )!;
+              const plaza = node
+                .querySelector('[data-road-role="plaza"] img')!
+                .getBoundingClientRect();
+              const junction = node
+                .querySelector(
+                  '[data-road-node="perf/cache"] .branch-junction',
+                )!
+                .getBoundingClientRect();
+              const matrix = path.getScreenCTM()!;
+              const start = path.getPointAtLength(0).matrixTransform(matrix);
+              const end = path
+                .getPointAtLength(path.getTotalLength())
+                .matrixTransform(matrix);
+              return Math.max(
+                Math.abs(start.x - plaza.left - plaza.width / 2),
+                Math.abs(start.y - plaza.top - plaza.height / 2),
+                Math.abs(end.x - junction.left - junction.width / 2),
+                Math.abs(end.y - junction.top),
+              );
+            }),
+          )
+          .toBeLessThan(1);
 
-  test('간단 모드의 기본 브랜치 광장은 해자 없이 작업 목록을 연다', async ({
-    page,
-  }) => {
-    await openWorld(page, [noPlaza], 'simple');
-    const kingdom = page.getByRole('region', { name: 'noplaza' });
-    await expect(kingdom.locator('.branch-bridge')).toHaveCount(0);
-    await expect(kingdom.locator('[data-road-node="main"]')).toHaveCount(0);
-    await kingdom.getByRole('button', { name: '개발 광장' }).click();
-    await expect(page.getByRole('dialog', { name: '개발 광장' })).toContainText(
-      'PR #21',
-    );
-  });
+        await kingdom.getByRole('button', { name: '개발 광장' }).click();
+        const dialog = page.getByRole('dialog', { name: '개발 광장' });
+        await expect(dialog.locator('.quest-row small')).toHaveText(['PR #21']);
+        await expect(dialog.getByText('장비 검수 중')).toBeVisible();
+        await expect(
+          dialog.getByRole('region', { name: '작업 이력', exact: true }),
+        ).toHaveCount(0);
+      });
+    }
+  }
 
   test('활동이 없는 저장소는 왕궁과 개발 광장을 그리고 배포 기록이 없다고 알린다', async ({
     page,
@@ -104,6 +127,7 @@ test.describe('예외 상태', () => {
       kingdom.getByRole('button', { name: '개발 광장' }),
     ).toBeVisible();
     await expect(kingdom.locator('[data-road-node]')).toHaveCount(0);
+    await expect(kingdom.locator('[data-road-key]')).toHaveCount(0);
     await expect(
       kingdom.getByRole('button', { name: '작업 목록' }),
     ).toHaveCount(0);
