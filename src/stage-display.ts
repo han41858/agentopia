@@ -37,10 +37,8 @@ export type RecoveryGlyphKind =
 
 // The picture of a badge follows the recorded state, not its wording alone.
 // stageLabel is one of the fixed stage names that the server records.
-// manualStop is true when the issue carries the ai:stop label.
 export function recoveryGlyph(
   badge: RecoveryBadge,
-  manualStop = false,
 ): RecoveryGlyphKind | undefined {
   if (badge.kind === 'repairing') return;
   if (badge.kind === 'unverified') return 'unverified';
@@ -48,7 +46,8 @@ export function recoveryGlyph(
   // A confirmed CI failure without a recovery comes before its stage.
   if (badge.ciFailed) return 'ci-failed';
   if (badge.kind === 'failed') return 'intervention';
-  if (badge.kind === 'stopped') return manualStop ? 'pause' : 'intervention';
+  if (badge.kind === 'stopped')
+    return badge.stopRequested ? 'pause' : 'intervention';
   if (badge.kind === 'pending') return 'wait';
   const stage = badge.stageLabel?.trim();
   if (stage === '머지 대기') return 'merge';

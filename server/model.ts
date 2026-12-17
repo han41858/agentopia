@@ -124,6 +124,9 @@ export type RecoveryBadge = {
   // The current HEAD of the PR has a confirmed CI failure and no recovery is
   // under way. kind and stageLabel keep the more specific wording.
   ciFailed?: true;
+  // The stop was asked for: the ai:stop label, or a record whose reason code
+  // is stop_requested.
+  stopRequested?: true;
 };
 
 export type SubIssue = {
@@ -329,7 +332,10 @@ function confirmedIntervention(
   failureReason?: string,
 ): RecoveryBadge | undefined {
   const reason = typeof state?.reason === 'string' ? state.reason : undefined;
-  if (state?.status === 'needs_human') return { kind: 'stopped', reason };
+  if (state?.status === 'needs_human')
+    return state.reasonCode === 'stop_requested'
+      ? { kind: 'stopped', reason, stopRequested: true }
+      : { kind: 'stopped', reason };
   if (state?.status === 'failed' || developmentFailed)
     return {
       kind: 'failed',
@@ -736,7 +742,7 @@ export function makeQuests(
       issue.state !== 'open'
         ? undefined
         : manuallyStopped
-          ? { kind: 'stopped' as const, reason }
+          ? { kind: 'stopped' as const, reason, stopRequested: true as const }
           : completing
             ? undefined
             : completionFailed

@@ -1292,12 +1292,11 @@ for (const viewport of ['desktop', 'mobile']) {
           stage: 'attention',
           adventurers: [codex, claude],
           issueLeader: 'resting',
-          evidence: {
-            title: 'Issue 라벨',
-            url: `https://github.com/${alpha}/issues/3`,
-            status: 'ai:stop',
+          issueRecoveryBadge: {
+            kind: 'stopped',
+            reason: '중단 요청',
+            stopRequested: true,
           },
-          issueRecoveryBadge: { kind: 'stopped', reason: '중단 요청' },
         },
         4: {
           stage: 'attention',

@@ -141,13 +141,11 @@ const recoveryIcons: Record<RecoveryGlyphKind, typeof Pause> = {
 function RecoveryGlyph({
   badge,
   className,
-  manualStop,
 }: {
   badge: RecoveryBadge;
   className: string;
-  manualStop?: boolean;
 }) {
-  const glyphKind = recoveryGlyph(badge, manualStop);
+  const glyphKind = recoveryGlyph(badge);
   const Icon = glyphKind && recoveryIcons[glyphKind];
   return (
     Icon && (
@@ -204,11 +202,7 @@ export function MonsterMarker({
   const stage = runningCI && quest.stage === 'failed' ? 'ci' : quest.stage;
   const badge = issueMarkerBadge(quest);
   const badgeGlyph = badge && (
-    <RecoveryGlyph
-      badge={badge}
-      className="monster-recovery"
-      manualStop={quest.evidence?.status === 'ai:stop'}
-    />
+    <RecoveryGlyph badge={badge} className="monster-recovery" />
   );
   const runningAutomation =
     quest.issueLeader === 'active' ? quest.issueAutomationRun : undefined;

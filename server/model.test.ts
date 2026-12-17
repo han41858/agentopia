@@ -3130,7 +3130,9 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
           }),
         ],
       ).quest.issueRecoveryBadge,
-      stopped,
+      reasonCode === 'stop_requested'
+        ? { ...stopped, stopRequested: true }
+        : stopped,
       reasonCode,
     );
   // A stop in another phase, or a manual stop, stays.
@@ -3506,22 +3508,59 @@ test('badge pictures follow the recorded state', () => {
   ];
   for (const [badge, glyph] of cases)
     assert.equal(recoveryGlyph(badge), glyph, JSON.stringify(badge));
-  // Only the ai:stop label turns a stop into a pause.
-  assert.equal(recoveryGlyph({ kind: 'stopped' }, true), 'pause');
-  assert.equal(recoveryGlyph({ kind: 'waiting' }, true), 'retry');
-
-  // The server marks the ai:stop label on the evidence of the issue.
-  const [stopped] = makeQuests(
-    commitTrail,
-    [{ ...issue(2), labels: [{ name: 'ai:stop' }] }],
-    [],
-    [],
-    [],
-    new Map(),
-    [],
+  // Only a stop that was asked for is a pause.
+  const glyphOf = (
+    labels: { name: string }[],
+    comments: Comment[],
+    pulls: Pull[] = [],
+  ) => {
+    const quests = makeQuests(
+      commitTrail,
+      [{ ...issue(2), labels }],
+      pulls,
+      [run(2, { status: 'completed', conclusion: 'success' })],
+      comments,
+      new Map(),
+      [],
+    );
+    const badge =
+      quests[0].issueRecoveryBadge ??
+      makeForges(commitTrail, pulls, [], new Map(), quests)[0]?.recoveryBadge;
+    return badge && recoveryGlyph(badge);
+  };
+  assert.equal(glyphOf([{ name: 'ai:stop' }], []), 'pause');
+  // The record alone, without the label, keeps the requested stop.
+  assert.equal(
+    glyphOf([], [comment(2, 'needs_human', { reasonCode: 'stop_requested' })]),
+    'pause',
   );
-  assert.equal(stopped.evidence?.status, 'ai:stop');
-  assert.equal(stopped.issueRecoveryBadge?.kind, 'stopped');
+  assert.equal(
+    glyphOf(
+      [],
+      [comment(2, 'needs_human', { reasonCode: 'unconfirmed_operation' })],
+    ),
+    'intervention',
+  );
+  // The same holds for a stop that the record places on the PR.
+  for (const [reasonCode, glyph] of [
+    ['stop_requested', 'pause'],
+    ['unconfirmed_operation', 'intervention'],
+  ] as const)
+    assert.equal(
+      glyphOf(
+        [],
+        [
+          comment(2, 'needs_human', {
+            pullNumber: pull.number,
+            phase: 'review',
+            reasonCode,
+          }),
+        ],
+        [pull],
+      ),
+      glyph,
+      reasonCode,
+    );
 });
 
 test('report snapshots reuse identity only when display data and pulses are unchanged', () => {
