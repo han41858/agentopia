@@ -321,10 +321,17 @@ test.describe('왕국 기본 표시', () => {
         adventurers: [{ ...developers, active: 'develop' }],
       };
       const initialViewport = page.viewportSize();
+      const initialForge = forge;
       const runningGlyph = marker.locator('.marker-running');
       for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         quest = unassigned;
+        forge = {
+          ...initialForge,
+          stage: 'ci',
+          quality: 'ci',
+          ciParticipated: true,
+        };
         await page.reload();
         await expect(page.locator('[data-display-mode]')).toHaveAttribute(
           'data-display-mode',
@@ -333,6 +340,8 @@ test.describe('왕국 기본 표시', () => {
         await expect(marker).toHaveAccessibleName(/GitHub · 자동화 실행 중/);
         await expect(marker).not.toHaveAccessibleName(/CI 실행 중/);
         await expect(activeLeader).toBeVisible();
+        await expect(activeLeader).toHaveCSS('opacity', '1');
+        await expect(facilityActiveLeader).toHaveCSS('opacity', '1');
         await expect(moving).toHaveCount(0);
 
         await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -360,16 +369,26 @@ test.describe('왕국 기본 표시', () => {
         await dialog.getByRole('button', { name: '닫기' }).click();
 
         quest = assigned;
+        forge = { ...initialForge, automationParticipated: true };
         await page.reload();
         await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
         await expect(marker).not.toHaveAccessibleName(/자동화 실행 중/);
         await expect(activeLeader).toHaveCount(0);
         await expect(leader).toBeVisible();
+        for (const idleLeader of [leader, facilityIdleLeader]) {
+          await expect(idleLeader).toHaveCSS('opacity', '1');
+          await expect(idleLeader).toHaveCSS('filter', 'none');
+        }
+        await expect(facility.locator('.adventurer-avatar')).toHaveCSS(
+          'opacity',
+          '1',
+        );
         await expect(runningGlyph).toBeVisible();
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         await expect(runningGlyph).toBeHidden();
       }
       if (initialViewport) await page.setViewportSize(initialViewport);
+      forge = initialForge;
       quest = { ...assigned, workActive: undefined };
       await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
       await expect(moving).toHaveCount(1);
@@ -1648,7 +1667,7 @@ for (const viewport of ['desktop', 'mobile']) {
               return {
                 ...pull,
                 stage: 'failed',
-                adventurers,
+                adventurers: [{ ...adventurers[0]!, fallen: true }],
                 recoveryBadge: { kind: 'failed' },
               };
             return pull;
@@ -1668,6 +1687,14 @@ for (const viewport of ['desktop', 'mobile']) {
         'data-display-mode',
         mode,
       );
+      for (const name of ['이슈 #4', 'PR #13']) {
+        const fallenAvatar = kingdom
+          .getByRole('button', { name: new RegExp(`^${name} · `) })
+          .locator('.adventurer-glyph.fallen .adventurer-avatar');
+        await expect(fallenAvatar).toHaveCSS('opacity', '1');
+        await expect(fallenAvatar).toHaveCSS('filter', 'grayscale(0.75)');
+        await expect(fallenAvatar).not.toHaveCSS('transform', 'none');
+      }
       const badgeBackgrounds = {
         wait: 'rgb(58, 63, 71)',
         retry: 'rgb(70, 55, 30)',
@@ -1831,6 +1858,10 @@ for (const viewport of ['desktop', 'mobile']) {
         const issue = kingdom.locator('[data-road-issue="1"]');
         for (const marker of [issue, pull]) {
           await expect(marker).toHaveAttribute('data-recovery', kind);
+          await expect(marker.locator('.adventurer-avatar')).toHaveCSS(
+            'opacity',
+            '1',
+          );
           await expect(
             marker.locator('.monster-recovery, .facility-recovery'),
           ).toHaveCount(kind === 'waiting' ? 1 : 0);

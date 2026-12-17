@@ -1279,15 +1279,16 @@ for (const [developer, reviewer] of [
       await page.getByRole('button', { name: '새로 고침' }).click();
       const party = marker.locator('.adventurer-party > .adventurer');
       await expect(party).toHaveCount(3);
-      await expect(party.nth(0).locator('.resting-party-leader')).toHaveCount(
-        1,
-      );
+      const leader = party.nth(0).locator('.resting-party-leader');
+      await expect(leader).toHaveCount(1);
+      await expect(leader).toHaveCSS('opacity', '1');
+      await expect(leader).toHaveCSS('filter', 'none');
       await expect(party.nth(1).locator(`.${developer}`)).toHaveCount(1);
       await expect(party.nth(2).locator(`.${reviewer}`)).toHaveCount(1);
-      await expect(party.nth(1).locator('.adventurer-avatar')).toHaveCSS(
-        'animation-name',
-        'none',
-      );
+      const developerAvatar = party.nth(1).locator('.adventurer-avatar');
+      await expect(developerAvatar).toHaveCSS('opacity', '1');
+      await expect(developerAvatar).toHaveCSS('animation-name', 'none');
+      await expect(avatar).toHaveCSS('opacity', '1');
       await expect(avatar).toHaveCSS(
         'animation-name',
         reviewing ? 'review-nod' : 'none',
