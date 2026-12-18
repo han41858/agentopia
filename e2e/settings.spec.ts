@@ -30,6 +30,16 @@ test.describe('저장소 설정', () => {
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
+    // 직접 입력은 편집 목록에 추가 예정으로 들어가고, 저장할 때 반영합니다.
+    const editing = dialog.getByRole('list', { name: '월드맵 왕국' });
+    const names = editing.locator('.repository-edit-name');
+    await expect(names).toHaveText([alpha, added]);
+    await expect(dialog.getByLabel('GitHub 계정 또는 저장소')).toHaveValue('');
+    await expect(dialog.getByRole('status')).toHaveText('추가 1개 · 제거 0개');
+    await expect(page.getByRole('region', { name: 'added' })).toHaveCount(0);
+    expect(savedRepositories(page)).toEqual([alpha]);
+    await dialog.getByRole('button', { name: '저장', exact: true }).click();
+
     await expect(dialog).toBeHidden();
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
     expect(github.count('repository', added)).toBe(1);
@@ -275,17 +285,24 @@ test.describe('저장소 설정', () => {
     await input.fill(added);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
-    // 직접 입력은 바로 추가하고, 저장을 기다리는 체크 변경은 그대로 둡니다.
-    await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
+    // 직접 입력도 체크 변경과 같은 초안에 들어가고, 저장 전에는 지도가 그대로입니다.
     await expect(dialog).toBeVisible();
-    await expect(summary).toHaveText('추가 0개 · 제거 1개');
-    expect(savedRepositories(page)).toEqual([alpha, noPlaza, added]);
+    await expect(summary).toHaveText('추가 1개 · 제거 1개');
+    await expect(
+      dialog
+        .getByRole('list', { name: '월드맵 왕국' })
+        .locator('.repository-edit-name'),
+    ).toHaveText([alpha, added]);
+    await expect(page.getByRole('region', { name: 'added' })).toHaveCount(0);
+    expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
     await save.click();
     await expect(dialog).toBeHidden();
     await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
   });
 
-  test('이미 있는 저장소를 입력하면 그 왕궁 창을 연다', async ({ page }) => {
+  test('이미 편집 목록에 있는 저장소를 입력하면 요청 없이 안내한다', async ({
+    page,
+  }) => {
     const github = await openWorld(page);
     await page.getByRole('button', { name: '저장소 관리' }).click();
     const dialog = page.getByRole('dialog', { name: '저장소 관리' });
@@ -294,9 +311,40 @@ test.describe('저장소 설정', () => {
       .fill(`https://github.com/${alpha}`);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
-    await expect(page.getByRole('dialog', { name: alpha })).toBeVisible();
-    await expect(page.getByRole('region')).toHaveCount(2); // 지도 영역 + 왕국 1개
+    await expect(dialog.getByRole('alert')).toHaveText(
+      `${alpha} · 이미 편집 목록에 있는 저장소입니다.`,
+    );
+    await expect(dialog.getByRole('status')).toHaveText('변경 없음');
     expect(github.count('repository')).toBe(0);
+  });
+
+  test('편집 목록에서 제거하면 체크 상태와 맞고 취소하면 버린다', async ({
+    page,
+  }) => {
+    await openWorld(page, [alpha, noPlaza]);
+    const { dialog, options, summary } = await openAccountList(page);
+    const editing = dialog.getByRole('list', { name: '월드맵 왕국' });
+    const names = editing.locator('.repository-edit-name');
+    await expect(names).toHaveText([alpha, noPlaza]);
+
+    // 추가 예정은 월드맵 순서 뒤에 고른 순서로 붙습니다.
+    await options.getByLabel(added).check();
+    await expect(names).toHaveText([alpha, noPlaza, added]);
+    await editing.getByRole('button', { name: `${noPlaza} 제거` }).click();
+    await editing.getByRole('button', { name: `${added} 제거` }).click();
+    await expect(names).toHaveText([alpha]);
+    await expect(options.getByLabel(noPlaza)).not.toBeChecked();
+    await expect(options.getByLabel(added)).not.toBeChecked();
+    await expect(summary).toHaveText('추가 0개 · 제거 1개');
+    await options.getByLabel(noPlaza).check();
+    await expect(names).toHaveText([alpha, noPlaza]);
+    await expect(summary).toHaveText('변경 없음');
+
+    await editing.getByRole('button', { name: `${alpha} 제거` }).click();
+    await dialog.getByRole('button', { name: '닫기' }).click();
+    await expect(dialog).toBeHidden();
+    expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
+    await expect(page.getByRole('region', { name: 'alpha' })).toBeVisible();
   });
 
   test('잘못된 입력은 요청 없이 안내한다', async ({ page }) => {
@@ -685,6 +733,7 @@ test.describe('GitHub 토큰', () => {
       const add = page.getByRole('dialog', { name: '저장소 관리' });
       await add.getByLabel('GitHub 계정 또는 저장소').fill(added);
       await add.getByRole('button', { name: '추가', exact: true }).click();
+      await add.getByRole('button', { name: '저장', exact: true }).click();
       await expect(add).toBeHidden();
       const privateKingdom = page.getByRole('region', { name: 'added' });
       const palace = privateKingdom.getByTitle('왕궁 · main');
@@ -925,8 +974,18 @@ test.describe('모바일 팝업의 모의 키보드', () => {
       const input = dialog.getByLabel(scenario.label);
       const close = dialog.getByRole('button', { name: '닫기' });
       const heading = dialog.getByRole('heading', { name: scenario.title });
-      const original = await dialog.boundingBox();
+      // 연 직후 높이가 몇 px 달라질 수 있어, 배치가 멈춘 뒤의 위치를 기준으로 삼습니다.
+      let original = await dialog.boundingBox();
+      await expect
+        .poll(async () => {
+          const previous = original;
+          await page.waitForTimeout(200);
+          original = await dialog.boundingBox();
+          return JSON.stringify(original) === JSON.stringify(previous);
+        })
+        .toBe(true);
       if (!original) throw new Error('팝업의 최초 위치를 확인할 수 없습니다.');
+      const settledBox = original;
       await input.tap();
       await expect(input).toBeFocused();
 
@@ -955,7 +1014,7 @@ test.describe('모바일 팝업의 모의 키보드', () => {
           if (!restored) return Infinity;
           return Math.max(
             ...(['x', 'y', 'width', 'height'] as const).map((key) =>
-              Math.abs(restored[key] - original[key]),
+              Math.abs(restored[key] - settledBox[key]),
             ),
           );
         })
@@ -1082,6 +1141,13 @@ test.describe('모바일 팝업의 모의 키보드', () => {
         await tapWithoutAutoScroll(page, close);
         await expect(dialog).toBeHidden();
       } else if (scenario.action === '추가') {
+        // 직접 입력은 초안에 들어가고, 저장해야 지도에 반영됩니다.
+        const save = dialog.getByRole('button', { name: '저장', exact: true });
+        await expect(save).toBeEnabled();
+        expect(savedRepositories(page)).toEqual([alpha]);
+        await mockKeyboardViewport(page, null);
+        await save.scrollIntoViewIfNeeded();
+        await tapWithoutAutoScroll(page, save);
         await expect(dialog).toBeHidden();
         await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
       } else {
@@ -1710,6 +1776,7 @@ test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에�
   const add = page.getByRole('dialog', { name: '저장소 관리' });
   await add.getByLabel('GitHub 계정 또는 저장소').fill(added);
   await add.getByRole('button', { name: '추가', exact: true }).click();
+  await add.getByRole('button', { name: '저장', exact: true }).click();
   await expect
     .poll(() => savedRepositories(page))
     .toEqual([noPlaza, alpha, empty, added]);

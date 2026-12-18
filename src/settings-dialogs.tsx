@@ -12,6 +12,8 @@ import {
 import { request } from './request.ts';
 import { Dialog } from './dialog.tsx';
 import { KingdomOrderPanel } from './kingdom-order-dialog.tsx';
+import { kingdomTheme } from './map-markers.tsx';
+import { WorldArt } from './world-art.tsx';
 
 export function TokenDialog({
   token,
@@ -85,7 +87,6 @@ type RepositoryPanelProps = {
   token: string;
   regions: Region[];
   save: (added: Repository[], removed: string[]) => void;
-  select: (region: Region) => void;
   close: () => void;
 };
 
@@ -209,7 +210,6 @@ function RepositoryPanel({
   token,
   regions,
   save,
-  select,
   close,
   setPanelStatus,
 }: RepositoryPanelProps & {
@@ -283,6 +283,13 @@ function RepositoryPanel({
     ),
   );
   const changed = additions.length + removals.length > 0;
+  // The draft as 저장 would apply it: the map order, then the additions.
+  const editing = [
+    ...regions
+      .map(({ slug }) => slug)
+      .filter((slug) => changes.get(slug) !== false),
+    ...additions.map(([slug]) => slug),
+  ];
   useLayoutEffect(() => {
     setPanelStatus({ dirty: changed, busy: pending });
   }, [changed, pending, setPanelStatus]);
@@ -340,35 +347,21 @@ function RepositoryPanel({
       setError('owner, owner/repo 또는 GitHub 저장소 주소를 입력하세요.');
       return;
     }
-    const match = regions.find((region) => region.slug === slug);
-    if (match) {
-      // Opening the palace would discard the unsaved checkbox changes.
-      if (changed) {
-        setError(`${slug} · 이미 월드맵에 있는 저장소입니다.`);
-        return;
-      }
-      select(match);
-      close();
-      return;
-    }
     void run(async (signal) => {
-      const repo = await verify(slug, signal);
+      // A kingdom on the map needs no access check to return to the list.
+      const known = regions.find((region) => region.slug === slug)?.slug;
+      const repo = known ? undefined : await verify(slug, signal);
       if (signal.aborted) return;
-      const duplicate = regions.find((region) => region.slug === repo.slug);
-      if (duplicate && !changed) {
-        select(duplicate);
-        close();
+      const target = repo?.slug ?? slug;
+      if (changes.get(target) ?? existing.has(target)) {
+        setError(`${target} · 이미 편집 목록에 있는 저장소입니다.`);
         return;
       }
-      if (duplicate) {
-        setError(`${repo.slug} · 이미 월드맵에 있는 저장소입니다.`);
-        return;
-      }
-      latestSave.current([repo], []);
+      // The input joins the same draft as the lists; 저장 applies it.
+      if (repo) checked.current.set(target, repo);
+      toggle(target, true);
       setHistory(readHistory());
-      // Keep the dialog open while checkbox changes still wait for 저장.
-      if (changed) setValue('');
-      else close();
+      setValue('');
     });
   }
 
@@ -381,6 +374,8 @@ function RepositoryPanel({
     });
   }
 
+  const checked = useRef(new Map<string, Repository>());
+
   function saveChanges() {
     void run(async (signal) => {
       const verified = new Map<string, Repository>();
@@ -389,7 +384,9 @@ function RepositoryPanel({
       for (const [slug] of additions) {
         if (signal.aborted) return;
         try {
-          const repo = await verify(slug, signal);
+          // A direct input was checked when it joined the draft.
+          const repo =
+            checked.current.get(slug) ?? (await verify(slug, signal));
           if (!existing.has(repo.slug)) verified.set(repo.slug, repo);
         } catch (cause) {
           if (signal.aborted) return;
@@ -480,6 +477,51 @@ function RepositoryPanel({
           <p className="fetch-error repository-error" role="alert">
             {error}
           </p>
+        )}
+        {(editing.length > 0 || changed) && (
+          <>
+            <div className="repository-history-heading">
+              <span id="repository-edit-title">월드맵 왕국</span>
+            </div>
+            {editing.length > 0 ? (
+              <ul
+                className="repository-edit-list"
+                aria-labelledby="repository-edit-title"
+              >
+                {editing.map((slug) => (
+                  <li
+                    key={slug}
+                    data-change={existing.has(slug) ? undefined : 'add'}
+                  >
+                    <span
+                      className="repository-edit-glyph"
+                      style={kingdomTheme(slug)}
+                      aria-hidden="true"
+                    >
+                      <WorldArt sprite="palace" size={22} />
+                    </span>
+                    <span className="repository-edit-name" title={slug}>
+                      {slug}
+                    </span>
+                    <button
+                      className="repository-history-forget"
+                      type="button"
+                      aria-label={`${slug} 제거`}
+                      title="목록에서 제거"
+                      disabled={pending}
+                      onClick={() => toggle(slug, false)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="repository-edit-empty">
+                저장하면 월드맵이 비게 됩니다.
+              </p>
+            )}
+          </>
         )}
         {recent.length > 0 && (
           <>
