@@ -196,6 +196,10 @@
   color: #f4dbff;
   background: #553563;
 }
+:is(.monster-recovery, .facility-recovery)[data-glyph='limit'] {
+  color: #f0a45c;
+  background: #4a2f17;
+}
 :is(.monster-recovery, .facility-recovery)[data-glyph='unverified'] {
   color: #e1e9f4;
   background: #3d4656;

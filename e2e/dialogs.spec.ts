@@ -2343,7 +2343,7 @@ test('프리뷰 승인 대기는 이슈와 PR에 돋보기와 프리뷰 링크�
 
   for (const [marker, label] of [
     [/^이슈 #1 /, '프리뷰 승인 대기'],
-    [/PR #11/, '프리뷰 확인 필요'],
+    [/PR #11/, '프리뷰 승인 대기'],
   ] as const) {
     const button = page.getByRole('button', { name: marker }).first();
     const badge = button.locator('svg[data-status="preview"]');

@@ -1101,11 +1101,11 @@ for (const viewport of ['desktop', 'mobile']) {
         }),
       ).toBeVisible();
       const previewPR = page.getByRole('button', { name: /^PR #12 · / });
-      await expect(previewPR).toHaveAccessibleName(/프리뷰 확인 필요/);
+      await expect(previewPR).toHaveAccessibleName(/프리뷰 승인 대기/);
       await expect(previewPR.locator('[data-glyph="preview"]')).toBeVisible();
       for (const [number, kind, label, icon] of [
         [1, 'waiting', '순서 대기', /clock/],
-        [2, 'preview', '프리뷰 확인 필요', /search/],
+        [2, 'preview', '프리뷰 승인 대기', /search/],
         [3, 'unverified', '확인 중', /circle-dashed/],
         [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
       ] as const) {
@@ -1320,7 +1320,15 @@ for (const viewport of ['desktop', 'mobile']) {
         4: {
           stage: 'attention',
           adventurers: [codex],
-          issueRecoveryBadge: { kind: 'stopped', reason: '요구사항 확인' },
+          // A stop with a confirmed limit, and one that awaits a judgment.
+          issueRecoveryBadge: second
+            ? {
+                kind: 'stopped',
+                stageLabel: '모델 요청 크기 상한 도달',
+                reason: '요청 크기 초과',
+                limited: true,
+              }
+            : { kind: 'stopped', reason: '요구사항 확인' },
         },
       };
       const pulls: Record<number, Partial<PullQuest>> = second
@@ -1392,6 +1400,7 @@ for (const viewport of ['desktop', 'mobile']) {
       yellow: 'rgb(70, 55, 30)',
       sky: 'rgb(37, 73, 87)',
       purple: 'rgb(85, 53, 99)',
+      orange: 'rgb(74, 47, 23)',
       red: 'rgb(106, 42, 38)',
       slate: 'rgb(61, 70, 86)',
     };
@@ -1516,12 +1525,21 @@ for (const viewport of ['desktop', 'mobile']) {
       );
       await check([
         [
+          '4',
+          'monster',
+          'limit',
+          /triangle-alert/,
+          'orange',
+          /모델 요청 크기 상한 도달 · 요청 크기 초과/,
+          1,
+        ],
+        [
           '11',
           'facility',
           'preview',
           /lucide-search/,
           'sky',
-          /프리뷰 확인 필요/,
+          /프리뷰 승인 대기/,
           3,
         ],
         [

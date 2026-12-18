@@ -127,6 +127,9 @@ export type RecoveryBadge = {
   // The stop was asked for: the ai:stop label, or a record whose reason code
   // is stop_requested.
   stopRequested?: true;
+  // The stop has a known technical cause: a recorded automation limit, or a
+  // run that timed out. Nothing but the picture depends on it.
+  limited?: true;
 };
 
 export type SubIssue = {
@@ -326,22 +329,37 @@ const ciStopReasons = ['pre_review_ci_repair_limit', 'human_review_required'];
 // recorded in another phase, or without a phase, stays on the issue.
 const pullPhases = ['ci', 'ci_repair', 'review', 'revision'];
 
+// Reason codes of a stop whose cause is a limit of the automation itself.
+// The names are the ones the engines record; a code that is not listed here
+// keeps the ordinary stop, so a new code is never guessed from its wording.
+export const limitReasons: Record<string, string> = {
+  input_limit: '모델 요청 크기 상한 도달',
+  output_limit: '모델 출력 상한 도달',
+  budget_exhausted: '자동 처리 한도 소진',
+  repeated_review: '같은 리뷰 지적 반복',
+  preview_limit: '프리뷰 준비 한도 도달',
+  time_limit: '실행 시간 한도 도달',
+  provider_timeout: '모델 응답 시간 초과',
+  ci_repair_limit: 'CI 수정 한도 도달',
+  pre_review_ci_repair_limit: 'CI 수정 한도 도달',
+};
+
 function confirmedIntervention(
   state: AutomationState | undefined,
   developmentFailed: boolean,
   failureReason?: string,
 ): RecoveryBadge | undefined {
   const reason = typeof state?.reason === 'string' ? state.reason : undefined;
+  const limit = Object.hasOwn(limitReasons, state?.reasonCode ?? '')
+    ? { stageLabel: limitReasons[state!.reasonCode!], limited: true as const }
+    : undefined;
   if (state?.status === 'needs_human')
     return state.reasonCode === 'stop_requested'
       ? { kind: 'stopped', reason, stopRequested: true }
-      : { kind: 'stopped', reason };
-  if (state?.status === 'failed' || developmentFailed)
-    return {
-      kind: 'failed',
-      reason:
-        state?.status === 'failed' ? (reason ?? failureReason) : failureReason,
-    };
+      : { kind: 'stopped', reason, ...limit };
+  if (state?.status === 'failed')
+    return { kind: 'failed', reason: reason ?? failureReason, ...limit };
+  if (developmentFailed) return { kind: 'failed', reason: failureReason };
 }
 
 function interrupted(run?: Run): boolean {
@@ -349,6 +367,13 @@ function interrupted(run?: Run): boolean {
     run?.status === 'completed' &&
     (run.conclusion === 'cancelled' || run.conclusion === 'timed_out')
   );
+}
+
+// A cancelled run stays an ordinary stop; a timed-out one has a known cause.
+export function interruptedBadge(run?: Run): RecoveryBadge {
+  return run?.conclusion === 'timed_out'
+    ? { kind: 'stopped', stageLabel: '시간 초과', limited: true }
+    : { kind: 'stopped', stageLabel: '취소됨' };
 }
 
 function pullRecoveryBadge(
@@ -854,10 +879,9 @@ export function makeQuests(
           (Number.isFinite(ciStarted) && Number.isFinite(developmentStarted)
             ? developmentStarted > ciStarted
             : run.id > currentCI.id));
-      if (developmentInterrupted)
-        return onIssue({ kind: 'stopped', stageLabel: '취소됨' });
+      if (developmentInterrupted) return onIssue(interruptedBadge(run));
       if (interrupted(currentCI) && !developmentAfterCI)
-        return onPull({ kind: 'stopped', stageLabel: '취소됨' });
+        return onPull(interruptedBadge(currentCI));
 
       if (recordedPull && ciPassed) {
         if (state?.status === 'waiting_ci' && running)

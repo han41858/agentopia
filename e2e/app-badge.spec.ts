@@ -174,7 +174,16 @@ const calm = alphaWith(
 );
 const single = alphaWith(
   { 2: { stage: 'idle' } },
-  { 12: { recoveryBadge: { kind: 'stopped', stageLabel: '취소됨' } } },
+  // 원인이 확인된 한도·시간 초과 중단(주황 경고)도 셉니다.
+  {
+    12: {
+      recoveryBadge: {
+        kind: 'stopped',
+        stageLabel: '시간 초과',
+        limited: true,
+      },
+    },
+  },
 );
 const noPlazaStopped: Report = {
   ...noPlazaReport,

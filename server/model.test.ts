@@ -5,6 +5,7 @@ import {
   linkedPullIssues,
   makeForges,
   makePullQuests,
+  limitReasons,
   makeQuests,
   readState,
   repositoryInput,
@@ -568,16 +569,19 @@ test('open issues show the gap between automation stages', () => {
     undefined,
   );
 
-  for (const conclusion of ['cancelled', 'timed_out']) {
+  for (const [conclusion, label] of [
+    ['cancelled', '취소됨'],
+    ['timed_out', '시간 초과'],
+  ]) {
     assert.deepEqual(badge(observe([{ ...finished, conclusion }])), [
       'stopped',
-      '취소됨',
+      label,
     ]);
     assert.deepEqual(
       pullBadge(
         observe([finished, { ...ci, conclusion }], [checkpoint('ready')]),
       ),
-      ['stopped', '취소됨'],
+      ['stopped', label],
     );
   }
   for (const stage of ['developing', 'reviewing', 'revising']) {
@@ -630,11 +634,11 @@ test('open issues show the gap between automation stages', () => {
     undefined,
   );
   // A stop that the record places on the PR and HEAD leaves the issue clear.
-  for (const extra of [
-    { phase: 'ci' },
-    { phase: 'review' },
-    { reasonCode: 'pre_review_ci_repair_limit' },
-  ]) {
+  for (const [extra, label] of [
+    [{ phase: 'ci' }, undefined],
+    [{ phase: 'review' }, undefined],
+    [{ reasonCode: 'pre_review_ci_repair_limit' }, 'CI 수정 한도 도달'],
+  ] as const) {
     assert.deepEqual(
       pullBadge(
         observe(
@@ -642,7 +646,7 @@ test('open issues show the gap between automation stages', () => {
           [comment(2, 'needs_human', { pullNumber: pull.number, ...extra })],
         ),
       ),
-      ['stopped', undefined],
+      ['stopped', label],
     );
   }
   assert.deepEqual(
@@ -862,7 +866,7 @@ test('automation stage display matrix shows each state on the issue or on its PR
       name: 'CI 시간 초과',
       runs: [finished, { ...ci, conclusion: 'timed_out' }],
       comments: [checkpoint('ready')],
-      pr: 'stopped:취소됨',
+      pr: 'stopped:시간 초과',
     },
     {
       name: '개발 취소',
@@ -1032,7 +1036,7 @@ test('automation stage display matrix shows each state on the issue or on its PR
       `${sample.name}: PR badge`,
     );
     if (sample.preview)
-      assert.equal(recoveryLabel(prBadge!), '프리뷰 확인 필요');
+      assert.equal(recoveryLabel(prBadge!), '프리뷰 승인 대기');
   }
 });
 
@@ -3398,10 +3402,14 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
 
   // A cancelled or timed-out CI of the current HEAD is the PR's own stop,
   // until a newer run replaces it.
-  const cancelled = { kind: 'stopped', stageLabel: '취소됨' };
-  for (const conclusion of ['cancelled', 'timed_out']) {
+  // Only the time-out names a confirmed limit.
+  const stops = {
+    cancelled: { kind: 'stopped', stageLabel: '취소됨' },
+    timed_out: { kind: 'stopped', stageLabel: '시간 초과', limited: true },
+  };
+  for (const [conclusion, stop] of Object.entries(stops)) {
     const interrupted = { ...failed, conclusion };
-    assert.deepEqual(badges([pull], [interrupted]), [cancelled]);
+    assert.deepEqual(badges([pull], [interrupted]), [stop]);
     assert.deepEqual(
       badges(
         [pull],
@@ -3534,6 +3542,11 @@ test('badge pictures follow the recorded state', () => {
     [{ kind: 'stopped' }, 'intervention'],
     [{ kind: 'stopped', stageLabel: '취소됨' }, 'intervention'],
     [{ kind: 'failed' }, 'intervention'],
+    // A stop with a confirmed limit is a warning, below a CI failure.
+    [{ kind: 'stopped', limited: true }, 'limit'],
+    [{ kind: 'failed', limited: true }, 'limit'],
+    [{ kind: 'failed', limited: true, ciFailed: true }, 'ci-failed'],
+    [{ kind: 'stopped', limited: true, stopRequested: true }, 'pause'],
     [{ kind: 'unverified' }, 'unverified'],
     [{ kind: 'repairing' }, undefined],
   ];
@@ -3572,6 +3585,19 @@ test('badge pictures follow the recorded state', () => {
     ),
     'intervention',
   );
+  // A recorded limit is a warning; a stop without a known cause is not.
+  for (const reasonCode of Object.keys(limitReasons))
+    for (const status of ['needs_human', 'failed'])
+      assert.equal(
+        glyphOf([], [comment(2, status, { reasonCode })]),
+        'limit',
+        `${status} ${reasonCode}`,
+      );
+  for (const reasonCode of ['developer_blocked', 'pr_changed'])
+    assert.equal(
+      glyphOf([], [comment(2, 'needs_human', { reasonCode })]),
+      'intervention',
+    );
   // The same holds for a stop that the record places on the PR.
   for (const [reasonCode, glyph] of [
     ['stop_requested', 'pause'],
