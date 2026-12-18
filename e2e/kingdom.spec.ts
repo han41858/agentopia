@@ -1078,6 +1078,18 @@ for (const viewport of ['desktop', 'mobile']) {
                   stageLabel: '작업 종료 후 기록 없음',
                 },
               };
+            if (quest.number === 5)
+              return {
+                ...quest,
+                title: '선행 작업이 있는 과제',
+                state: 'open',
+                stage: 'queued',
+                issueLeader: 'resting',
+                issueRecoveryBadge: {
+                  kind: 'waiting',
+                  stageLabel: '선행 작업 대기',
+                },
+              };
             return quest;
           }),
         },
@@ -1108,6 +1120,7 @@ for (const viewport of ['desktop', 'mobile']) {
         [2, 'preview', '프리뷰 승인 대기', /search/],
         [3, 'unverified', '확인 중', /circle-dashed/],
         [4, 'stopped', '작업 종료 후 기록 없음', /circle-(help|question-mark)/],
+        [5, 'waiting', '선행 작업 대기', /clock/],
       ] as const) {
         const marker = page.getByRole('button', {
           name: new RegExp(`^이슈 #${number} · `),
@@ -1118,6 +1131,13 @@ for (const viewport of ['desktop', 'mobile']) {
         const badge = marker.locator('svg.monster-recovery');
         await expect(badge).toBeVisible();
         await expect(badge).toHaveAttribute('class', icon);
+        if (number === 5) {
+          await expect(badge).toHaveCSS('background-color', 'rgb(58, 63, 71)');
+          await marker.click();
+          const detail = page.getByRole('dialog', { name: '이슈 #5' });
+          await expect(detail.getByText(label, { exact: true })).toBeVisible();
+          await detail.getByRole('button', { name: '닫기' }).click();
+        }
       }
     }
   });
