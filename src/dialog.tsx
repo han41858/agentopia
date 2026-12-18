@@ -100,7 +100,7 @@ export function Dialog({
 
     const fixedSections = repository
       ? dialog.querySelectorAll(
-          '.dialog-heading, .repository-tabs, .repository-form, .repository-footer',
+          '.dialog-heading, .repository-form, .repository-footer',
         )
       : [];
 

@@ -328,6 +328,48 @@ test.describe('저장소 설정', () => {
     });
   }
 
+  test('마우스로 목록 가장자리의 행을 잡고만 있으면 스크롤하지 않는다', async ({
+    page,
+  }) => {
+    const slugs = Array.from(
+      { length: 15 },
+      (_, index) => `sample/repo-${index}`,
+    );
+    await openWorld(page, slugs);
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+    const list = dialog.getByRole('list', { name: '월드맵 왕국' });
+    const results = dialog.locator('.repository-results');
+    await expect(results).toHaveCSS('overflow-y', 'auto');
+    const handle = list.getByRole('button', { name: /순서 변경, 5\/15/ });
+    await handle.evaluate((element) => {
+      const results = element.closest('.repository-results')!;
+      results.scrollTop +=
+        element.getBoundingClientRect().top -
+        results.getBoundingClientRect().top -
+        3;
+    });
+    const start = await results.evaluate((element) => element.scrollTop);
+    expect(start).toBeGreaterThan(0);
+    const box = (await handle.boundingBox())!;
+    const view = (await results.boundingBox())!;
+    const y = box.y + box.height / 2;
+    expect(y - view.y).toBeLessThan(36);
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await expect(list.locator('[data-dragging]')).toHaveCount(1);
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 5; frame++)
+        await new Promise(requestAnimationFrame);
+    });
+    expect(await results.evaluate((element) => element.scrollTop)).toBe(start);
+    await page.mouse.up();
+    await expect(list.locator('.repository-edit-name')).toHaveText(slugs);
+    await expect(
+      dialog.getByRole('button', { name: '저장', exact: true }),
+    ).toBeDisabled();
+  });
+
   test.describe('좁은 터치 화면의 저장소 편집', () => {
     test.use({ viewport: { width: 411, height: 844 }, hasTouch: true });
 
