@@ -146,8 +146,7 @@
   filter: drop-shadow(0 1px 1px #10171c);
 }
 .working-party-leader {
-  animation: forge-test 1.6s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: forge-test 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 .facility-recovery,
@@ -227,25 +226,26 @@
 .facility-marker[data-stage='developing'] .facility-tool,
 .facility-marker[data-stage='revising'] .facility-tool {
   transform-origin: bottom right;
-  animation: forge-hammer 1.5s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: forge-hammer 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 .facility-marker[data-stage='reviewing'] .facility-tool {
-  animation: read-scroll 1.8s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: read-scroll 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 @keyframes forge-hammer {
-  45% {
-    transform: rotate(35deg) translateY(2px);
+  from {
+    transform: none;
   }
-  60% {
-    transform: rotate(-13deg);
+  to {
+    transform: rotate(35deg) translateY(2px);
   }
 }
 @keyframes forge-test {
-  45% {
+  from {
+    transform: none;
+  }
+  to {
     transform: translateY(-2px);
   }
 }
@@ -259,13 +259,11 @@
 }
 
 .adventurer-glyph.crafting.develop .adventurer-avatar {
-  animation: forge-test 1.7s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: forge-test 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 .adventurer-glyph.crafting.develop .adventurer-role {
-  animation: forge-hammer 1.7s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: forge-hammer 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 
@@ -772,9 +770,21 @@
   flex-shrink: 0;
   opacity: 1;
 }
-[data-display-mode='simple'] .map-viewport *:not(.party-pulse),
+/* Keep the same paused work poses in both map modes. */
+[data-display-mode='simple']
+  .map-viewport
+  :not(
+    .party-pulse,
+    .adventurer-avatar,
+    .adventurer-role,
+    .working-party-leader,
+    .facility-tool
+  ),
 [data-display-mode='simple'] .expedition-legend * {
   animation: none !important;
+}
+[data-display-mode='simple'] .map-viewport *:not(.party-pulse),
+[data-display-mode='simple'] .expedition-legend * {
   transition: none !important;
 }
 [data-display-mode='simple'] .kingdom-wall-crenels,
@@ -952,16 +962,6 @@
 }
 .issue-dialog .activity-entry {
   overflow-wrap: anywhere;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-display-mode='simple']
-    .map-viewport
-    :is(.adventurer-glyph.active .adventurer-avatar, .working-party-leader) {
-    animation: forge-test 1.6s ease-in-out infinite !important;
-    animation-play-state: paused !important;
-    animation-delay: var(--motion-pose, 0s) !important;
-  }
 }
 
 @media (max-width: 340px) {

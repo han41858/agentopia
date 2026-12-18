@@ -1,6 +1,5 @@
-// Decorative loops are paused CSS animations. Advancing their delay a few
-// times per second redraws only at each pose instead of on every display
-// frame, which keeps the browser's shared compositor mostly idle.
+// Paused one-second work loops share two poses. Updating their delay only
+// at the half-second boundary avoids continuous compositor work.
 const motionPoseInterval = 500;
 
 // A loop moves only while its kingdom is visible. Dialog artwork has no
@@ -36,7 +35,7 @@ function startPoseClock() {
       rest();
       return;
     }
-    step++;
+    step = 1 - step;
     root.style.setProperty('--motion-pose', `${-step * motionPoseInterval}ms`);
   };
   const wake = () => {
