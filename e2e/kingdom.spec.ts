@@ -1273,9 +1273,10 @@ for (const viewport of ['desktop', 'mobile']) {
   test(`${viewport}: 상태 배지는 대상 그림 우측 상단에 고정되고 상태별 그림과 색으로 구분된다`, async ({
     page,
   }) => {
+    // The narrowest supported width, where the markers stand closest.
     await page.setViewportSize(
       viewport === 'mobile'
-        ? { width: 390, height: 844 }
+        ? { width: 360, height: 780 }
         : { width: 1280, height: 720 },
     );
     await openWorld(page);
