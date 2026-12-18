@@ -100,6 +100,7 @@ test.describe('최근 사용한 저장소', () => {
     const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
+    await dialog.getByRole('button', { name: '저장', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect.poll(async () => (await storedHistory(page))[0]).toBe(added);
 
@@ -289,6 +290,11 @@ test.describe('최근 사용한 저장소', () => {
       await results.evaluate((element) => {
         element.scrollTop = 0;
       });
+      // 편집 목록이 스크롤 영역의 맨 위에 오고, 이력은 그 아래로 이어집니다.
+      await expect(dialog.locator('#repository-edit-title')).toBeInViewport({
+        ratio: 1,
+      });
+      await clear.scrollIntoViewIfNeeded();
       await expect(clear).toBeInViewport({ ratio: 1 });
       const fixed = [
         dialog.getByRole('heading', { name: '저장소 관리' }),
@@ -493,6 +499,7 @@ test.describe('최근 사용한 저장소', () => {
     const manage = await connectToken(page);
     await manage.getByLabel('GitHub 계정 또는 저장소').fill(added);
     await manage.getByRole('button', { name: '추가', exact: true }).click();
+    await manage.getByRole('button', { name: '저장', exact: true }).click();
     await expect(manage).toBeHidden();
     await expect.poll(() => storedHistory(page)).toContain(added);
 
@@ -732,6 +739,7 @@ test.describe('최근 사용한 저장소', () => {
       ).toBeVisible();
       await input.fill(added);
       await dialog.getByRole('button', { name: '추가', exact: true }).click();
+      await dialog.getByRole('button', { name: '저장', exact: true }).click();
       await expect(dialog).toBeHidden();
       expect(savedRepositories(page)).toEqual([alpha, added]);
 

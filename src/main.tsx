@@ -704,7 +704,6 @@ function App() {
             token={token}
             regions={worldRegions}
             save={changeRepositories}
-            select={select}
             showOrder={showOrder}
             setShowOrder={setShowOrder}
             applyOrder={(slugs) => {
