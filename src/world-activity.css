@@ -127,8 +127,9 @@
   background: transparent;
 }
 .facility-core[data-draft='true'] {
-  border-style: dashed;
-  border-color: color-mix(in srgb, currentColor, #142430 55%);
+  /* Drawn inside the border box, so a draft keeps the size of any facility. */
+  outline: 2px dashed #c8d9d2;
+  outline-offset: -2px;
 }
 .facility-tool,
 .facility-result {

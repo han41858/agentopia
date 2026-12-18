@@ -185,7 +185,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 상태 기록 공통 필드
 
-진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
+진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/9f076cb6939b4a2cd364e50eed2ed79bca1f47d2/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
 
 - 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. 내부 상태에 이슈 번호, 실행 ID, 시도 번호가 없거나 아래 표에 없는 상태이면 `common`을 기록하지 않으며, 그 기록은 구형으로 남습니다.
 - `runId`와 `attempt`는 내부 상태와 같이 이 상태를 소유한 개발 실행입니다. 완료·동기화 단계가 상태를 갱신해도 바뀌지 않습니다.
@@ -239,6 +239,8 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 개발은 대화당 최대 24턴, 리뷰는 최대 15턴이며 이슈당 모델 대화는 누적 20회입니다. 이와 별도로 이슈당 모델 요청은 누적 80회로 제한합니다. 수동 재개도 같은 한도를 사용하며, 소진하면 담당자가 기존 PR을 이어서 처리합니다. 기존 체크포인트는 이 필드가 처음 기록되는 시점부터 누적합니다. 개발의 `in_progress`는 같은 대화에서 이어가고 최종 편집안만 게시합니다. `needs_human` 사유가 `progress` 같은 중간 점검 문구뿐이면 설명만 한 번 요청합니다.
 
+개발자나 리뷰어가 사람 확인을 요청하면 공통 엔진은 `developer_blocked`·`review_blocked`와 현재 단계를 유지하고, 모델이 고른 `reasonDetailCode`에 대응하는 고정 문구를 `reason`에 표시합니다. 분류가 없거나 알 수 없으면 `human_decision`으로 처리하며, 세부 사유는 승인·재개·머지 판단에 쓰지 않습니다. 보류 응답의 요약과 지적 원문은 이슈 댓글, 서명 상태, PR 리뷰, 실행 요약에 남지 않습니다. 보류 리뷰에는 고정 사유와 지적 등급을 표시하고, 현재 후보 HEAD에서 확인된 위치만 함께 표시합니다. Agentopia는 `reasonDetailCode`를 표시에 쓰지 않고 기존 단계·사유 코드로 표시합니다. 개발 요청에는 요약 상한 1,200자와 편집 항목 상한(`limits.edits`)을 안내하고, 초과하면 교정 요청에 제출량과 상한을 알립니다. 개발 모델이 마지막 턴까지 `in_progress`이면 `budget_exhausted`로 턴 소진을 알리고, 리뷰 지적이 6건을 넘으면 `review_blocked`로 사람 확인을 요청합니다. 중단 단계는 최초 개발 `development`, 독립 리뷰 `review`, 리뷰 지적 보완 `revision`, CI 실패 보완 `ci_repair`로 기록합니다.
+
 개발 결과가 JSON으로 해석되지 않으면 남은 턴에서 같은 대화로 한 번 재제출을 요청합니다. 개발 결과 형식 교정과 편집 적용 교정은 각각 대화당 한 번 사용합니다. 편집 교정에는 제한된 원문 발췌와 제출 편집 수를 전달합니다. 게시 전 검사 교정과 전체 턴 한도는 별도로 적용됩니다. 공급자의 거부와 빈 결과는 각각 사유를 남기고 중단합니다. CSS 문법 교정에는 생성된 변경안의 오류 주변을 모델에만 전달하고, 진행 댓글에는 파일·위치와 사유만 기록합니다. 턴 로그에는 적용된 교정 종류가 기록됩니다.
 
 게시 전 격리 검사의 실패에 따른 교정은 개발 대화당 최대 두 번이며, 같은 대화의 턴과 누적 모델 대화 한도 안에서 진행합니다. 교정 후에도 실패하거나 대화의 마지막 턴에서 실패하면 마지막 검사의 첫 실패 위치를 사유로 남기고 게시 전에 중단합니다. 결과 형식 교정으로 받은 변경안도 같은 교정 기회를 사용합니다.
@@ -247,7 +249,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 기준 갱신과 수동 재개
 
-공통 엔진은 기준 브랜치가 바뀌었을 때 작업 HEAD와 검증 근거를 다시 대조합니다. 변경된 HEAD에는 새 리뷰와 필수 CI가 필요합니다. 쓰기 권한자가 **AI 자동 개발 → Run workflow**에서 이슈 번호와 `resume=true`를 사용해 재개합니다. 보충 자료는 `development_note`로 전달하고, 최신 실패 CI에 대한 추가 수정은 `manual_ci_attempt`에 실행 ID와 시도 번호를 입력합니다. 재개 근거는 [공통 엔진의 수동 재개 절차](https://github.com/han41858/ai-dev-workflows/blob/e617af944552ed5f652bade95b9a75cfc478e9f7a2b6b01944991080a45296a7/docs/troubleshooting.md#수동-재개)를 따릅니다.
+공통 엔진은 기준 브랜치가 바뀌었을 때 작업 HEAD와 검증 근거를 다시 대조합니다. 변경된 HEAD에는 새 리뷰와 필수 CI가 필요합니다. 쓰기 권한자가 **AI 자동 개발 → Run workflow**에서 이슈 번호와 `resume=true`를 사용해 재개합니다. 보충 자료는 `development_note`로 전달하고, 최신 실패 CI에 대한 추가 수정은 `manual_ci_attempt`에 실행 ID와 시도 번호를 입력합니다. 재개 근거는 [공통 엔진의 수동 재개 절차](https://github.com/han41858/ai-dev-workflows/blob/9397517118c2a782c440b1800d04b3b60359573f9a2b9f4b4ec23c6b4ba069a5/docs/troubleshooting.md#수동-재개)를 따릅니다.
 
 ### 모델 사용량
 
@@ -289,7 +291,7 @@ CI 수정으로 새 커밋이 게시되면 리뷰어는 그 커밋의 변경을 
 
 ### 순차 서브 이슈 실행
 
-쓰기 권한자가 상위에 `ai:sequential`을 붙이고 GitHub에서 직접 하위 이슈의 순서를 정합니다. 하위에는 각각 개발 승인을 부여합니다. 공통 엔진은 같은 순서의 선행 작업, 검증과 실제 머지를 확인합니다. 순서를 재확정할 때는 다음 작업의 **AI 자동 개발** 수동 재개에서 `confirm_sequence`에 `상위번호/쉼표로 구분한 전체 하위 번호`를 입력합니다. 기존 완료 이슈를 선행 조건으로 활용할 때는 GitHub 종료 및 머지 근거를 확인하며, 기존 체크포인트를 새 실행의 상태로 가져오는 일은 없습니다.
+쓰기 권한자가 상위에 `ai:sequential`을 붙이고 GitHub에서 직접 하위 이슈의 순서를 정합니다. 하위에는 각각 개발 승인을 부여합니다. 공통 엔진은 같은 순서의 선행 작업, 검증과 실제 머지를 확인합니다. 순서를 재확정할 때는 다음 작업의 **AI 자동 개발** 수동 재개에서 `confirm_sequence`에 `상위번호/쉼표로 구분한 전체 하위 번호`를 입력합니다. 기존 완료 이슈를 선행 조건으로 활용할 때는 GitHub 종료 및 머지 근거를 확인하며, 기존 체크포인트를 새 실행의 상태로 가져오는 일은 없습니다. `needs_human`·`failed`·`ci_failed`로 중단된 선행 이슈는 중단 기록 이후 별도 PR(`Closes #번호`)을 머지해 완료로 닫으면 후속 개발의 선행 조건으로 인정합니다. 선행 이슈의 제목·본문과 `.github/ai-development.json`은 유지하고, 연결된 엔진 PR은 머지 없이 닫아야 합니다. 이렇게 마친 작업은 진행표에 `완료(직접 머지)`로 표시되며, 직접 머지나 GitHub 증빙이 포함된 상위 이슈는 자동으로 닫지 않습니다.
 
 ### 부모 이슈 완료
 
@@ -305,7 +307,7 @@ GitHub 조회 최적화 통합 기준에는 `ai:verify-api-queries` 라벨을 �
 
 ### 공통 엔진 전환 점검
 
-검토한 공통 엔진은 `han41858/ai-dev-workflows@e617af944552ed5f652bade95b9a75cfc478e9f7a2b6b01944991080a45296a7`입니다. 선택 기능 `reviewReadOnly`는 설정하지 않습니다. 부모 이슈 검증 및 종료도 같은 커밋의 엔진을 패치 없이 가져와 순차 판정에 사용하며, 개발 호출부와 고정 커밋이 다르면 실행을 중단합니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
+검토한 공통 엔진은 `han41858/ai-dev-workflows@9397517118c2a782c440b1800d04b3b60359573f9a2b9f4b4ec23c6b4ba069a5`입니다. 선택 기능 `reviewReadOnly`는 설정하지 않습니다. 부모 이슈 검증 및 종료도 같은 커밋의 엔진을 패치 없이 가져와 순차 판정에 사용하며, 개발 호출부와 고정 커밋이 다르면 실행을 중단합니다. 기본 브랜치에서 전환하기 전에 다음 준비를 마칩니다.
 
 1. 공통 엔진의 필수 보호 조건은 아래 적용 기록과 저장소 Ruleset 정의를 확인합니다.
 2. 프리뷰의 운영 점검은 [Vercel 배포](#vercel-배포)를 따릅니다.
@@ -357,11 +359,11 @@ jq '{environment: "agentopia-preview", vercel: {
 
 ### 공통 지침 적용 기록
 
-자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/2bf78947bacd001ac0d3c82b2490920f59232bcc/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
+자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/9f076cb6939b4a2cd364e50eed2ed79bca1f47d2/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/9f076cb6939b4a2cd364e50eed2ed79bca1f47d2/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/9f076cb6939b4a2cd364e50eed2ed79bca1f47d2/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
 
 | 항목                       | 현재 값                                                                                                                       |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 검토한 ai-native 커밋      | `2bf78947bacd001ac0d3c82b2490920f59232bcc`                                                                                    |
+| 검토한 ai-native 커밋      | `9f076cb6939b4a2cd364e50eed2ed79bca1f47d2`                                                                                    |
 | 자동화 엔진                | [ai-dev-workflows](https://github.com/han41858/ai-dev-workflows)와 Agentopia 부모 통합 검증.                                  |
 | 프로젝트 설정 위치         | 한도는 `.github/ai-development.json`, 모델 이름과 키는 `ai-development` Environment, 필수 검사는 `.github/rulesets/main.json` |
 | 기준 브랜치                | `main` 하나. 작업 분기 기준이자 PR 대상이며 운영 배포 기준입니다.                                                             |

@@ -71,7 +71,7 @@ jobs:
       - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
         name: 고정된 공통 엔진 가져오기
         env:
-          ENGINE_SHA: e617af944552ed5f652bade95b9a75cfc478e9f7a2b6b01944991080a45296a7
+          ENGINE_SHA: 9397517118c2a782c440b1800d04b3b60359573f9a2b9f4b4ec23c6b4ba069a5
         run: |
           set -euo pipefail
           pins=$(grep -oE 'han41858/ai-dev-workflows@[[:xdigit:]]+' .github/workflows/ai-development.yml | sort -u)
