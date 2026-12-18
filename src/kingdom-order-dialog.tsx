@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Region } from '../server/model.ts';
 import { KingdomOrderName } from './kingdom-order-name.tsx';
+import { move } from './kingdom-order.ts';
 import { kingdomTheme } from './map-markers.tsx';
 import { WorldArt } from './world-art.tsx';
 
@@ -29,13 +30,6 @@ function measureCardOffsets(list: HTMLElement) {
     'button[data-kingdom]',
   );
   return new Map(Array.from(cards, (card) => [card, card.offsetLeft]));
-}
-
-function move(regions: Region[], from: number, to: number) {
-  if (from < 0 || to < 0 || to >= regions.length || from === to) return regions;
-  const next = [...regions];
-  next.splice(to, 0, next.splice(from, 1)[0]);
-  return next;
 }
 
 function positionDragCard(overlay: HTMLDivElement, active: Gesture) {

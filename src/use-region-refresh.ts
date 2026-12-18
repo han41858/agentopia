@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { Region, Report } from '../server/model.ts';
 import type { RefreshConsumption } from '../server/github-debug.ts';
@@ -66,7 +66,9 @@ export function useRegionRefresh({
   setRefreshUsage: Dispatch<SetStateAction<RefreshUsage | undefined>>;
   setSnapshots: Dispatch<SetStateAction<Record<string, Snapshot>>>;
 }) {
-  // Abort the old scope at commit when credentials or membership change.
+  const updateMembership = useRef<(regions: Region[]) => void>(null);
+  // Credentials own the scheduler; membership changes retire only the
+  // removed repositories and leave retained requests and caches alive.
   useLayoutEffect(() => {
     const controller = new AbortController();
     if (refreshJobs.current.token !== token)
@@ -77,14 +79,13 @@ export function useRegionRefresh({
       };
     const state = refreshJobs.current;
     const jobs = state.jobs;
-    const slugs = new Set(worldRegions.map(({ slug }) => slug));
-    for (const slug of jobs.keys()) if (!slugs.has(slug)) jobs.delete(slug);
-    let running = false;
+    const slugs = new Map<string, AbortController>();
+    let running = 0;
     let timer: number | undefined;
 
     function schedule() {
       window.clearTimeout(timer);
-      if (controller.signal.aborted || running) return;
+      if (controller.signal.aborted) return;
       if (!slugs.size) {
         state.waitFrom = undefined;
         state.interval = refreshInterval;
@@ -93,22 +94,24 @@ export function useRegionRefresh({
         setLoading(false);
         return;
       }
+      if (running) return;
 
       const now = Date.now();
+      const members = [...slugs.keys()].sort();
       let from: number;
       let until: number;
       if (state.rateLimit) {
         ({ from, until } = state.rateLimit);
         if (until <= now) {
-          const slug = [...slugs].sort(
+          const slug = members.sort(
             (a, b) => (jobs.get(a)?.last ?? 0) - (jobs.get(b)?.last ?? 0),
           )[0];
-          void syncBatch([slug], true);
+          void syncBatch([slug], true, false);
           return;
         }
       } else if (state.forceRequested) {
         state.forceRequested = false;
-        void syncBatch([...slugs], true);
+        void syncBatch(members, true, true);
         return;
       } else {
         const hidden = document.visibilityState !== 'visible';
@@ -118,12 +121,12 @@ export function useRegionRefresh({
             ? now
             : refreshDue(waitFrom, state.interval, hidden);
         if (waitFrom === undefined || due <= now) {
-          void syncBatch([...slugs], false);
+          void syncBatch(members, false, true);
           return;
         }
-        const added = [...slugs].filter((slug) => !jobs.has(slug));
+        const added = members.filter((slug) => !jobs.has(slug));
         if (added.length) {
-          void syncBatch(added, false);
+          void syncBatch(added, false, false);
           return;
         }
         from = waitFrom;
@@ -141,24 +144,32 @@ export function useRegionRefresh({
       setLoading(false);
     }
 
-    async function syncBatch(batch: string[], force: boolean) {
-      running = true;
+    async function syncBatch(
+      batch: string[],
+      force: boolean,
+      fullRound: boolean,
+    ) {
+      running++;
       const probe = Boolean(state.rateLimit);
-      const fullRound = !probe && batch.length === slugs.size;
-      const pausedFrom = !probe && !fullRound ? state.waitFrom : undefined;
+      const scopes = batch.map((slug) => slugs.get(slug)!);
       try {
         setLoading(true);
-        const startedAt = Date.now();
-        const results = await Promise.allSettled(
-          batch.map((slug) => sync(slug, force)),
+        const settled = await Promise.allSettled(
+          batch.map((slug, index) => sync(slug, force, scopes[index])),
         );
         if (controller.signal.aborted) return;
+        const results = settled.filter(
+          (_, index) => !scopes[index].signal.aborted,
+        );
+        if (!results.length) {
+          if (fullRound && slugs.size) state.waitFrom ??= Date.now();
+          return;
+        }
 
         const finishedAt = Date.now();
         const needsBase = results.some(
           (result) => result.status === 'rejected' || result.value.needsBase,
         );
-        // Adding kingdoms must not shorten the existing common wait.
         if (fullRound || (probe && needsBase)) {
           state.interval = nextRefreshInterval(
             refreshInterval,
@@ -167,11 +178,8 @@ export function useRegionRefresh({
             false,
           );
         }
-        // An immediate fetch for added kingdoms pauses the existing wait.
-        state.waitFrom =
-          pausedFrom === undefined
-            ? finishedAt
-            : pausedFrom + (finishedAt - startedAt);
+        // An immediate fetch for added kingdoms does not reset the common wait.
+        if (fullRound || probe) state.waitFrom = finishedAt;
         const usages = results.map((result) =>
           result.status === 'fulfilled' ? result.value.usage : undefined,
         );
@@ -204,12 +212,16 @@ export function useRegionRefresh({
           };
         });
       } finally {
-        running = false;
+        running--;
         if (!controller.signal.aborted) schedule();
       }
     }
 
-    async function sync(slug: string, force: boolean) {
+    async function sync(
+      slug: string,
+      force: boolean,
+      controller: AbortController,
+    ) {
       const probe = state.rateLimit;
       const previous = jobs.get(slug);
       const checkBranches =
@@ -369,13 +381,37 @@ export function useRegionRefresh({
       setDocumentVisible(document.visibilityState === 'visible');
       schedule();
     }
-    syncVisibility();
+    setDocumentVisible(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', syncVisibility);
+    updateMembership.current = (regions) => {
+      const next = new Set(regions.map(({ slug }) => slug));
+      const retained = [...slugs.keys()].some((slug) => next.has(slug));
+      for (const [slug, scope] of slugs) {
+        if (next.has(slug)) continue;
+        scope.abort();
+        slugs.delete(slug);
+        jobs.delete(slug);
+      }
+      const added = [...next].filter((slug) => !slugs.has(slug));
+      for (const slug of added) slugs.set(slug, new AbortController());
+      if (added.length && !state.rateLimit && (retained || running)) {
+        window.clearTimeout(timer);
+        void syncBatch(added, false, !retained && state.waitFrom === undefined);
+      } else {
+        schedule();
+      }
+    };
     return () => {
       refresh.current = null;
+      updateMembership.current = null;
       document.removeEventListener('visibilitychange', syncVisibility);
       window.clearTimeout(timer);
       controller.abort();
+      for (const scope of slugs.values()) scope.abort();
     };
-  }, [token, worldRegions, refreshInterval, setDocumentVisible]);
+  }, [token, refreshInterval, setDocumentVisible]);
+
+  useLayoutEffect(() => {
+    updateMembership.current?.(worldRegions);
+  }, [worldRegions, token, refreshInterval]);
 }

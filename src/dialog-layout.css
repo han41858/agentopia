@@ -477,6 +477,7 @@
   color: #fff;
 }
 .repository-edit-list {
+  position: relative;
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -494,6 +495,37 @@
   min-width: 0;
   min-height: 28px;
 }
+.repository-edit-list li[data-dragging] {
+  z-index: 1;
+  outline: 1px dashed currentColor;
+  outline-offset: -1px;
+  border-radius: 5px;
+  background: var(--panel);
+}
+.repository-dialog
+  :is(.dialog-body, .repository-results):has(
+    .repository-edit-list [data-dragging]
+  ) {
+  overflow-anchor: none;
+}
+.repository-edit-handle:enabled {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.repository-edit-list [data-dragging] .repository-edit-handle {
+  cursor: grabbing;
+}
+@media (any-pointer: coarse) {
+  .repository-edit-list li {
+    min-height: 48px;
+  }
+  .repository-edit-list .repository-history-forget {
+    width: 44px;
+    height: 44px;
+  }
+}
 .repository-edit-glyph {
   display: grid;
   place-items: center;
@@ -505,8 +537,19 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.repository-edit-name[aria-expanded='true'] {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .repository-edit-list li[data-change] .repository-edit-name {
   color: #f0d58a;

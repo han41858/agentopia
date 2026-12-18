@@ -710,6 +710,60 @@ test.describe('갱신 요청 수', () => {
   });
 });
 
+test('편집 목록을 저장해도 유지한 왕국의 진행 중인 조회를 다시 시작하지 않는다', async ({
+  page,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const github = await mockGitHub(page, {
+    hold: ({ kind, repo }) =>
+      kind === 'report' && repo === alpha ? held : undefined,
+  });
+  await seedSettings(page, [alpha, noPlaza]);
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '저장소 관리' });
+  const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+  const save = dialog.getByRole('button', { name: '저장', exact: true });
+  try {
+    await expect.poll(() => github.count('report')).toBe(2);
+    await open.click();
+    await dialog
+      .getByRole('button', { name: /alpha 순서 변경/ })
+      .press('ArrowDown');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.kingdom-region').first()).toHaveAttribute(
+      'aria-label',
+      'noplaza',
+    );
+    expect(github.count('report')).toBe(2);
+    await open.click();
+    await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
+    await dialog.getByRole('button', { name: '추가', exact: true }).click();
+    await dialog.getByRole('button', { name: `${noPlaza} 제거` }).click();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => github.count('report', added)).toBe(1);
+    await expect(page.locator('.refresh-button')).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+    expect(github.count('report', alpha)).toBe(1);
+    expect(github.count('report', noPlaza)).toBe(1);
+  } finally {
+    release();
+  }
+  await settled(page);
+  await expect(
+    page
+      .getByRole('region', { name: 'alpha', exact: true })
+      .getByRole('button', { name: /^이슈 #1 · / }),
+  ).toBeVisible();
+  expect(github.count('report', alpha)).toBe(1);
+});
+
 test('왕국을 제거하거나 재정렬해도 기다린 시간을 유지하고 새 왕국만 즉시 조회한다', async ({
   page,
 }) => {

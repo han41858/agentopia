@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { KeyRound, X } from 'lucide-react';
+import { GripVertical, KeyRound, X } from 'lucide-react';
 import { repositoryInput, repositoryOwner } from '../server/model.ts';
 import type { Region, Repository, RepositoryPage } from '../server/model.ts';
 import type { TokenStatus } from './token-status.ts';
@@ -9,6 +9,7 @@ import {
   historyKey,
   readHistory,
 } from './repository-history.ts';
+import { useRepositoryOrder } from './repository-order.ts';
 import { request } from './request.ts';
 import { Dialog } from './dialog.tsx';
 import { KingdomOrderPanel } from './kingdom-order-dialog.tsx';
@@ -86,7 +87,7 @@ type RepositoryPanelStatus = { dirty: boolean; busy: boolean };
 type RepositoryPanelProps = {
   token: string;
   regions: Region[];
-  save: (added: Repository[], removed: string[]) => void;
+  save: (added: Repository[], removed: string[], order: string[]) => boolean;
   close: () => void;
 };
 
@@ -236,12 +237,6 @@ function RepositoryPanel({
       results.scrollTop = 0;
     }
   }, [error]);
-  // An access check can outlive a render, so apply its result to the map as it
-  // is then, not to the one captured when the check started.
-  const latestSave = useRef(save);
-  useEffect(() => {
-    latestSave.current = save;
-  }, [save]);
   // Remembered repositories are listed from storage without a GitHub request.
   const [history, setHistory] = useState(readHistory);
   useEffect(() => {
@@ -282,21 +277,39 @@ function RepositoryPanel({
       (slug) => !existing.has(slug) && changes.get(slug) !== true,
     ),
   );
-  const changed = additions.length + removals.length > 0;
-  // The draft as 저장 would apply it: the map order, then the additions.
-  const editing = [
+  const [order, setOrder] = useState<{ regions: Region[]; slugs: string[] }>();
+  const [expandedName, setExpandedName] = useState<string>();
+  const baseline = [
     ...regions
       .map(({ slug }) => slug)
       .filter((slug) => changes.get(slug) !== false),
     ...additions.map(([slug]) => slug),
   ];
+  const ordered =
+    order?.regions === regions
+      ? order.slugs.filter((slug) => baseline.includes(slug))
+      : [];
+  const editing = [
+    ...ordered,
+    ...baseline.filter((slug) => !ordered.includes(slug)),
+  ];
+  const reordered = editing.some((slug, index) => slug !== baseline[index]);
+  const changed = reordered || additions.length + removals.length > 0;
+  const sort = useRepositoryOrder(editing, regions, pending, (slugs) =>
+    setOrder(
+      slugs.some((slug, index) => slug !== baseline[index])
+        ? { regions, slugs }
+        : undefined,
+    ),
+  );
+  const busy = pending || sort.active;
   useLayoutEffect(() => {
-    setPanelStatus({ dirty: changed, busy: pending });
-  }, [changed, pending, setPanelStatus]);
-  useEffect(() => () => controller.current?.abort(), []);
+    setPanelStatus({ dirty: changed, busy });
+  }, [changed, busy, setPanelStatus]);
+  useLayoutEffect(() => () => controller.current?.abort(), []);
 
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
-    if (controller.current) return;
+    if (controller.current || sort.active) return;
     const current = new AbortController();
     controller.current = current;
     setError('');
@@ -374,12 +387,21 @@ function RepositoryPanel({
   }
 
   function toggle(slug: string, selected: boolean) {
+    if (sort.active) return;
     setChanges((items) => {
       const next = new Map(items);
       if (selected === existing.has(slug)) next.delete(slug);
       else next.set(slug, selected);
       return next;
     });
+    if (!selected)
+      setOrder(
+        (current) =>
+          current && {
+            ...current,
+            slugs: current.slugs.filter((item) => item !== slug),
+          },
+      );
   }
 
   const checked = useRef(new Map<string, Repository>());
@@ -387,6 +409,7 @@ function RepositoryPanel({
   function saveChanges() {
     void run(async (signal) => {
       const verified = new Map<string, Repository>();
+      const canonical = new Map<string, string>();
       const failed = new Map<string, boolean>();
       const errors: string[] = [];
       for (const [slug] of additions) {
@@ -395,7 +418,10 @@ function RepositoryPanel({
           // A direct input was checked when it joined the draft.
           const repo =
             checked.current.get(slug) ?? (await verify(slug, signal));
-          if (!existing.has(repo.slug)) verified.set(repo.slug, repo);
+          if (!existing.has(repo.slug)) {
+            verified.set(repo.slug, repo);
+            canonical.set(slug, repo.slug);
+          }
         } catch (cause) {
           if (signal.aborted) return;
           // A failed check is not a removal: the item stays selected to retry.
@@ -404,14 +430,32 @@ function RepositoryPanel({
         }
       }
       if (signal.aborted) return;
-      const removed = removals.map(([slug]) => slug);
-      if (verified.size || removed.length)
-        latestSave.current([...verified.values()], removed);
+      const slugs = editing.flatMap((slug) => {
+        if (existing.has(slug)) return [slug];
+        const verifiedSlug = canonical.get(slug);
+        return verifiedSlug ? [verifiedSlug] : [];
+      });
+      if (
+        !save(
+          [...verified.values()],
+          removals.map(([slug]) => slug),
+          slugs,
+        )
+      ) {
+        checked.current.clear();
+        setOrder(undefined);
+        setChanges(new Map());
+        setError(
+          '월드맵 구성이 바뀌었습니다. 목록을 확인한 뒤 다시 편집하세요.',
+        );
+        return;
+      }
       setHistory(readHistory());
       if (!errors.length) {
         close();
         return;
       }
+      setOrder(undefined);
       setChanges(failed);
       setError(errors.join('\n'));
     });
@@ -468,7 +512,7 @@ function RepositoryPanel({
           autoComplete="off"
           spellCheck={false}
           value={value}
-          disabled={pending}
+          disabled={busy}
           onChange={(event) => {
             setValue(event.target.value);
             setPage(undefined);
@@ -476,7 +520,7 @@ function RepositoryPanel({
           }}
           required
         />
-        <button className="primary" type="submit" disabled={pending}>
+        <button className="primary" type="submit" disabled={busy}>
           {owner ? '목록 보기' : '추가'}
         </button>
       </form>
@@ -494,13 +538,30 @@ function RepositoryPanel({
             {editing.length > 0 ? (
               <ul
                 className="repository-edit-list"
+                role="list"
                 aria-labelledby="repository-edit-title"
+                {...sort.listProps}
               >
-                {editing.map((slug) => (
+                {editing.map((slug, index) => (
                   <li
                     key={slug}
+                    data-repository={slug}
+                    data-dragging={sort.dragging === slug || undefined}
                     data-change={existing.has(slug) ? undefined : 'add'}
                   >
+                    <button
+                      className="repository-edit-handle repository-history-forget"
+                      type="button"
+                      aria-label={`${slug} 순서 변경, ${index + 1}/${editing.length}`}
+                      aria-keyshortcuts="ArrowUp ArrowDown"
+                      title="끌거나 위·아래 방향키로 이동"
+                      disabled={pending || editing.length < 2}
+                      onPointerDown={(event) => sort.start(event, index)}
+                      onKeyDown={(event) => sort.keyboard(event, index)}
+                      onContextMenu={(event) => event.preventDefault()}
+                    >
+                      <GripVertical size={16} aria-hidden="true" />
+                    </button>
                     <span
                       className="repository-edit-glyph"
                       style={kingdomTheme(slug)}
@@ -508,15 +569,26 @@ function RepositoryPanel({
                     >
                       <WorldArt sprite="palace" size={22} />
                     </span>
-                    <span className="repository-edit-name" title={slug}>
+                    <button
+                      className="repository-edit-name"
+                      type="button"
+                      title={slug}
+                      aria-expanded={expandedName === slug}
+                      disabled={busy}
+                      onClick={() =>
+                        setExpandedName((name) =>
+                          name === slug ? undefined : slug,
+                        )
+                      }
+                    >
                       {slug}
-                    </span>
+                    </button>
                     <button
                       className="repository-history-forget"
                       type="button"
                       aria-label={`${slug} 제거`}
                       title="목록에서 제거"
-                      disabled={pending}
+                      disabled={busy}
                       onClick={() => toggle(slug, false)}
                     >
                       <X size={14} aria-hidden="true" />
@@ -529,6 +601,9 @@ function RepositoryPanel({
                 저장하면 월드맵이 비게 됩니다.
               </p>
             )}
+            <span className="sr-only" aria-live="polite">
+              {sort.announcement}
+            </span>
           </>
         )}
         {recent.length > 0 && (
@@ -599,13 +674,13 @@ function RepositoryPanel({
           <div className="repository-actions">
             <span role="status">
               {changed
-                ? `추가 ${additions.length}개 · 제거 ${removals.length}개`
+                ? `추가 ${additions.length}개 · 제거 ${removals.length}개${reordered ? ' · 순서 변경' : ''}`
                 : '변경 없음'}
             </span>
             <button
               className="primary"
               type="button"
-              disabled={pending || !changed}
+              disabled={busy || !changed}
               onClick={saveChanges}
             >
               저장
