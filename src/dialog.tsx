@@ -53,7 +53,6 @@ export function Dialog({
   headingActions,
   showCloseButton = true,
   className,
-  layoutKey,
   children,
   close,
 }: {
@@ -65,7 +64,6 @@ export function Dialog({
   headingActions?: ReactNode;
   showCloseButton?: boolean;
   className?: string;
-  layoutKey?: string;
   children: ReactNode;
   close: () => void;
 }) {
@@ -215,7 +213,7 @@ export function Dialog({
       dialog.removeAttribute('data-body-scroll');
       clearViewport(dialog);
     };
-  }, [layoutKey]);
+  }, []);
   return (
     <dialog
       ref={ref}

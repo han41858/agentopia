@@ -1,4 +1,3 @@
-import { openKingdomOrder } from './settings-helpers.ts';
 import type { Report } from '../server/model.ts';
 import {
   added,
@@ -1432,9 +1431,9 @@ for (const width of [1280, 320, 390, 411]) {
       await expect(page.getByRole('dialog')).toHaveCount(0);
 
       await setTools(true);
-      await openKingdomOrder(page);
+      await page.getByRole('button', { name: '저장소 관리' }).click();
       const order = page.getByRole('dialog', { name: '저장소 관리' });
-      const card = order.locator('.kingdom-order-card').first();
+      const card = order.getByRole('button', { name: /순서 변경, / }).first();
       await card.scrollIntoViewIfNeeded();
       const box = await card.boundingBox();
       if (!box) throw new Error('드래그할 왕국 카드가 없습니다.');
