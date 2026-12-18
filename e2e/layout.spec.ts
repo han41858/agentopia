@@ -3249,6 +3249,11 @@ for (const width of [1280, 411, 390, 320]) {
             // The facility art stays clear of the junction button.
             art.y - junction.y - junction.height,
           ],
+          // From the dot of the junction down to the facility art.
+          dotGap:
+            art.y -
+            (await boxes(branch.locator('.branch-junction')))[0].y -
+            (await boxes(branch.locator('.branch-junction')))[0].height,
           // Only the marker's own top padding goes under the junction button.
           overlap: junction.y + junction.height - pr.y,
           padding: art.y - pr.y,
@@ -3501,6 +3506,14 @@ for (const width of [1280, 411, 390, 320]) {
           expect(gap).toBeGreaterThanOrEqual(-0.1);
         // The facility is drawn up to the junction button; where the two
         // boxes meet, each point still belongs to one target.
+        // The art meets the lower edge of the junction button: 9px below the
+        // dot with a pointer, and below the 44px target on a touch screen.
+        expect(Math.abs(current.clearances[1])).toBeLessThanOrEqual(0.6);
+        if (width === 1280) expect(current.dotGap).toBeCloseTo(9, 0);
+        else {
+          expect(current.dotGap).toBeGreaterThan(18);
+          expect(current.dotGap).toBeLessThan(21);
+        }
         expect(current.overlap).toBeGreaterThan(0);
         expect(current.overlap).toBeLessThanOrEqual(current.padding + 0.1);
         expect(current.targets).toEqual([
