@@ -182,7 +182,6 @@ function App() {
   });
   const [showConnect, setShowConnect] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
-  const [showOrder, setShowOrder] = useState(false);
   const { toolsOpen, setToolsOpen, narrowHeader, headerTools, bookmark } =
     useHeaderTools();
   const settingsTrigger = useRef<HTMLButtonElement>(null);
@@ -209,7 +208,6 @@ function App() {
       setToolsOpen(false);
     }
     if (kind === 'repository') {
-      setShowOrder(false);
       setShowAdd(true);
     } else setShowConnect(true);
   }
@@ -223,7 +221,6 @@ function App() {
       previous.repositories.every(({ slug }) => retained.has(slug));
     configuration.current.settings = next;
     if (tokenChanged || !sameMembership) configuration.current.epoch++;
-    setShowOrder(false);
     setSettings(next);
     if (!tokenChanged && sameMembership) return;
 
@@ -504,7 +501,6 @@ function App() {
 
   const closeAllDialogs = useCallback(() => {
     setSelected(undefined);
-    setShowOrder(false);
     setShowAdd(false);
     setShowConnect(false);
     setSelectedHeritage(undefined);
@@ -758,18 +754,6 @@ function App() {
             token={token}
             regions={worldRegions}
             save={saveRepositoryDraft}
-            showOrder={showOrder}
-            setShowOrder={setShowOrder}
-            applyOrder={(slugs) => {
-              const existing = new Set(repositories.map(({ slug }) => slug));
-              if (
-                configuration.current.settings === settings &&
-                existing.size === slugs.length &&
-                slugs.every((slug) => existing.has(slug))
-              )
-                changeRepositories([], [], slugs);
-              setShowAdd(false);
-            }}
             close={() => setShowAdd(false)}
           />
         )}
@@ -778,10 +762,7 @@ function App() {
             token={token}
             status={tokenStatus}
             setToken={setToken}
-            openAdd={() => {
-              setShowOrder(false);
-              setShowAdd(true);
-            }}
+            openAdd={() => setShowAdd(true)}
             close={() => setShowConnect(false)}
           />
         )}

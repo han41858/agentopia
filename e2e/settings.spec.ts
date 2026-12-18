@@ -11,7 +11,6 @@ import {
 } from './fixtures.ts';
 import { mockGitHub, openWorld, settled } from './github.ts';
 import { expect, test } from './test.ts';
-import { openKingdomOrder } from './settings-helpers.ts';
 
 const token = 'github_pat_ui_test';
 
@@ -25,7 +24,9 @@ test.describe('저장소 설정', () => {
   }) => {
     const github = await openWorld(page);
     await page.getByRole('button', { name: '저장소 관리' }).click();
-    await expect(page.getByRole('tab', { name: '순서 조정' })).toBeDisabled();
+    await expect(
+      page.getByRole('button', { name: /순서 변경, / }).first(),
+    ).toBeDisabled();
     const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(added);
     await dialog.getByRole('button', { name: '추가', exact: true }).click();
@@ -45,7 +46,9 @@ test.describe('저장소 설정', () => {
     expect(github.count('repository', added)).toBe(1);
     await expect.poll(() => savedRepositories(page)).toEqual([alpha, added]);
     await page.getByRole('button', { name: '저장소 관리' }).click();
-    await expect(page.getByRole('tab', { name: '순서 조정' })).toBeEnabled();
+    await expect(
+      page.getByRole('button', { name: /순서 변경, / }).first(),
+    ).toBeEnabled();
     await dialog.getByRole('button', { name: '닫기' }).click();
 
     await page.reload();
@@ -325,6 +328,48 @@ test.describe('저장소 설정', () => {
     });
   }
 
+  test('마우스로 목록 가장자리의 행을 잡고만 있으면 스크롤하지 않는다', async ({
+    page,
+  }) => {
+    const slugs = Array.from(
+      { length: 15 },
+      (_, index) => `sample/repo-${index}`,
+    );
+    await openWorld(page, slugs);
+    await page.getByRole('button', { name: '저장소 관리' }).click();
+    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+    const list = dialog.getByRole('list', { name: '월드맵 왕국' });
+    const results = dialog.locator('.repository-results');
+    await expect(results).toHaveCSS('overflow-y', 'auto');
+    const handle = list.getByRole('button', { name: /순서 변경, 5\/15/ });
+    await handle.evaluate((element) => {
+      const results = element.closest('.repository-results')!;
+      results.scrollTop +=
+        element.getBoundingClientRect().top -
+        results.getBoundingClientRect().top -
+        3;
+    });
+    const start = await results.evaluate((element) => element.scrollTop);
+    expect(start).toBeGreaterThan(0);
+    const box = (await handle.boundingBox())!;
+    const view = (await results.boundingBox())!;
+    const y = box.y + box.height / 2;
+    expect(y - view.y).toBeLessThan(36);
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await expect(list.locator('[data-dragging]')).toHaveCount(1);
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 5; frame++)
+        await new Promise(requestAnimationFrame);
+    });
+    expect(await results.evaluate((element) => element.scrollTop)).toBe(start);
+    await page.mouse.up();
+    await expect(list.locator('.repository-edit-name')).toHaveText(slugs);
+    await expect(
+      dialog.getByRole('button', { name: '저장', exact: true }),
+    ).toBeDisabled();
+  });
+
   test.describe('좁은 터치 화면의 저장소 편집', () => {
     test.use({ viewport: { width: 411, height: 844 }, hasTouch: true });
 
@@ -542,7 +587,7 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'noplaza' })).toBeVisible();
     await expect.poll(() => savedRepositories(page)).toEqual([noPlaza]);
     await page.getByRole('button', { name: '저장소 관리' }).click();
-    const order = page.getByRole('tab', { name: '순서 조정' });
+    const order = page.getByRole('button', { name: /순서 변경, / }).first();
     await expect(order).toBeDisabled();
     await expect(order).toHaveCSS('cursor', 'not-allowed');
   });
@@ -1034,10 +1079,6 @@ for (const mode of ['world', 'simple'] as const) {
       );
       await close.focus();
       await page.keyboard.press('Tab');
-      await expect(
-        dialog.getByRole('tab', { name: '저장소 선택' }),
-      ).toBeFocused();
-      await page.keyboard.press('Tab');
       await expectRepositoryFocusOutline(input);
 
       await input.fill(owner);
@@ -1353,403 +1394,6 @@ test.describe('표시 모드', () => {
   });
 });
 
-for (const width of [411, 1280]) {
-  test(`왕국 순서 초안은 저장할 때만 반영된다 (${width}px)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 850 });
-    const github = await openWorld(page, [alpha, noPlaza]);
-    const tools = page.getByRole('button', { name: '상단 도구 열기' });
-    const trigger = page.getByRole('button', { name: '저장소 관리' });
-    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
-    const actions = dialog.locator('.kingdom-order-actions');
-    const save = actions.getByRole('button', { name: '저장', exact: true });
-    const cards = dialog
-      .getByRole('group', { name: '왕국 목록' })
-      .getByRole('button');
-    const kingdoms = page.locator('.kingdom-region');
-    const initialCalls = github.calls.length;
-
-    async function openTools() {
-      if (await tools.isVisible()) await tools.click();
-    }
-
-    async function openOrder() {
-      await openTools();
-      await openKingdomOrder(page);
-      await expect(actions.getByRole('button')).toHaveCount(1);
-      await expect(save).toBeDisabled();
-    }
-
-    await openOrder();
-    await expect(cards.first().locator('svg')).toHaveCount(1);
-    const first = (await cards.nth(0).boundingBox())!;
-    const second = (await cards.nth(1).boundingBox())!;
-    const startX = first.x + first.width / 2;
-    const startY = first.y + first.height / 2;
-    const endX = second.x + second.width * 0.8;
-    const endY = startY + 18;
-    const strip = dialog.getByRole('group', { name: '왕국 목록' });
-    const dragged = await cards.first().getAttribute('data-kingdom');
-    expect(
-      await strip.evaluate((list) => list.scrollWidth <= list.clientWidth),
-    ).toBe(true);
-
-    // 넘치지 않는 목록의 가장자리를 잡고 가만히 있으면 목록과 카드가 움직이지 않습니다.
-    await page.mouse.move(first.x + 6, startY);
-    await page.waitForTimeout(300);
-    const resting = await orderStripLayout(strip);
-    const edgeWatch = await watchOrderStrip(strip);
-    await page.mouse.down();
-    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
-    await page.waitForTimeout(300);
-    await expectStillOrderStrip(edgeWatch, resting, dragged);
-    await page.mouse.up();
-    await expect(cards.first()).not.toHaveAttribute('data-dragging');
-    await expect(save).toBeDisabled();
-    expect((await orderStripLayout(strip)).scrollLeft).toBe(resting.scrollLeft);
-
-    await page.mouse.move(startX, startY);
-    await page.waitForTimeout(300);
-    const centerRest = await orderStripLayout(strip);
-    const centerWatch = await watchOrderStrip(strip);
-    await page.mouse.down();
-    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
-    await page.waitForTimeout(300);
-    await expectStillOrderStrip(centerWatch, centerRest, dragged);
-    // 둘째 카드 안에서 가운데 기준 직전에 머무는 동안은 재배치하지 않습니다.
-    const centerLine = second.x + second.width / 2;
-    const shortWatch = await watchOrderStrip(strip);
-    await page.mouse.move(centerLine - 3, startY, { steps: 4 });
-    await page.waitForTimeout(200);
-    await expectStillOrderStrip(shortWatch, centerRest, dragged);
-    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/2/i);
-    // 가운데 기준을 넘으면 실제로 재배치합니다.
-    await page.mouse.move(centerLine + 3, startY);
-    await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
-    await page.mouse.move(endX, endY, { steps: 12 });
-    await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/2/i);
-    await expect(save).toBeDisabled();
-    const slot = cards.nth(1);
-    await expect(slot).toHaveAttribute('data-dragging', 'true');
-    await expect(slot).toHaveCSS('outline-style', 'dashed');
-    await expect(slot.locator('svg')).toBeHidden();
-    const overlay = dialog.locator('.kingdom-order-drag-card');
-    await expect(overlay).toBeVisible();
-    await expect(overlay).toHaveCSS('opacity', '0.5');
-    await expect(cards.first()).toHaveCSS('opacity', '1');
-    await expect
-      .poll(async () => {
-        const box = await overlay.boundingBox();
-        return (
-          box && [Math.round(box.x - first.x), Math.round(box.y - first.y)]
-        );
-      })
-      .toEqual([Math.round(endX - startX), Math.round(endY - startY)]);
-    await page.mouse.up();
-    await expect(overlay).toHaveCount(0);
-    await expect(slot).toHaveCSS('opacity', '1');
-    await expect(save).toBeEnabled();
-    await expect(kingdoms.first()).toHaveAccessibleName('alpha');
-    expect(await savedRepositories(page)).toEqual([alpha, noPlaza]);
-    await dialog.getByRole('button', { name: '닫기', exact: true }).click();
-    await expect(dialog).toBeHidden();
-
-    await openOrder();
-    await expect(cards.first()).toHaveAccessibleName('alpha, 1/2');
-    await cards.first().press('ArrowRight');
-    await save.click();
-    await expect(dialog).toBeHidden();
-    await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
-    expect(github.calls).toHaveLength(initialCalls);
-    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
-
-    await openTools();
-    await page.getByRole('button', { name: '간단 모드' }).click();
-    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
-    await openOrder();
-    await expect(cards.first().locator('img')).toHaveCount(1);
-    await cards.first().press('ArrowRight');
-    await expect(cards.first()).toHaveAccessibleName('alpha, 1/2');
-    await expect(save).toBeEnabled();
-    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
-    expect(await savedRepositories(page)).toEqual([noPlaza, alpha]);
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-
-    await openOrder();
-    await expect(cards.first()).toHaveAccessibleName('noplaza, 1/2');
-    await page.reload();
-    await settled(page);
-    await expect(kingdoms.first()).toHaveAccessibleName('noplaza');
-    await openOrder();
-    await expect(cards.first()).toHaveAccessibleName('noplaza, 1/2');
-    await expect(cards.first().locator('img')).toHaveCount(1);
-    const callsAfterReload = github.calls.length;
-    await cards.first().press('ArrowRight');
-    await save.click();
-    await expect(dialog).toBeHidden();
-    await expect(kingdoms.first()).toHaveAccessibleName('alpha');
-    await expect.poll(() => savedRepositories(page)).toEqual([alpha, noPlaza]);
-    expect(github.calls).toHaveLength(callsAfterReload);
-
-    await page.reload();
-    await settled(page);
-    await expect(kingdoms.first()).toHaveAccessibleName('alpha');
-    await openOrder();
-    await expect(cards.first()).toHaveAccessibleName('alpha, 1/2');
-  });
-}
-
-for (const grab of [-24, 24]) {
-  const side = grab < 0 ? '왼쪽' : '오른쪽';
-  test(`카드 ${side}을 잡아도 미리보기 중앙선으로 양방향 재배치를 판정한다`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 800 });
-    await openWorld(page, [alpha, noPlaza, empty, denied, added]);
-    const tools = page.getByRole('button', { name: '상단 도구 열기' });
-    if (await tools.isVisible()) await tools.click();
-    await openKingdomOrder(page);
-    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
-    const strip = dialog.getByRole('group', { name: '왕국 목록' });
-    const cards = strip.getByRole('button');
-    const preview = dialog.locator('.kingdom-order-drag-card');
-    await expect(cards).toHaveCount(5);
-    await strip.evaluate((list) => (list.scrollLeft = 50));
-    const resting = await orderStripLayout(strip);
-    expect(resting.scrollLeft).toBeGreaterThan(0);
-    const [leftCenter, rightCenter] = await strip.evaluate((list) => {
-      const origin =
-        list.getBoundingClientRect().left + list.clientLeft - list.scrollLeft;
-      return Array.from(
-        list.querySelectorAll<HTMLButtonElement>('button[data-kingdom]'),
-        (card) => origin + card.offsetLeft + card.offsetWidth / 2,
-      ).slice(1, 3);
-    });
-    const source = (await cards.nth(1).boundingBox())!;
-    const y = source.y + source.height / 2;
-    const initial = resting.cards.map(({ kingdom }) => kingdom);
-    const swapped = [initial[0], initial[2], initial[1], ...initial.slice(3)];
-
-    async function holdAt(center: number, expectedOrder: typeof initial) {
-      await page.mouse.move(center + grab, y);
-      await expect
-        .poll(async () => {
-          const box = await preview.boundingBox();
-          return box ? Math.abs(box.x + box.width / 2 - center) : Infinity;
-        })
-        .toBeLessThanOrEqual(1);
-      await expect
-        .poll(async () =>
-          (await orderStripLayout(strip)).cards.map(({ kingdom }) => kingdom),
-        )
-        .toEqual(expectedOrder);
-      const stop = await watchOrderStrip(strip);
-      await page.waitForTimeout(220);
-      const frames = await stop();
-      expect(frames.length).toBeGreaterThan(3);
-      for (const { layout } of frames) {
-        expect(layout.scrollLeft).toBe(resting.scrollLeft);
-        expect(layout.cards.map(({ kingdom }) => kingdom)).toEqual(
-          expectedOrder,
-        );
-      }
-    }
-
-    await page.mouse.move(leftCenter + grab, y);
-    await page.mouse.down();
-    await expect(cards.nth(1)).toHaveAttribute('data-dragging', 'true');
-    await holdAt(rightCenter - 3, initial);
-    await holdAt(rightCenter + 3, swapped);
-    // 같은 카드를 놓지 않고 방향을 바꿔 반대쪽 슬롯 중앙선도 확인합니다.
-    await holdAt(leftCenter + 3, swapped);
-    await holdAt(leftCenter - 3, initial);
-    await page.mouse.up();
-    await expect(preview).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: '저장' })).toBeDisabled();
-  });
-}
-
-test('마우스로 넘치는 목록의 가장자리 카드를 잡고 있으면 목록이 움직이지 않는다', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 800 });
-  await openWorld(page, [alpha, noPlaza, empty, denied, added]);
-  const tools = page.getByRole('button', { name: '상단 도구 열기' });
-  if (await tools.isVisible()) await tools.click();
-  await openKingdomOrder(page);
-  const dialog = page.getByRole('dialog', { name: '저장소 관리' });
-  const strip = dialog.getByRole('group', { name: '왕국 목록' });
-  const cards = strip.getByRole('button');
-  await expect(cards).toHaveCount(5);
-  const scrollLeft = () => strip.evaluate((element) => element.scrollLeft);
-
-  // 마지막 카드의 가운데를 목록 오른쪽 경계에 맞추어 스크롤 여유를 남깁니다.
-  await strip.evaluate((list) => {
-    const items = list.querySelectorAll<HTMLElement>('button[data-kingdom]');
-    const last = items[items.length - 1];
-    list.scrollLeft = last.offsetLeft + last.offsetWidth / 2 - list.clientWidth;
-  });
-  const list = (await strip.boundingBox())!;
-  const last = (await cards.last().boundingBox())!;
-  const dragged = await cards.last().getAttribute('data-kingdom');
-  const x = Math.floor(list.x + list.width - 12);
-  const y = last.y + last.height / 2;
-  expect(x).toBeGreaterThan(last.x);
-
-  await page.mouse.move(x, y);
-  await page.waitForTimeout(300);
-  const resting = await orderStripLayout(strip);
-  expect(resting.scrollLeft).toBeGreaterThan(0);
-  expect(
-    await strip.evaluate(
-      (element) => element.scrollWidth - element.clientWidth,
-    ),
-  ).toBeGreaterThan(resting.scrollLeft);
-
-  const watch = await watchOrderStrip(strip);
-  await page.mouse.down();
-  await expect(cards.last()).toHaveAttribute('data-dragging', 'true');
-  await page.waitForTimeout(300);
-  await expectStillOrderStrip(watch, resting, dragged);
-
-  // 경계에서 포인터를 조금만 움직이고 멈춰도 기존 가로 자동 스크롤이 작동합니다.
-  await page.mouse.move(x + 2, y);
-  await expect.poll(scrollLeft).toBeGreaterThan(resting.scrollLeft);
-  await page.mouse.up();
-  await expect(strip.locator('[data-dragging]')).toHaveCount(0);
-});
-
-test.describe('터치 왕국 순서 조정', () => {
-  test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
-
-  test('스와이프로 목록을 스크롤하고 길게 누르면 드래그하며 중단 시 복원한다', async ({
-    page,
-    context,
-  }) => {
-    await openWorld(page, [alpha, noPlaza, empty, denied, added]);
-    await page.getByRole('button', { name: '상단 도구 열기' }).tap();
-    await openKingdomOrder(page, 'tap');
-    const strip = page.getByRole('group', { name: '왕국 목록' });
-    const cards = strip.getByRole('button');
-    const touch = await context.newCDPSession(page);
-    const scrollLeft = () => strip.evaluate((element) => element.scrollLeft);
-    const first = (await cards.first().boundingBox())!;
-    const list = (await strip.boundingBox())!;
-    const y = Math.round(first.y + first.height / 2);
-    const point = { x: Math.round(first.x + first.width / 2), y };
-    const start = () =>
-      touch.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [point],
-      });
-
-    await start();
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ x: point.x - 35, y }],
-    });
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchEnd',
-      touchPoints: [],
-    });
-    await expect.poll(scrollLeft).toBeGreaterThan(0);
-    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
-
-    // 오른쪽 가장자리 카드를 길게 누르고 가만히 있으면 목록이 움직이지 않습니다.
-    await strip.evaluate((list) => {
-      const items = list.querySelectorAll<HTMLElement>('button[data-kingdom]');
-      const last = items[items.length - 1];
-      list.scrollLeft =
-        last.offsetLeft + last.offsetWidth / 2 - list.clientWidth;
-    });
-    const edgeRest = await orderStripLayout(strip);
-    expect(edgeRest.scrollLeft).toBeGreaterThan(0);
-    const edgeKingdom = await cards.last().getAttribute('data-kingdom');
-    const edgeWatch = await watchOrderStrip(strip);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: Math.floor(list.x + list.width - 12), y }],
-    });
-    await expect(strip.locator('[data-dragging]')).toHaveCount(1);
-    await page.waitForTimeout(400);
-    await expectStillOrderStrip(edgeWatch, edgeRest, edgeKingdom);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchEnd',
-      touchPoints: [],
-    });
-    await expect(strip.locator('[data-dragging]')).toHaveCount(0);
-    expect(await orderStripLayout(strip)).toEqual(edgeRest);
-    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
-
-    await strip.evaluate((element) => (element.scrollLeft = 0));
-    const shortLayout = await orderCardLayout(cards.first());
-    await start();
-    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
-    await expectDragName(page.getByRole('dialog'), shortLayout, 'alpha');
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ x: Math.floor(list.x + list.width - 4), y }],
-    });
-    await expect.poll(scrollLeft).toBeGreaterThan(40);
-    await expect(cards.first()).toHaveAccessibleName(/noplaza.*1\/5/);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchCancel',
-      touchPoints: [],
-    });
-    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/5/);
-    await expect(
-      page.getByRole('button', { name: '저장', exact: true }),
-    ).toBeDisabled();
-  });
-
-  test('넘치지 않는 목록의 가장자리 카드를 길게 누르고 있으면 목록이 움직이지 않는다', async ({
-    page,
-    context,
-  }) => {
-    await openWorld(page, [alpha, noPlaza]);
-    const tools = page.getByRole('button', { name: '상단 도구 열기' });
-    if (await tools.isVisible()) await tools.tap();
-    await openKingdomOrder(page, 'tap');
-    const strip = page.getByRole('group', { name: '왕국 목록' });
-    const cards = strip.getByRole('button');
-    await expect(cards).toHaveCount(2);
-    expect(
-      await strip.evaluate((list) => list.scrollWidth <= list.clientWidth),
-    ).toBe(true);
-    const touch = await context.newCDPSession(page);
-    const first = (await cards.first().boundingBox())!;
-    const point = {
-      x: Math.round(first.x + 6),
-      y: Math.round(first.y + first.height / 2),
-    };
-    const dragged = await cards.first().getAttribute('data-kingdom');
-    await page.waitForTimeout(300);
-    const resting = await orderStripLayout(strip);
-
-    // 터치 시작 전부터 기록해 길게 누르기가 드래그로 바뀌는 순간도 확인합니다.
-    const watch = await watchOrderStrip(strip);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [point],
-    });
-    await expect(cards.first()).toHaveAttribute('data-dragging', 'true');
-    await page.waitForTimeout(400);
-    await expectStillOrderStrip(watch, resting, dragged);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchEnd',
-      touchPoints: [],
-    });
-    await expect(strip.locator('[data-dragging]')).toHaveCount(0);
-    expect((await orderStripLayout(strip)).scrollLeft).toBe(resting.scrollLeft);
-    await expect(cards.first()).toHaveAccessibleName(/alpha.*1\/2/);
-    await expect(
-      page.getByRole('button', { name: '저장', exact: true }),
-    ).toBeDisabled();
-  });
-});
-
 test('다른 탭의 순서 저장·모드 변경은 현재 탭의 구성과 초안에 영향을 주지 않는다', async ({
   page,
   context,
@@ -1765,16 +1409,19 @@ test('다른 탭의 순서 저장·모드 변경은 현재 탭의 구성과 초�
   await other.goto(`/?${params}`);
   await settled(other);
   const order = '저장소 관리';
-  for (const tab of [page, other]) await openKingdomOrder(tab);
+  for (const tab of [page, other])
+    await tab.getByRole('button', { name: '저장소 관리' }).click();
   const dialog = page.getByRole('dialog', { name: order });
-  await dialog.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
+  await dialog
+    .getByRole('button', { name: /alpha 순서 변경, 1/ })
+    .press('ArrowDown');
   const otherDialog = other.getByRole('dialog', { name: order });
   const callCount = github.calls.length;
   const otherCallCount = otherGitHub.calls.length;
   const historyLength = await other.evaluate(() => history.length);
   await otherDialog
-    .getByRole('button', { name: /alpha, 2/ })
-    .press('ArrowLeft');
+    .getByRole('button', { name: /alpha 순서 변경, 2/ })
+    .press('ArrowUp');
   await otherDialog.getByRole('button', { name: '저장', exact: true }).click();
   await other.getByRole('button', { name: '간단 모드' }).click();
 
@@ -1902,16 +1549,20 @@ test('마지막 왕국을 제거하면 빈 주소 구성을 새로고침해도 �
   await expect(page.getByRole('button', { name: '새로 고침' })).toBeDisabled();
   expect(savedRepositories(page)).toEqual(['']);
   await page.getByRole('button', { name: '저장소 관리' }).click();
-  await expect(page.getByRole('tab', { name: '순서 조정' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /순서 변경, / })).toHaveCount(
+    0,
+  );
 });
 
 test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에도 상대 순서는 유지된다', async ({
   page,
 }) => {
   await openWorld(page, [alpha, noPlaza, empty]);
-  await openKingdomOrder(page);
+  await page.getByRole('button', { name: '저장소 관리' }).click();
   const order = page.getByRole('dialog', { name: '저장소 관리' });
-  await order.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
+  await order
+    .getByRole('button', { name: /alpha 순서 변경, 1/ })
+    .press('ArrowDown');
   await order.getByRole('button', { name: '저장', exact: true }).click();
 
   await page.getByRole('button', { name: '저장소 관리' }).click();
@@ -1937,462 +1588,54 @@ test('사용자 순서에서 추가한 왕국은 끝에 놓이고 제거 후에�
     .toEqual([noPlaza, empty, added]);
 });
 
-for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`드래그 대상 카드의 이동 효과 (${reducedMotion})`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion });
-    await openWorld(page, [alpha, noPlaza]);
-    await openKingdomOrder(page);
-    const strip = page.getByRole('group', { name: '왕국 목록' });
-    const source = strip.getByRole('button', { name: /alpha,/ });
-    const target = strip.getByRole('button', { name: /noplaza,/ });
-    const first = (await source.boundingBox())!;
-    const second = (await target.boundingBox())!;
-
-    await strip.evaluate((element) => {
-      const observer = new MutationObserver(() => {
-        if (
-          !element.firstElementChild
-            ?.getAttribute('data-kingdom')
-            ?.endsWith('/noplaza')
-        )
-          return;
-        const moving = Array.from(element.children)
-          .filter((card) =>
-            card
-              .getAnimations()
-              .some(({ id }) => id === 'kingdom-card-reorder'),
-          )
-          .map((card) => card.getAttribute('data-kingdom'));
-        element.setAttribute('data-observed-motion', moving.join(','));
-        observer.disconnect();
-      });
-      observer.observe(element, { childList: true });
-    });
-
-    await page.mouse.move(
-      first.x + first.width / 2,
-      first.y + first.height / 2,
-    );
-    await page.mouse.down();
-    await page.mouse.move(
-      second.x + second.width * 0.8,
-      second.y + second.height / 2,
-    );
-    await expect(target).toHaveAccessibleName(/noplaza, 1\/2/);
-    await expect(strip).toHaveAttribute(
-      'data-observed-motion',
-      reducedMotion === 'reduce' ? '' : noPlaza,
-    );
-    await page.mouse.up();
-  });
-}
-
-async function orderCardLayout(card: Locator) {
-  return card.evaluate((element) => {
-    const bounds = element.getBoundingClientRect();
-    const palace = element
-      .querySelector(':scope > :is(svg, img)')!
-      .getBoundingClientRect();
-    const name = element
-      .querySelector('.kingdom-order-name')!
-      .getBoundingClientRect();
-    const round = (value: number) => Math.round(value * 10) / 10;
-    return {
-      width: round(bounds.width),
-      height: round(bounds.height),
-      palaceLeft: round(palace.left - bounds.left),
-      palaceTop: round(palace.top - bounds.top),
-      palaceBottom: round(palace.bottom - bounds.top),
-      nameLeft: round(name.left - bounds.left),
-      nameTop: round(name.top - bounds.top),
-      nameRight: round(name.right - bounds.left),
-      nameBottom: round(name.bottom - bounds.top),
-    };
-  });
-}
-
-type OrderStripLayout = {
-  scrollLeft: number;
-  cards: {
-    kingdom?: string;
-    left: number;
-    top: number;
-    offsetLeft: number;
-    offsetWidth: number;
-    reordering: boolean;
-  }[];
-};
-
-type OrderStripFrame = { dragging: boolean; layout: OrderStripLayout };
-
-async function orderStripLayout(strip: Locator): Promise<OrderStripLayout> {
-  return strip.evaluate((list) => ({
-    scrollLeft: Math.round(list.scrollLeft),
-    cards: Array.from(
-      list.querySelectorAll<HTMLElement>('button[data-kingdom]'),
-      (card) => {
-        const box = card.getBoundingClientRect();
-        return {
-          kingdom: card.dataset.kingdom,
-          left: Math.round(box.left),
-          top: Math.round(box.top),
-          offsetLeft: card.offsetLeft,
-          offsetWidth: card.offsetWidth,
-          reordering: card
-            .getAnimations()
-            .some((animation) => animation.id === 'kingdom-card-reorder'),
-        };
-      },
-    ),
-  }));
-}
-
-// Records the strip layout every animation frame until the returned stop is called.
-async function watchOrderStrip(strip: Locator) {
-  await strip.evaluate((list) => {
-    const frames: { dragging: boolean; layout: unknown }[] = [];
-    let frame = 0;
-    const record = () => {
-      frames.push({
-        dragging: list.querySelector('[data-dragging]') !== null,
-        layout: {
-          scrollLeft: Math.round(list.scrollLeft),
-          cards: Array.from(
-            list.querySelectorAll<HTMLElement>('button[data-kingdom]'),
-            (card) => {
-              const box = card.getBoundingClientRect();
-              return {
-                kingdom: card.dataset.kingdom,
-                left: Math.round(box.left),
-                top: Math.round(box.top),
-                offsetLeft: card.offsetLeft,
-                offsetWidth: card.offsetWidth,
-                reordering: card
-                  .getAnimations()
-                  .some((animation) => animation.id === 'kingdom-card-reorder'),
-              };
-            },
-          ),
-        },
-      });
-      frame = requestAnimationFrame(record);
-    };
-    record();
-    Object.assign(list, {
-      stopOrderWatch: () => {
-        cancelAnimationFrame(frame);
-        return frames;
-      },
-    });
-  });
-  return async () =>
-    (await strip.evaluate((list) =>
-      (
-        list as HTMLElement & {
-          stopOrderWatch: () => { dragging: boolean; layout: unknown }[];
-        }
-      ).stopOrderWatch(),
-    )) as OrderStripFrame[];
-}
-
-async function expectStillOrderStrip(
-  stop: () => Promise<OrderStripFrame[]>,
-  resting: OrderStripLayout,
-  dragged: string | null,
-) {
-  const others = (layout: OrderStripLayout) => ({
-    scrollLeft: layout.scrollLeft,
-    cards: layout.cards.filter(({ kingdom }) => kingdom !== dragged),
-  });
-  const frames = await stop();
-  expect(frames.filter(({ dragging }) => dragging).length).toBeGreaterThan(3);
-  for (const { layout } of frames)
-    expect(others(layout)).toEqual(others(resting));
-}
-
-async function expectDragName(
-  dialog: Locator,
-  before: Awaited<ReturnType<typeof orderCardLayout>>,
-  text: string,
-) {
-  const preview = dialog.locator('.kingdom-order-drag-card');
-  const name = preview.locator('.kingdom-order-name');
-  const label = name.locator('.kingdom-name-static');
-  await expect(preview).toHaveCSS('opacity', '0.5');
-  await expect(label).toBeVisible();
-  await expect(label).toHaveText(text);
-  await expect(name).toHaveCSS('white-space', 'nowrap');
-  expect(
-    await label.evaluate((element) => {
-      const text = element.getBoundingClientRect();
-      const clip = element.parentElement!.getBoundingClientRect();
-      return text.left >= clip.left - 0.1 && text.right <= clip.right + 0.1;
-    }),
-  ).toBe(true);
-
-  const layout = await orderCardLayout(preview);
-  expect(layout).toEqual(before);
-  expect(layout.nameTop).toBeGreaterThan(layout.palaceBottom);
-  expect(layout.nameBottom).toBeLessThan(layout.height);
-  expect(layout.nameLeft).toBeGreaterThan(0);
-  expect(layout.nameRight).toBeLessThan(layout.width);
-  await expect(dialog.locator('[data-marquee]')).toHaveCount(0);
-  await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
-}
-
-async function expectTooltipFits(dialog: Locator) {
-  const tooltip = dialog.locator('.kingdom-name-tooltip');
-  const body = dialog.locator('.dialog-body');
-  await expect
-    .poll(async () => {
-      const label = (await tooltip.boundingBox())!;
-      const bounds = (await body.boundingBox())!;
-      return (
-        label.y >= bounds.y &&
-        label.y + label.height <= bounds.y + bounds.height + 0.1
-      );
-    })
-    .toBe(true);
-}
-
-const longKingdom = 'angular-internationalization-reference-ko';
-const otherLongKingdom =
-  'angular-internationalization-reference-documentation-and-translation-guides-en';
-
-async function expectMarqueeStart(marquee: Locator) {
-  await expect(marquee).toHaveText(longKingdom);
-  await expect(marquee).toBeVisible();
-  const [initial, beforeDelay, atDelay, afterDelay] = await marquee.evaluate(
-    async (element) => {
-      const [animation] = element.getAnimations();
-      animation.pause();
-      await animation.ready;
-      const viewport = element.parentElement!;
-      return [0, 999, 1000, 1100].map((time) => {
-        animation.currentTime = time;
-        return (
-          element.getBoundingClientRect().left -
-          viewport.getBoundingClientRect().left
-        );
-      });
-    },
-  );
-  expect([initial, beforeDelay, atDelay]).toEqual([0, 0, 0]);
-  expect(afterDelay).toBeLessThan(0);
-}
-
-for (const mode of ['world', 'simple'] as const) {
-  test(`긴 왕국 이름은 실제 너비에 맞춰 앞뒤를 표시한다 (${mode})`, async ({
+for (const width of [411, 1280]) {
+  test(`단일 저장소 관리 화면의 순서 초안은 저장 전까지 폐기할 수 있다 (${width}px)`, async ({
     page,
   }) => {
-    await openWorld(
-      page,
-      [alpha, `owner/${longKingdom}`, `owner/${otherLongKingdom}`],
-      mode,
-    );
-    await openKingdomOrder(page);
+    await page.setViewportSize({ width, height: 850 });
+    const github = await openWorld(page, [alpha, noPlaza]);
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    if (await tools.isVisible()) await tools.click();
+    const open = page.getByRole('button', { name: '저장소 관리' });
+    await open.click();
     const dialog = page.getByRole('dialog', { name: '저장소 관리' });
-    const card = dialog.getByRole('button', { name: `${longKingdom}, 2/3` });
-    const name = card.locator('.kingdom-name-static');
-    const marquee = card.locator('[data-marquee]');
-    const shortCard = dialog.getByRole('button', { name: 'alpha, 1/3' });
-    await expect(shortCard.locator('.kingdom-name-static')).toHaveText('alpha');
-    await expect(name).toHaveText(/^ang.*….*ko$/);
-    await expect(dialog.locator('.kingdom-name-static').last()).toHaveText(
-      /^ang.*….*en$/,
-    );
-    const shortLayout = await orderCardLayout(shortCard);
-    const longLayout = await orderCardLayout(card);
-    const truncated = (await name.textContent())!;
-
-    await shortCard.hover();
-    await page.mouse.down();
-    await expectDragName(dialog, shortLayout, 'alpha');
-    await page.mouse.up();
-    await expect(dialog.locator('.kingdom-order-drag-card')).toHaveCount(0);
-
-    await card.hover();
-    await expectMarqueeStart(marquee);
-    await expect(name).toBeHidden();
-    await expect(card.locator('[title]')).toHaveCount(0);
-    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
-
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'hidden', {
-        configurable: true,
-        value: true,
-      });
-      document.dispatchEvent(new Event('visibilitychange'));
+    const names = dialog.locator('.repository-edit-name');
+    await expect(dialog.getByRole('tablist')).toHaveCount(0);
+    const calls = github.calls.length;
+    const handle = dialog.getByRole('button', {
+      name: `${alpha} 순서 변경, 1/2`,
     });
-    await expect(marquee).toHaveCount(0);
-    await page.evaluate(() => {
-      Reflect.deleteProperty(document, 'hidden');
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await expect(marquee).toHaveCount(1);
-
-    await page.mouse.down();
-    await expectDragName(dialog, longLayout, truncated);
-    await page.mouse.up();
-    await expect(dialog.locator('.kingdom-order-drag-card')).toHaveCount(0);
-    await expectMarqueeStart(marquee);
-
-    await dialog.getByRole('heading').hover();
-    await expect(marquee).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'alpha, 1/3' }).focus();
-    await page.keyboard.press('Tab');
-    await expect(card).toBeFocused();
-    await expectMarqueeStart(marquee);
-
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect(marquee).toHaveCount(0);
-    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveText(
-      longKingdom,
-    );
-    await dialog
-      .getByRole('button', { name: `${otherLongKingdom}, 3/3` })
-      .hover();
-    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveText(
-      otherLongKingdom,
-    );
-    await expectTooltipFits(dialog);
-    await dialog.getByRole('heading').hover();
-    await card.evaluate((element) => {
-      element.style.flexBasis = '450px';
-    });
-    await expect(name).toHaveText(longKingdom);
-    await expect(dialog.locator('.kingdom-name-tooltip')).toHaveCount(0);
+    await handle.press('ArrowDown');
+    await expect(names).toHaveText([noPlaza, alpha]);
+    expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    if (await tools.isVisible()) await tools.click();
+    await open.click();
+    await expect(names).toHaveText([alpha, noPlaza]);
+    await handle.press('ArrowDown');
+    await dialog.getByRole('button', { name: '저장', exact: true }).click();
+    await expect.poll(() => savedRepositories(page)).toEqual([noPlaza, alpha]);
+    expect(github.calls).toHaveLength(calls);
   });
 }
 
-test.describe('긴 왕국 이름 터치', () => {
-  test.use({ viewport: { width: 411, height: 800 }, hasTouch: true });
-
-  test('이름을 짧게 탭하면 전체 이름을 표시하고 길게 누르면 드래그한다', async ({
-    page,
-    context,
-  }) => {
-    await openWorld(page, [
-      `owner/${longKingdom}`,
-      alpha,
-      `owner/${otherLongKingdom}`,
-    ]);
-    await page.getByRole('button', { name: '상단 도구 열기' }).tap();
-    await openKingdomOrder(page, 'tap');
-    const dialog = page.getByRole('dialog', { name: '저장소 관리' });
-    const card = dialog.getByRole('button', { name: `${longKingdom}, 1/3` });
-    const name = card.locator('.kingdom-order-name');
-    const tooltip = dialog.locator('.kingdom-name-tooltip');
-    await name.tap();
-    await expect(tooltip).toHaveText(longKingdom);
-    await expect(dialog.locator('[data-marquee]')).toHaveCount(0);
-    await expect(name).toHaveCSS('white-space', 'nowrap');
-    const other = dialog.getByRole('button', {
-      name: `${otherLongKingdom}, 3/3`,
-    });
-    const firstTooltip = (await tooltip.boundingBox())!;
-    await other.locator('.kingdom-order-name').tap();
-    await expect(tooltip).toHaveText(otherLongKingdom);
-    await expect(tooltip).toHaveCSS(
-      'color',
-      await other.evaluate((element) => getComputedStyle(element).color),
-    );
-    expect(
-      await tooltip.evaluate((element) => {
-        const text = document.createRange();
-        text.selectNodeContents(element);
-        return text.getClientRects().length;
-      }),
-    ).toBeGreaterThan(1);
-    await expectTooltipFits(dialog);
-    const nextTooltip = (await tooltip.boundingBox())!;
-    const panel = (await dialog.boundingBox())!;
-    expect(nextTooltip.x).toBeGreaterThan(firstTooltip.x);
-    expect(nextTooltip.x + nextTooltip.width).toBeLessThanOrEqual(
-      panel.x + panel.width,
-    );
-    await dialog.getByRole('heading').tap();
-    await expect(tooltip).toHaveCount(0);
-
-    const label = name.locator('.kingdom-name-static');
-    await expect(label).toHaveText(/^ang.*….*ko$/);
-    const truncated = (await label.textContent())!;
-    const before = await orderCardLayout(card);
-    await name.tap();
-    const box = (await name.boundingBox())!;
-    const touch = await context.newCDPSession(page);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
-    });
-    await expectDragName(dialog, before, truncated);
-    await touch.send('Input.dispatchTouchEvent', {
-      type: 'touchCancel',
-      touchPoints: [],
-    });
-    await expect(dialog.locator('.kingdom-order-drag-card')).toHaveCount(0);
-    await expect(tooltip).toHaveCount(0);
-    await expect(card).toHaveAccessibleName(`${longKingdom}, 1/3`);
-    await expect(label).toBeVisible();
-    await expect(label).toHaveText(truncated);
-    expect(await orderCardLayout(card)).toEqual(before);
-  });
-});
-
-test('저장소 탭 전환은 순서 초안을 확인하고 취소하면 유지한다', async ({
-  page,
-}) => {
-  const github = await openWorld(page, [alpha, noPlaza]);
-  await openKingdomOrder(page);
-  const order = page.getByRole('tab', { name: '순서 조정' });
-  const selection = page.getByRole('tab', { name: '저장소 선택' });
-  const calls = github.calls.length;
-  await page.getByRole('button', { name: /alpha, 1/ }).press('ArrowRight');
-  await expect(page.getByRole('button', { name: /alpha, 2/ })).toBeFocused();
-  page.once('dialog', (confirmation) => confirmation.dismiss());
-  await selection.click();
-  await expect(order).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', { name: /alpha, 2/ })).toBeVisible();
-  expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
-
-  page.once('dialog', (confirmation) => confirmation.accept());
-  await selection.click();
-  await expect(selection).toHaveAttribute('aria-selected', 'true');
-  await selection.press('ArrowRight');
-  await expect(order).toBeFocused();
-  await order.press('Enter');
-  await expect(page.getByRole('button', { name: /alpha, 1/ })).toBeVisible();
-  expect(github.calls).toHaveLength(calls);
-
-  await page.keyboard.press('Escape');
-  const trigger = page.getByRole('button', { name: '저장소 관리' });
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await expect(selection).toHaveAttribute('aria-selected', 'true');
-});
-
-test('저장소 선택 탭의 체크 초안은 승인한 뒤에만 버린다', async ({ page }) => {
-  await openWorld(page, [alpha, noPlaza]);
+test('긴 저장소 이름을 펼쳐 확인할 수 있다', async ({ page }) => {
+  await page.setViewportSize({ width: 411, height: 850 });
+  const slug =
+    'owner/angular-internationalization-reference-documentation-and-translation-guides-en';
+  await openWorld(page, [alpha, slug]);
+  const tools = page.getByRole('button', { name: '상단 도구 열기' });
+  if (await tools.isVisible()) await tools.click();
   await page.getByRole('button', { name: '저장소 관리' }).click();
-  const dialog = page.getByRole('dialog', { name: '저장소 관리' });
-  const selection = dialog.getByRole('tab', { name: '저장소 선택' });
-  const order = dialog.getByRole('tab', { name: '순서 조정' });
-  await dialog.getByLabel('GitHub 계정 또는 저장소').fill(owner);
-  await dialog.getByRole('button', { name: '목록 보기' }).click();
-  const checkbox = dialog
-    .getByRole('group', { name: '저장소 선택' })
-    .getByLabel(alpha);
-  await checkbox.uncheck();
-  page.once('dialog', (confirmation) => confirmation.dismiss());
-  await order.click();
-  await expect(selection).toHaveAttribute('aria-selected', 'true');
-  await expect(checkbox).not.toBeChecked();
-  page.once('dialog', (confirmation) => confirmation.accept());
-  await order.click();
-  await expect(order).toHaveAttribute('aria-selected', 'true');
-  await selection.click();
-  await expect(dialog.getByLabel('GitHub 계정 또는 저장소')).toHaveValue('');
-  expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
+  const name = page
+    .getByRole('dialog', { name: '저장소 관리' })
+    .getByRole('button', { name: slug, exact: true });
+  await expect(name).toHaveAttribute('title', slug);
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await name.click();
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  await expect(name).toHaveCSS('white-space', 'normal');
+  await name.click();
+  await expect(name).toHaveAttribute('aria-expanded', 'false');
 });

@@ -1,4 +1,3 @@
-import { openKingdomOrder } from './settings-helpers.ts';
 import type { Report } from '../server/model.ts';
 import {
   added,
@@ -1432,12 +1431,13 @@ for (const width of [1280, 320, 390, 411]) {
       await expect(page.getByRole('dialog')).toHaveCount(0);
 
       await setTools(true);
-      await openKingdomOrder(page);
+      await page.getByRole('button', { name: '저장소 관리' }).click();
       const order = page.getByRole('dialog', { name: '저장소 관리' });
-      const card = order.locator('.kingdom-order-card').first();
-      await card.scrollIntoViewIfNeeded();
-      const box = await card.boundingBox();
-      if (!box) throw new Error('드래그할 왕국 카드가 없습니다.');
+      const row = order.locator('.repository-edit-list > li').first();
+      const handle = row.locator('.repository-edit-handle');
+      await handle.scrollIntoViewIfNeeded();
+      const box = await handle.boundingBox();
+      if (!box) throw new Error('드래그할 왕국 핸들이 없습니다.');
 
       // CSS/WAAPI 목록에는 드래그의 자바스크립트 프레임이 포함되지 않는다.
       await page.evaluate(() => {
@@ -1456,8 +1456,8 @@ for (const width of [1280, 320, 390, 411]) {
       const y = box.y + box.height / 2;
       await page.mouse.move(x, y);
       await page.mouse.down();
-      await expect(card).toHaveAttribute('data-dragging', 'true');
-      await page.mouse.move(x + 10, y);
+      await expect(row).toHaveAttribute('data-dragging', 'true');
+      await page.mouse.move(x, y + 10);
       await page.clock.runFor(64);
       expect(await frames()).not.toBe(beforeDrag);
       await page.mouse.up();
