@@ -316,6 +316,21 @@ test.describe('저장소 설정', () => {
     );
     await expect(dialog.getByRole('status')).toHaveText('변경 없음');
     expect(github.count('repository')).toBe(0);
+
+    // 추가 예정인 저장소를 다시 입력해도 접근을 다시 확인하지 않습니다.
+    const input = dialog.getByLabel('GitHub 계정 또는 저장소');
+    const add = dialog.getByRole('button', { name: '추가', exact: true });
+    await input.fill(added);
+    await add.click();
+    await expect(dialog.getByRole('status')).toHaveText('추가 1개 · 제거 0개');
+    expect(github.count('repository', added)).toBe(1);
+    await input.fill(added);
+    await add.click();
+    await expect(dialog.getByRole('alert')).toHaveText(
+      `${added} · 이미 편집 목록에 있는 저장소입니다.`,
+    );
+    await expect(dialog.getByRole('status')).toHaveText('추가 1개 · 제거 0개');
+    expect(github.count('repository', added)).toBe(1);
   });
 
   test('편집 목록에서 제거하면 체크 상태와 맞고 취소하면 버린다', async ({

@@ -347,20 +347,28 @@ function RepositoryPanel({
       setError('owner, owner/repo 또는 GitHub 저장소 주소를 입력하세요.');
       return;
     }
+    const listed = (target: string) =>
+      changes.get(target) ?? existing.has(target);
+    const duplicate = (target: string) =>
+      setError(`${target} · 이미 편집 목록에 있는 저장소입니다.`);
+    // An input already in the draft is answered without a request.
+    if (listed(slug)) {
+      duplicate(slug);
+      return;
+    }
     void run(async (signal) => {
       // A kingdom on the map needs no access check to return to the list.
-      const known = regions.find((region) => region.slug === slug)?.slug;
-      const repo = known ? undefined : await verify(slug, signal);
+      const repo = existing.has(slug) ? undefined : await verify(slug, signal);
       if (signal.aborted) return;
+      // GitHub may answer with another canonical name than the one entered.
       const target = repo?.slug ?? slug;
-      if (changes.get(target) ?? existing.has(target)) {
-        setError(`${target} · 이미 편집 목록에 있는 저장소입니다.`);
+      if (listed(target)) {
+        duplicate(target);
         return;
       }
       // The input joins the same draft as the lists; 저장 applies it.
       if (repo) checked.current.set(target, repo);
       toggle(target, true);
-      setHistory(readHistory());
       setValue('');
     });
   }
