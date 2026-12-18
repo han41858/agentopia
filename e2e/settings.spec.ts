@@ -1568,6 +1568,7 @@ for (const width of [411, 1280]) {
     expect(savedRepositories(page)).toEqual([alpha, noPlaza]);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    if (await tools.isVisible()) await tools.click();
     await open.click();
     await expect(names).toHaveText([alpha, noPlaza]);
     await handle.press('ArrowDown');
