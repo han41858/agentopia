@@ -3235,8 +3235,32 @@ for (const width of [1280, 411, 390, 320]) {
           gap: art.y - square.y - square.height,
           clearances: [
             junction.y - square.y - square.height,
-            pr.y - junction.y - junction.height,
+            // The facility art stays clear of the junction button.
+            art.y - junction.y - junction.height,
           ],
+          // Only the marker's own top padding goes under the junction button.
+          overlap: junction.y + junction.height - pr.y,
+          padding: art.y - pr.y,
+          targets: await page.evaluate(
+            ([junction, art]) => {
+              const at = (x: number, y: number) => {
+                const target = document
+                  .elementFromPoint(x, y)
+                  ?.closest('[data-road-role], .facility-marker');
+                return target?.matches('.facility-marker')
+                  ? 'facility'
+                  : target?.getAttribute('data-road-role');
+              };
+              const middle = junction.x + junction.width / 2;
+              return [
+                at(middle, junction.y + 1),
+                at(middle, junction.y + junction.height - 0.5),
+                at(art.x + art.width / 2, art.y + 1),
+                at(art.x + 1, art.y + art.height / 2),
+              ];
+            },
+            [junction, art],
+          ),
           sizes: [square, junction, pr, art].map(({ width, height }) => [
             width,
             height,
@@ -3464,6 +3488,16 @@ for (const width of [1280, 411, 390, 320]) {
         expect(current.sizes).toEqual(previous.sizes);
         for (const gap of current.clearances)
           expect(gap).toBeGreaterThanOrEqual(-0.1);
+        // The facility is drawn up to the junction button; where the two
+        // boxes meet, each point still belongs to one target.
+        expect(current.overlap).toBeGreaterThan(0);
+        expect(current.overlap).toBeLessThanOrEqual(current.padding + 0.1);
+        expect(current.targets).toEqual([
+          'road',
+          'road',
+          'facility',
+          'facility',
+        ]);
 
         const empty = crowded === 2 ? 9 : 2;
         const [zero, one, many, normal, boss, group] = await Promise.all(
