@@ -479,26 +479,31 @@
 .repository-edit-list {
   position: relative;
   display: grid;
-  gap: 2px;
   min-width: 0;
   margin: 0;
-  padding: 4px 6px;
+  padding: 0 6px;
   border: 1px solid var(--rim);
   border-radius: 7px;
   font-size: 12px;
   list-style: none;
 }
 .repository-edit-list li {
+  min-width: 0;
+}
+.repository-edit-row {
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
   min-height: 28px;
 }
-.repository-edit-list li[data-dragging] {
-  z-index: 1;
-  outline: 1px dashed currentColor;
+.repository-edit-list li[data-insertion-slot] {
+  outline: 1px dashed #e6daf1;
   outline-offset: -1px;
+  border-radius: 5px;
+}
+.repository-edit-list [data-dragging] .repository-edit-row {
+  position: relative;
+  z-index: 1;
   border-radius: 5px;
   background: var(--panel);
 }
@@ -521,9 +526,6 @@
   cursor: grabbing;
 }
 @media (any-pointer: coarse) {
-  .repository-edit-list li {
-    min-height: 48px;
-  }
   .repository-edit-list .repository-history-forget {
     width: 44px;
     height: 44px;

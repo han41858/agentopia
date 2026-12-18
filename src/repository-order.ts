@@ -10,6 +10,7 @@ type Gesture = {
   id: number;
   scope: object;
   row: HTMLLIElement;
+  content: HTMLElement;
   handle: HTMLButtonElement;
   scroller: HTMLElement;
   mode: 'pending' | 'scroll' | 'drag';
@@ -35,15 +36,16 @@ function slotCenter(row: HTMLLIElement) {
 
 function positionRow(list: HTMLElement, active: Gesture) {
   const center = active.y + active.grabOffset - listTop(list);
-  const { row } = active;
+  const { row, content } = active;
+  const height = row.offsetHeight;
   const top = Math.max(
     0,
-    Math.min(
-      list.clientHeight - row.offsetHeight,
-      center - row.offsetHeight / 2,
-    ),
+    Math.min(list.clientHeight - height, center - height / 2),
   );
-  row.style.translate = `0 ${top - row.offsetTop}px`;
+  const offset = top - row.offsetTop;
+  // The list item stays in flow as the current insertion slot.
+  content.style.translate = `0 ${offset}px`;
+  row.toggleAttribute('data-insertion-slot', Math.abs(offset) >= 1);
   return center;
 }
 
@@ -77,7 +79,8 @@ export function useRepositoryOrder(
   function clear(current: Gesture) {
     gesture.current = null;
     cancelAnimationFrame(frame.current);
-    current.row.style.removeProperty('translate');
+    current.content.style.removeProperty('translate');
+    current.row.removeAttribute('data-insertion-slot');
     if (list.current?.hasPointerCapture(current.id))
       list.current.releasePointerCapture(current.id);
     setActive(false);
@@ -153,9 +156,11 @@ export function useRepositoryOrder(
     const host = list.current;
     const handle = event.currentTarget;
     const row = handle.closest('li');
+    const content = handle.closest<HTMLElement>('.repository-edit-row');
     if (
       !host ||
       !row ||
+      !content ||
       disabled ||
       items.length < 2 ||
       gesture.current ||
@@ -176,6 +181,7 @@ export function useRepositoryOrder(
       id: event.pointerId,
       scope,
       row,
+      content,
       handle,
       scroller,
       mode: touch ? 'pending' : 'drag',

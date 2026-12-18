@@ -436,50 +436,52 @@ function RepositoryPanel({
                     data-dragging={sort.dragging === slug || undefined}
                     data-change={existing.has(slug) ? undefined : 'add'}
                   >
-                    <button
-                      className="repository-edit-handle repository-history-forget"
-                      type="button"
-                      aria-label={`${slug} 순서 변경, ${index + 1}/${editing.length}`}
-                      aria-keyshortcuts="ArrowUp ArrowDown"
-                      title="끌거나 위·아래 방향키로 이동"
-                      disabled={pending || editing.length < 2}
-                      onPointerDown={(event) => sort.start(event, index)}
-                      onKeyDown={(event) => sort.keyboard(event, index)}
-                      onContextMenu={(event) => event.preventDefault()}
-                    >
-                      <GripVertical size={16} aria-hidden="true" />
-                    </button>
-                    <span
-                      className="repository-edit-glyph kingdom-theme"
-                      style={kingdomTheme(slug)}
-                      aria-hidden="true"
-                    >
-                      <WorldArt sprite="palace" size={22} />
-                    </span>
-                    <button
-                      className="repository-edit-name"
-                      type="button"
-                      title={slug}
-                      aria-expanded={expandedName === slug}
-                      disabled={busy}
-                      onClick={() =>
-                        setExpandedName((name) =>
-                          name === slug ? undefined : slug,
-                        )
-                      }
-                    >
-                      {slug}
-                    </button>
-                    <button
-                      className="repository-history-forget"
-                      type="button"
-                      aria-label={`${slug} 제거`}
-                      title="목록에서 제거"
-                      disabled={busy}
-                      onClick={() => toggle(slug, false)}
-                    >
-                      <X size={14} aria-hidden="true" />
-                    </button>
+                    <div className="repository-edit-row">
+                      <button
+                        className="repository-edit-handle repository-history-forget"
+                        type="button"
+                        aria-label={`${slug} 순서 변경, ${index + 1}/${editing.length}`}
+                        aria-keyshortcuts="ArrowUp ArrowDown"
+                        title="끌거나 위·아래 방향키로 이동"
+                        disabled={pending || editing.length < 2}
+                        onPointerDown={(event) => sort.start(event, index)}
+                        onKeyDown={(event) => sort.keyboard(event, index)}
+                        onContextMenu={(event) => event.preventDefault()}
+                      >
+                        <GripVertical size={16} aria-hidden="true" />
+                      </button>
+                      <span
+                        className="repository-edit-glyph kingdom-theme"
+                        style={kingdomTheme(slug)}
+                        aria-hidden="true"
+                      >
+                        <WorldArt sprite="palace" size={22} />
+                      </span>
+                      <button
+                        className="repository-edit-name"
+                        type="button"
+                        title={slug}
+                        aria-expanded={expandedName === slug}
+                        disabled={busy}
+                        onClick={() =>
+                          setExpandedName((name) =>
+                            name === slug ? undefined : slug,
+                          )
+                        }
+                      >
+                        {slug}
+                      </button>
+                      <button
+                        className="repository-history-forget"
+                        type="button"
+                        aria-label={`${slug} 제거`}
+                        title="목록에서 제거"
+                        disabled={busy}
+                        onClick={() => toggle(slug, false)}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>

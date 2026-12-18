@@ -142,6 +142,8 @@ test.describe('저장소 설정', () => {
   });
 
   async function openAccountList(page: Page) {
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    if (await tools.isVisible()) await tools.click();
     await page.getByRole('button', { name: '저장소 관리' }).click();
     const dialog = page.getByRole('dialog', { name: '저장소 관리' });
     await dialog.getByLabel('GitHub 계정 또는 저장소').fill(owner);
@@ -354,29 +356,72 @@ test.describe('저장소 설정', () => {
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
   });
 
-  for (const mode of ['world', 'simple'] as const) {
-    test(`편집 목록에서 행의 중앙을 넘어 이동하고 일괄 저장한다 (${mode})`, async ({
+  for (const [mode, width] of [
+    ['world', 360],
+    ['world', 1280],
+    ['simple', 360],
+    ['simple', 1280],
+  ] as const) {
+    test(`편집 목록에서 삽입 슬롯을 따라 이동하고 일괄 저장한다 (${mode}, ${width}px)`, async ({
       page,
     }) => {
-      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.setViewportSize({ width, height: 800 });
       const github = await openWorld(page, [alpha, noPlaza, empty], mode);
       const { dialog, options, save } = await openAccountList(page);
+      await expect(options.getByLabel(added)).toBeVisible();
       const list = dialog.getByRole('list', { name: '월드맵 왕국' });
+      const rows = list.getByRole('listitem');
       const names = list.locator('.repository-edit-name');
+      const slot = list.locator('[data-insertion-slot]');
+      const moving = list.locator('[data-dragging] .repository-edit-row');
+      const listHeight = () =>
+        list.evaluate((node) => node.getBoundingClientRect().height);
       const handle = list.getByRole('button', { name: /alpha 순서 변경/ });
       await handle.scrollIntoViewIfNeeded();
+      const height = await listHeight();
+      expect(height).toBe(3 * 28 + 2);
+      await expect(rows.first()).toHaveCSS('outline-style', 'none');
       const source = (await handle.boundingBox())!;
-      const neighbor = (await list.getByRole('listitem').nth(1).boundingBox())!;
+      const origin = (await rows.first().boundingBox())!;
+      const neighbor = (await rows.nth(1).boundingBox())!;
       const x = source.x + source.width / 2;
+      const start = source.y + source.height / 2;
       const middle = neighbor.y + neighbor.height / 2;
-      await page.mouse.move(x, source.y + source.height / 2);
+      await page.mouse.move(x, start);
       await page.mouse.down();
+      await expect(moving).toHaveCount(1);
+      await expect(slot).toHaveCount(0);
+      expect(await listHeight()).toBe(height);
+
       await page.mouse.move(x, middle - 3);
       await expect(names).toHaveText([alpha, noPlaza, empty]);
+      await expect(slot).toHaveCSS('outline-style', 'dashed');
+      expect(await slot.boundingBox()).toEqual(origin);
+      expect(await rows.nth(1).boundingBox()).toEqual(neighbor);
+      await expect(moving).toHaveCSS('outline-style', 'none');
+      expect(await listHeight()).toBe(height);
+
       await page.mouse.move(x, middle + 3);
       await expect(names).toHaveText([noPlaza, alpha, empty]);
+      expect(await slot.boundingBox()).toEqual(neighbor);
+      expect(await moving.boundingBox()).toMatchObject({
+        width: neighbor.width,
+        height: neighbor.height,
+      });
+      expect(await listHeight()).toBe(height);
+
+      await page.mouse.move(x, start - 3);
+      await expect(names).toHaveText([alpha, noPlaza, empty]);
+      await expect(slot).toHaveCount(0);
+      expect(await listHeight()).toBe(height);
+      await page.mouse.move(x, middle + 3);
+      await expect(names).toHaveText([noPlaza, alpha, empty]);
+      await expect(slot).toHaveCount(1);
       await expect(save).toBeDisabled();
       await page.mouse.up();
+      await expect(slot).toHaveCount(0);
+      await expect(moving).toHaveCount(0);
+      expect(await listHeight()).toBe(height);
       await expect(save).toBeEnabled();
       expect(savedRepositories(page)).toEqual([alpha, noPlaza, empty]);
       await page.keyboard.press('Escape');
@@ -456,7 +501,7 @@ test.describe('저장소 설정', () => {
   });
 
   test.describe('좁은 터치 화면의 저장소 편집', () => {
-    test.use({ viewport: { width: 411, height: 844 }, hasTouch: true });
+    test.use({ viewport: { width: 360, height: 844 }, hasTouch: true });
 
     test('가시 영역이 작을 때 길게 눌러 스크롤하고 중단 시 순서를 복원한다', async ({
       page,
@@ -477,8 +522,13 @@ test.describe('저장소 설정', () => {
       const names = list.locator('.repository-edit-name');
       const first = list.getByRole('button', { name: /alpha 순서 변경/ });
       const remove = list.getByRole('button', { name: `${alpha} 제거` });
-      await expect(remove).toHaveCSS('width', '44px');
-      await expect(remove).toHaveCSS('height', '44px');
+      const slot = list.locator('[data-insertion-slot]');
+      const listHeight = () =>
+        list.evaluate((node) => node.getBoundingClientRect().height);
+      for (const control of [first, remove]) {
+        await expect(control).toHaveCSS('width', '44px');
+        await expect(control).toHaveCSS('height', '44px');
+      }
       await names.first().tap();
       await expect(names.first()).toHaveAttribute('aria-expanded', 'true');
       await names.first().tap();
@@ -494,24 +544,36 @@ test.describe('저장소 설정', () => {
       };
       const scrollTop = () => body.evaluate((node) => node.scrollTop);
       const start = await scrollTop();
+      const height = await listHeight();
+      expect(height).toBe(slugs.length * 44 + 2);
       const touch = await context.newCDPSession(page);
       await touch.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
         touchPoints: [point],
       });
       await expect(list.locator('[data-dragging]')).toHaveCount(1);
+      await expect(slot).toHaveCount(0);
       expect(await scrollTop()).toBe(start);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: point.x, y: point.y + 8 }],
+      });
+      await expect(slot).toHaveCSS('outline-style', 'dashed');
+      expect(await listHeight()).toBe(height);
       await touch.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
         touchPoints: [{ x: point.x, y: Math.floor(view.y + view.height - 3) }],
       });
       await expect.poll(scrollTop).toBeGreaterThan(start + 20);
       await expect(names.first()).toHaveText(noPlaza);
+      expect(await listHeight()).toBe(height);
       await touch.send('Input.dispatchTouchEvent', {
         type: 'touchCancel',
         touchPoints: [],
       });
       await expect(list.locator('[data-dragging]')).toHaveCount(0);
+      await expect(slot).toHaveCount(0);
+      expect(await listHeight()).toBe(height);
       await expect(names).toHaveText(slugs);
       await expect(
         dialog.getByRole('button', { name: '저장', exact: true }),
