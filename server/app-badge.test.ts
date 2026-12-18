@@ -51,6 +51,8 @@ test('사람의 확인·조치가 필요한 배지만 앱 배지에 포함한다
     { kind: 'stopped', reason: '사람 확인 필요' },
     { kind: 'stopped', stopRequested: true },
     { kind: 'stopped', stageLabel: '취소됨' },
+    { kind: 'stopped', stageLabel: '시간 초과', limited: true },
+    { kind: 'failed', stageLabel: '모델 요청 크기 상한 도달', limited: true },
     { kind: 'stopped', stageLabel: '완료 단계 실패' },
     { kind: 'stopped', stageLabel: '작업 종료 후 기록 없음' },
   ];

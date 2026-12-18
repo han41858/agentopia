@@ -5,6 +5,7 @@ import {
   linkedPullIssues,
   makeForges,
   makePullQuests,
+  limitReasons,
   makeQuests,
   readState,
   repositoryInput,
@@ -568,16 +569,19 @@ test('open issues show the gap between automation stages', () => {
     undefined,
   );
 
-  for (const conclusion of ['cancelled', 'timed_out']) {
+  for (const [conclusion, label] of [
+    ['cancelled', '취소됨'],
+    ['timed_out', '시간 초과'],
+  ]) {
     assert.deepEqual(badge(observe([{ ...finished, conclusion }])), [
       'stopped',
-      '취소됨',
+      label,
     ]);
     assert.deepEqual(
       pullBadge(
         observe([finished, { ...ci, conclusion }], [checkpoint('ready')]),
       ),
-      ['stopped', '취소됨'],
+      ['stopped', label],
     );
   }
   for (const stage of ['developing', 'reviewing', 'revising']) {
@@ -630,11 +634,11 @@ test('open issues show the gap between automation stages', () => {
     undefined,
   );
   // A stop that the record places on the PR and HEAD leaves the issue clear.
-  for (const extra of [
-    { phase: 'ci' },
-    { phase: 'review' },
-    { reasonCode: 'pre_review_ci_repair_limit' },
-  ]) {
+  for (const [extra, label] of [
+    [{ phase: 'ci' }, undefined],
+    [{ phase: 'review' }, undefined],
+    [{ reasonCode: 'pre_review_ci_repair_limit' }, 'CI 수정 한도 도달'],
+  ] as const) {
     assert.deepEqual(
       pullBadge(
         observe(
@@ -642,7 +646,7 @@ test('open issues show the gap between automation stages', () => {
           [comment(2, 'needs_human', { pullNumber: pull.number, ...extra })],
         ),
       ),
-      ['stopped', undefined],
+      ['stopped', label],
     );
   }
   assert.deepEqual(
@@ -862,7 +866,7 @@ test('automation stage display matrix shows each state on the issue or on its PR
       name: 'CI 시간 초과',
       runs: [finished, { ...ci, conclusion: 'timed_out' }],
       comments: [checkpoint('ready')],
-      pr: 'stopped:취소됨',
+      pr: 'stopped:시간 초과',
     },
     {
       name: '개발 취소',
@@ -1032,7 +1036,7 @@ test('automation stage display matrix shows each state on the issue or on its PR
       `${sample.name}: PR badge`,
     );
     if (sample.preview)
-      assert.equal(recoveryLabel(prBadge!), '프리뷰 확인 필요');
+      assert.equal(recoveryLabel(prBadge!), '프리뷰 승인 대기');
   }
 });
 
@@ -3396,12 +3400,52 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
   };
   assert.deepEqual(badges([pull, sibling], [failed]), [ciFailure, undefined]);
 
+  // A repair limit with a failed CI of the current HEAD keeps the X of the
+  // failure, and the limit stays in the details.
+  const finished = run(2, { status: 'completed', conclusion: 'success' });
+  for (const extra of [
+    { reasonCode: 'ci_repair_limit', phase: 'ci_repair' },
+    { reasonCode: 'pre_review_ci_repair_limit' },
+  ]) {
+    const stop = (ci: Run) => {
+      const runs = [finished, ci];
+      const quests = makeQuests(
+        commitTrail,
+        [issue(2)],
+        [pull],
+        runs,
+        [comment(2, 'needs_human', { pullNumber: pull.number, ...extra })],
+        new Map(),
+        [],
+      );
+      assert.equal(quests[0].issueRecoveryBadge, undefined, extra.reasonCode);
+      return pullMarkerBadge(
+        makeForges(commitTrail, [pull], runs, new Map(), quests)[0],
+      )!;
+    };
+    const limited = stop(failed);
+    assert.equal(limited.ciFailed, true, extra.reasonCode);
+    assert.equal(limited.limited, true, extra.reasonCode);
+    assert.equal(recoveryGlyph(limited), 'ci-failed');
+    assert.equal(recoveryLabel(limited), 'CI 실패');
+    assert.equal(recoveryDetail(limited), 'CI 수정 한도 도달');
+    // Without the failure of the current HEAD the limit is the warning.
+    const alone = stop({ ...failed, conclusion: 'success' });
+    assert.equal(alone.ciFailed, undefined, extra.reasonCode);
+    assert.equal(recoveryGlyph(alone), 'limit');
+    assert.equal(recoveryLabel(alone), 'CI 수정 한도 도달');
+  }
+
   // A cancelled or timed-out CI of the current HEAD is the PR's own stop,
   // until a newer run replaces it.
-  const cancelled = { kind: 'stopped', stageLabel: '취소됨' };
-  for (const conclusion of ['cancelled', 'timed_out']) {
+  // Only the time-out names a confirmed limit.
+  const stops = {
+    cancelled: { kind: 'stopped', stageLabel: '취소됨' },
+    timed_out: { kind: 'stopped', stageLabel: '시간 초과', limited: true },
+  };
+  for (const [conclusion, stop] of Object.entries(stops)) {
     const interrupted = { ...failed, conclusion };
-    assert.deepEqual(badges([pull], [interrupted]), [cancelled]);
+    assert.deepEqual(badges([pull], [interrupted]), [stop]);
     assert.deepEqual(
       badges(
         [pull],
@@ -3534,6 +3578,11 @@ test('badge pictures follow the recorded state', () => {
     [{ kind: 'stopped' }, 'intervention'],
     [{ kind: 'stopped', stageLabel: '취소됨' }, 'intervention'],
     [{ kind: 'failed' }, 'intervention'],
+    // A stop with a confirmed limit is a warning, below a CI failure.
+    [{ kind: 'stopped', limited: true }, 'limit'],
+    [{ kind: 'failed', limited: true }, 'limit'],
+    [{ kind: 'failed', limited: true, ciFailed: true }, 'ci-failed'],
+    [{ kind: 'stopped', limited: true, stopRequested: true }, 'pause'],
     [{ kind: 'unverified' }, 'unverified'],
     [{ kind: 'repairing' }, undefined],
   ];
@@ -3572,6 +3621,40 @@ test('badge pictures follow the recorded state', () => {
     ),
     'intervention',
   );
+  // A recorded limit is a warning; a stop without a known cause is not.
+  // The codes are fixed here, so one that drops out of the list fails.
+  const limits = {
+    input_limit: '모델 요청 크기 상한 도달',
+    output_limit: '모델 출력 상한 도달',
+    budget_exhausted: '자동 처리 한도 소진',
+    repeated_review: '같은 리뷰 지적 반복',
+    preview_limit: '프리뷰 준비 한도 도달',
+    time_limit: '실행 시간 한도 도달',
+    provider_timeout: '모델 응답 시간 초과',
+    ci_repair_limit: 'CI 수정 한도 도달',
+    pre_review_ci_repair_limit: 'CI 수정 한도 도달',
+  };
+  assert.deepEqual(limitReasons, limits);
+  for (const reasonCode of Object.keys(limits))
+    for (const status of ['needs_human', 'failed'])
+      assert.equal(
+        glyphOf([], [comment(2, status, { reasonCode })]),
+        'limit',
+        `${status} ${reasonCode}`,
+      );
+  // limit_reached is a journal event type of the earlier engine, never a
+  // reasonCode; its stops carry human_review_required and stay a question.
+  for (const reasonCode of [
+    'developer_blocked',
+    'pr_changed',
+    'human_review_required',
+    'limit_reached',
+  ])
+    assert.equal(
+      glyphOf([], [comment(2, 'needs_human', { reasonCode })]),
+      'intervention',
+      reasonCode,
+    );
   // The same holds for a stop that the record places on the PR.
   for (const [reasonCode, glyph] of [
     ['stop_requested', 'pause'],

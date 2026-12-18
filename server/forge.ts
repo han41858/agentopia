@@ -1,7 +1,7 @@
 import { summarizeActivity } from './activity.ts';
 import type { PullActivity } from './activity.ts';
 import { indexPulls } from './pull-index.ts';
-import { runIssue } from './model.ts';
+import { interruptedBadge, runIssue } from './model.ts';
 import type {
   Adventurer,
   Agent,
@@ -270,7 +270,7 @@ export function makeForges(
           ci?.status === 'completed' &&
           (ci.conclusion === 'cancelled' || ci.conclusion === 'timed_out') &&
           !recovering
-            ? { kind: 'stopped', stageLabel: '취소됨' }
+            ? interruptedBadge(ci)
             : undefined));
       const stage = pull.merged_at
         ? 'complete'

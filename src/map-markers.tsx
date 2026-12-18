@@ -17,6 +17,7 @@ import {
   GitMerge,
   RefreshCw,
   Search,
+  TriangleAlert,
   Play,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
@@ -134,6 +135,7 @@ const recoveryIcons: Record<RecoveryGlyphKind, typeof Pause> = {
   retry: RefreshCw,
   preview: Search,
   intervention: CircleHelp,
+  limit: TriangleAlert,
   'ci-failed': CircleX,
   unverified: CircleDashed,
 };

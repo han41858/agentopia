@@ -3,10 +3,10 @@ import type { PullQuest, Quest, RecoveryBadge } from '../server/model.ts';
 const recoveryLabels: Record<RecoveryBadge['kind'], string> = {
   pending: '실행 대기',
   waiting: '재시도 대기',
-  failed: '사람 확인 필요',
+  failed: '중단됨 · 사람 확인 필요',
   repairing: '자동 수정 중',
-  stopped: '사람 확인 필요',
-  preview: '프리뷰 확인 필요',
+  stopped: '중단됨 · 사람 확인 필요',
+  preview: '프리뷰 승인 대기',
   unverified: '확인 중',
 };
 
@@ -32,6 +32,7 @@ export type RecoveryGlyphKind =
   | 'retry'
   | 'preview'
   | 'intervention'
+  | 'limit'
   | 'ci-failed'
   | 'unverified';
 
@@ -45,9 +46,11 @@ export function recoveryGlyph(
   if (badge.kind === 'preview') return 'preview';
   // A confirmed CI failure without a recovery comes before its stage.
   if (badge.ciFailed) return 'ci-failed';
-  if (badge.kind === 'failed') return 'intervention';
-  if (badge.kind === 'stopped')
-    return badge.stopRequested ? 'pause' : 'intervention';
+  if (badge.kind === 'stopped' && badge.stopRequested) return 'pause';
+  // A stop with a known technical cause is told apart from one that needs a
+  // person's judgment or whose cause is unknown.
+  if (badge.kind === 'failed' || badge.kind === 'stopped')
+    return badge.limited ? 'limit' : 'intervention';
   if (badge.kind === 'pending') return 'wait';
   const stage = badge.stageLabel?.trim();
   if (stage === '머지 대기') return 'merge';

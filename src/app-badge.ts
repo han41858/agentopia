@@ -13,7 +13,8 @@ import {
 // - preview (magnifier): a preview waits for approval.
 // - ci-failed (X): the current HEAD's CI failed and nothing is recovering it.
 // - intervention (question mark): a failed or stopped automation that only a
-//   person can move on, including a cancelled or timed-out run.
+//   person can move on, including a cancelled run.
+// - limit (warning triangle): a stop on an automation limit or a timeout.
 // - pause: a stop that was asked for (ai:stop or a stop_requested record).
 // Not counted: wait, merge, close and retry (the automation or an ordinary
 // merge continues by itself), a running repair (no picture), and unverified
@@ -25,6 +26,7 @@ export function needsAttention(badge?: RecoveryBadge) {
     glyph === 'preview' ||
     glyph === 'ci-failed' ||
     glyph === 'intervention' ||
+    glyph === 'limit' ||
     glyph === 'pause'
   );
 }
