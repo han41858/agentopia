@@ -450,7 +450,7 @@ function RepositoryPanel({
                       <GripVertical size={16} aria-hidden="true" />
                     </button>
                     <span
-                      className="repository-edit-glyph"
+                      className="repository-edit-glyph kingdom-theme"
                       style={kingdomTheme(slug)}
                       aria-hidden="true"
                     >

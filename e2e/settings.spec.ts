@@ -18,7 +18,92 @@ function savedRepositories(page: Page) {
   return new URL(page.url()).searchParams.getAll('repo');
 }
 
+async function palacePaint(palace: Locator, mode: 'world' | 'simple') {
+  if (mode === 'world') {
+    return palace
+      .locator('.kingdom-roof')
+      .first()
+      .evaluate((roof) => getComputedStyle(roof).fill);
+  }
+  await expect(palace).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+  return palace.getAttribute('srcset');
+}
+
 test.describe('저장소 설정', () => {
+  for (const width of [360, 1280]) {
+    test(`저장소별 왕궁 색은 모드 전환과 목록 편집 후에도 유지된다 (${width}px)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      let slugs = [alpha, noPlaza];
+      await openWorld(page, slugs, 'world');
+
+      const display = page.locator('[data-display-mode]');
+      const tools = page.getByRole('button', { name: '상단 도구 열기' });
+      const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+      const list = dialog.getByRole('list', { name: '월드맵 왕국' });
+      const names = list.locator('.repository-edit-name');
+      const mapPalace = (slug: string) =>
+        page
+          .getByRole('region', { name: slug.split('/')[1], exact: true })
+          .locator('.kingdom-crest');
+      const glyph = (slug: string) =>
+        list.locator(`[data-repository="${slug}"] [data-sprite="palace"]`);
+
+      for (const [mode, pending] of [
+        ['world', added],
+        ['simple', empty],
+      ] as const) {
+        if (mode === 'simple') {
+          if (await tools.isVisible()) await tools.click();
+          await page.getByRole('button', { name: '간단 모드' }).click();
+        }
+        await expect(display).toHaveAttribute('data-display-mode', mode);
+        const mapColors = await Promise.all(
+          slugs.map((slug) => palacePaint(mapPalace(slug), mode)),
+        );
+        expect(new Set(mapColors).size).toBe(slugs.length);
+
+        if (await tools.isVisible()) await tools.click();
+        await page.getByRole('button', { name: '저장소 관리' }).click();
+        expect(
+          await Promise.all(
+            slugs.map((slug) => palacePaint(glyph(slug), mode)),
+          ),
+        ).toEqual(mapColors);
+
+        await dialog.getByLabel('GitHub 계정 또는 저장소').fill(pending);
+        await dialog.getByRole('button', { name: '추가', exact: true }).click();
+        await expect(names).toHaveText([...slugs, pending]);
+        await expect(glyph(pending)).toHaveAttribute('width', '22');
+        await expect(glyph(pending)).toHaveAttribute('height', '22');
+        const pendingColor = await palacePaint(glyph(pending), mode);
+        expect(mapColors).not.toContain(pendingColor);
+
+        await list
+          .getByRole('button', {
+            name: `${pending} 순서 변경, ${slugs.length + 1}/${slugs.length + 1}`,
+          })
+          .press('ArrowUp');
+        const reordered = [...slugs.slice(0, -1), pending, ...slugs.slice(-1)];
+        await expect(names).toHaveText(reordered);
+        expect(
+          await Promise.all(
+            slugs.map((slug) => palacePaint(glyph(slug), mode)),
+          ),
+        ).toEqual(mapColors);
+        expect(await palacePaint(glyph(pending), mode)).toBe(pendingColor);
+        expect(savedRepositories(page)).toEqual(slugs);
+
+        await dialog.getByRole('button', { name: '저장', exact: true }).click();
+        await expect(dialog).toBeHidden();
+        await expect.poll(() => savedRepositories(page)).toEqual(reordered);
+        expect(await palacePaint(mapPalace(pending), mode)).toBe(pendingColor);
+        slugs = reordered;
+      }
+    });
+  }
+
   test('owner/repo로 추가하면 왕국이 생기고 새로 고침해도 남는다', async ({
     page,
   }) => {
