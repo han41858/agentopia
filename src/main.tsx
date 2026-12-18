@@ -89,6 +89,8 @@ function App() {
   const mode = useDisplayMode();
   const isSimple = mode === 'simple';
   const [settings, setSettings] = useState(initialSettings);
+  const configuration = useRef({ settings: initialSettings, epoch: 0 });
+  const repositoryEpoch = configuration.current.epoch;
   const { token, repositories } = settings;
   const repositoryMembership = repositories
     .map(({ slug }) => slug)
@@ -212,47 +214,49 @@ function App() {
     } else setShowConnect(true);
   }
 
-  const restoreSettings = useCallback(
-    (next: GitHubSettings) => {
-      const tokenChanged = next.token !== token;
-      const retained = new Set(next.repositories.map(({ slug }) => slug));
-      const sameMembership =
-        retained.size === repositories.length &&
-        repositories.every(({ slug }) => retained.has(slug));
-      setShowOrder(false);
-      setSettings(next);
-      if (!tokenChanged && sameMembership) return;
+  const restoreSettings = useCallback((next: GitHubSettings) => {
+    const previous = configuration.current.settings;
+    const tokenChanged = next.token !== previous.token;
+    const retained = new Set(next.repositories.map(({ slug }) => slug));
+    const sameMembership =
+      retained.size === previous.repositories.length &&
+      previous.repositories.every(({ slug }) => retained.has(slug));
+    configuration.current.settings = next;
+    if (tokenChanged || !sameMembership) configuration.current.epoch++;
+    setShowOrder(false);
+    setSettings(next);
+    if (!tokenChanged && sameMembership) return;
 
-      setShowAdd(false);
-      setSelected(undefined);
-      setSelectedQuest(undefined);
-      setSelectedHeritage(undefined);
-      setSelectedRoad(undefined);
-      setInspections([]);
-      if (tokenChanged) {
-        refreshJobs.current.jobs.clear();
-        setSnapshots({});
-      } else {
-        setSnapshots((current) =>
-          Object.fromEntries(
-            Object.entries(current).filter(([slug]) => retained.has(slug)),
-          ),
-        );
-      }
-    },
-    [repositories, token],
-  );
+    setShowAdd(false);
+    setSelected(undefined);
+    setSelectedQuest(undefined);
+    setSelectedHeritage(undefined);
+    setSelectedRoad(undefined);
+    setInspections([]);
+    if (tokenChanged) {
+      refreshJobs.current.jobs.clear();
+      setSnapshots({});
+    } else {
+      setSnapshots((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([slug]) => retained.has(slug)),
+        ),
+      );
+    }
+  }, []);
   useSettingsStorage(
     useCallback(
       (value: string) => {
+        const { token, repositories } = configuration.current.settings;
         if (value !== token) restoreSettings({ token: value, repositories });
       },
-      [repositories, restoreSettings, token],
+      [restoreSettings],
     ),
   );
 
   useEffect(() => {
     function restoreWorld() {
+      const { token, repositories } = configuration.current.settings;
       const { slugs } = currentWorld();
       if (
         slugs.length === repositories.length &&
@@ -269,7 +273,7 @@ function App() {
     }
     window.addEventListener('popstate', restoreWorld);
     return () => window.removeEventListener('popstate', restoreWorld);
-  }, [repositories, restoreSettings, token]);
+  }, [restoreSettings]);
 
   // Record each kingdom once per page load, when its first report confirms
   // access. A later refresh must not bring back an entry the user deleted,
@@ -295,9 +299,18 @@ function App() {
     if (hidden.length) protectHistory(hidden);
   }, [repositories, snapshots, token]);
 
-  function saveRepositories(next: Repository[]) {
-    replaceWorld({ slugs: next.map(({ slug }) => slug), mode });
-    setSettings({ token, repositories: next });
+  function saveRepositories(next: Repository[], membershipChanged: boolean) {
+    replaceWorld({
+      slugs: next.map(({ slug }) => slug),
+      mode: currentWorld().mode,
+    });
+    const updated = {
+      token: configuration.current.settings.token,
+      repositories: next,
+    };
+    configuration.current.settings = updated;
+    if (membershipChanged) configuration.current.epoch++;
+    setSettings(updated);
   }
 
   useRegionRefresh({
@@ -355,20 +368,61 @@ function App() {
     setSelectedQuest(undefined);
   }, []);
 
-  function changeRepositories(added: Repository[], removed: string[]) {
-    const dropped = new Set(removed);
-    // Kept kingdoms stay in place and new ones follow them.
+  function saveRepositoryDraft(
+    added: Repository[],
+    removed: string[],
+    order: string[],
+  ) {
+    const current = configuration.current;
+    if (current.epoch !== repositoryEpoch) return false;
+    // A restored order wins. If access and membership are unchanged, fresh
+    // confirmations can still be appended without replaying the old order.
+    const sameConfiguration = current.settings === settings;
+    if (!sameConfiguration && removed.length) return false;
+    const additionOrder = new Set(added.map(({ slug }) => slug));
+    changeRepositories(
+      added,
+      removed,
+      sameConfiguration ? order : [],
+      order.filter((slug) => additionOrder.has(slug)),
+    );
+    return true;
+  }
+
+  function changeRepositories(
+    added: Repository[],
+    removed: string[],
+    order: string[] = [],
+    appended: string[] = [],
+  ) {
+    const { repositories } = configuration.current.settings;
+    const present = new Set(repositories.map(({ slug }) => slug));
+    const dropped = new Set(removed.filter((slug) => present.has(slug)));
+    const fresh = added.filter(({ slug }) => !present.has(slug));
     const kept = repositories.filter(({ slug }) => !dropped.has(slug));
-    const present = new Set(kept.map(({ slug }) => slug));
+    const remaining = new Map(
+      [...kept, ...fresh].map((repo) => [repo.slug, repo]),
+    );
+    const desired = order.length
+      ? order
+      : [...kept.map(({ slug }) => slug), ...appended];
+    const next = desired.flatMap((slug) => {
+      const repo = remaining.get(slug);
+      remaining.delete(slug);
+      return repo ? [repo] : [];
+    });
+    next.push(...remaining.values());
+    const membershipChanged = dropped.size > 0 || fresh.length > 0;
+    if (
+      membershipChanged ||
+      next.some((repo, index) => repo !== repositories[index])
+    )
+      saveRepositories(next, membershipChanged);
     // An explicit add is recorded again even after its entry was deleted.
-    if (added.length) {
-      for (const { slug } of added) recordedHistory.current.add(slug);
-      recordHistory(added);
+    if (fresh.length) {
+      for (const { slug } of fresh) recordedHistory.current.add(slug);
+      recordHistory(fresh);
     }
-    saveRepositories([
-      ...kept,
-      ...added.filter(({ slug }) => !present.has(slug)),
-    ]);
     if (!dropped.size) return;
     setInspections((current) =>
       current.filter(({ entry }) => !dropped.has(entry.region.slug)),
@@ -703,19 +757,17 @@ function App() {
           <RepositoryDialog
             token={token}
             regions={worldRegions}
-            save={changeRepositories}
+            save={saveRepositoryDraft}
             showOrder={showOrder}
             setShowOrder={setShowOrder}
             applyOrder={(slugs) => {
-              const bySlug = new Map(
-                repositories.map((repo) => [repo.slug, repo]),
-              );
+              const existing = new Set(repositories.map(({ slug }) => slug));
               if (
-                bySlug.size === slugs.length &&
-                slugs.every((slug) => bySlug.has(slug))
-              ) {
-                saveRepositories(slugs.map((slug) => bySlug.get(slug)!));
-              }
+                configuration.current.settings === settings &&
+                existing.size === slugs.length &&
+                slugs.every((slug) => existing.has(slug))
+              )
+                changeRepositories([], [], slugs);
               setShowAdd(false);
             }}
             close={() => setShowAdd(false)}

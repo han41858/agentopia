@@ -248,6 +248,9 @@ test.describe('저장소 설정', () => {
     });
     const { dialog, options, save } = await openAccountList(page);
     await options.getByLabel(added).check();
+    const handle = dialog.getByRole('button', { name: /added 순서 변경/ });
+    await handle.press('ArrowUp');
+    await expect(handle).toHaveAccessibleName(`${added} 순서 변경, 2/3`);
     await save.click();
     await expect(save).toBeDisabled();
 
@@ -261,6 +264,130 @@ test.describe('저장소 설정', () => {
       .poll(() => savedRepositories(page))
       .toEqual([noPlaza, alpha, added]);
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
+  });
+
+  for (const mode of ['world', 'simple'] as const) {
+    test(`편집 목록에서 행의 중앙을 넘어 이동하고 일괄 저장한다 (${mode})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const github = await openWorld(page, [alpha, noPlaza, empty], mode);
+      const { dialog, options, save } = await openAccountList(page);
+      const list = dialog.getByRole('list', { name: '월드맵 왕국' });
+      const names = list.locator('.repository-edit-name');
+      const handle = list.getByRole('button', { name: /alpha 순서 변경/ });
+      await handle.scrollIntoViewIfNeeded();
+      const source = (await handle.boundingBox())!;
+      const neighbor = (await list.getByRole('listitem').nth(1).boundingBox())!;
+      const x = source.x + source.width / 2;
+      const middle = neighbor.y + neighbor.height / 2;
+      await page.mouse.move(x, source.y + source.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, middle - 3);
+      await expect(names).toHaveText([alpha, noPlaza, empty]);
+      await page.mouse.move(x, middle + 3);
+      await expect(names).toHaveText([noPlaza, alpha, empty]);
+      await expect(save).toBeDisabled();
+      await page.mouse.up();
+      await expect(save).toBeEnabled();
+      expect(savedRepositories(page)).toEqual([alpha, noPlaza, empty]);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      const firstKingdom = page.locator('.kingdom-region').first();
+      await expect(firstKingdom).toHaveAttribute('aria-label', 'alpha');
+
+      await openAccountList(page);
+      await expect(names).toHaveText([alpha, noPlaza, empty]);
+      await handle.press('ArrowDown');
+      await expect(handle).toBeFocused();
+      await expect(handle).toHaveAccessibleName(`${alpha} 순서 변경, 2/3`);
+      await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+        `${alpha}, 3개 중 2번째`,
+      );
+      await options.getByLabel(added).check();
+      await expect(names).toHaveText([noPlaza, alpha, empty, added]);
+      await list.getByRole('button', { name: `${empty} 제거` }).click();
+      await expect(names).toHaveText([noPlaza, alpha, added]);
+      await list
+        .getByRole('button', { name: /added 순서 변경/ })
+        .press('ArrowUp');
+      await expect(names).toHaveText([noPlaza, added, alpha]);
+      expect(savedRepositories(page)).toEqual([alpha, noPlaza, empty]);
+      await save.click();
+      await expect(dialog).toBeHidden();
+      await expect
+        .poll(() => savedRepositories(page))
+        .toEqual([noPlaza, added, alpha]);
+      await expect(firstKingdom).toHaveAttribute('aria-label', 'noplaza');
+      await expect.poll(() => github.count('report', added)).toBe(1);
+      expect(github.count('report', alpha)).toBe(1);
+      expect(github.count('report', noPlaza)).toBe(1);
+    });
+  }
+
+  test.describe('좁은 터치 화면의 저장소 편집', () => {
+    test.use({ viewport: { width: 411, height: 844 }, hasTouch: true });
+
+    test('가시 영역이 작을 때 길게 눌러 스크롤하고 중단 시 순서를 복원한다', async ({
+      page,
+      context,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const slugs = [
+        alpha,
+        noPlaza,
+        ...Array.from({ length: 10 }, (_, index) => `sample/repo-${index}`),
+      ];
+      await openWorld(page, slugs, 'simple');
+      const tools = page.getByRole('button', { name: '상단 도구 열기' });
+      if (await tools.isVisible()) await tools.tap();
+      await page.getByRole('button', { name: '저장소 관리' }).tap();
+      const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+      const list = dialog.getByRole('list', { name: '월드맵 왕국' });
+      const names = list.locator('.repository-edit-name');
+      const first = list.getByRole('button', { name: /alpha 순서 변경/ });
+      const remove = list.getByRole('button', { name: `${alpha} 제거` });
+      await expect(remove).toHaveCSS('width', '44px');
+      await expect(remove).toHaveCSS('height', '44px');
+      await names.first().tap();
+      await expect(names.first()).toHaveAttribute('aria-expanded', 'true');
+      await names.first().tap();
+      await mockKeyboardViewport(page, { height: 156, offsetTop: 0 });
+      const body = dialog.locator('.dialog-body');
+      await expect(body).toHaveCSS('overflow-y', 'auto');
+      await first.scrollIntoViewIfNeeded();
+      const view = (await body.boundingBox())!;
+      const box = (await first.boundingBox())!;
+      const point = {
+        x: Math.round(box.x + box.width / 2),
+        y: Math.round(box.y + box.height / 2),
+      };
+      const scrollTop = () => body.evaluate((node) => node.scrollTop);
+      const start = await scrollTop();
+      const touch = await context.newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [point],
+      });
+      await expect(list.locator('[data-dragging]')).toHaveCount(1);
+      expect(await scrollTop()).toBe(start);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: point.x, y: Math.floor(view.y + view.height - 3) }],
+      });
+      await expect.poll(scrollTop).toBeGreaterThan(start + 20);
+      await expect(names.first()).toHaveText(noPlaza);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchCancel',
+        touchPoints: [],
+      });
+      await expect(list.locator('[data-dragging]')).toHaveCount(0);
+      await expect(names).toHaveText(slugs);
+      await expect(
+        dialog.getByRole('button', { name: '저장', exact: true }),
+      ).toBeDisabled();
+      expect(savedRepositories(page)).toEqual(slugs);
+    });
   });
 
   test('키보드로 선택을 바꾸고 저장한다', async ({ page }) => {
