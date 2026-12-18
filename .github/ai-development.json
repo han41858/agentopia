@@ -59,14 +59,14 @@
     "maxPathLength": 250
   },
   "limits": {
-    "turns": 15,
+    "turns": 24,
     "reviewTurns": 15,
     "outputTokens": 24000,
-    "inputBytes": 600000,
+    "inputBytes": 900000,
     "edits": 25,
     "idleTimeout": 120000,
     "requestTimeout": 600000,
-    "requests": 55,
+    "requests": 80,
     "repairs": 4,
     "stageRepairs": 2,
     "refreshes": 2,
