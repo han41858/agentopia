@@ -62,6 +62,7 @@ test('사람의 확인·조치가 필요한 배지만 앱 배지에 포함한다
     { kind: 'pending', stageLabel: '실행 요청됨' },
     { kind: 'waiting' },
     { kind: 'waiting', stageLabel: '순서 대기' },
+    { kind: 'waiting', stageLabel: '선행 작업 대기' },
     { kind: 'waiting', stageLabel: '리뷰 대기' },
     { kind: 'waiting', stageLabel: '머지 대기' },
     { kind: 'waiting', stageLabel: '재시도 대기' },

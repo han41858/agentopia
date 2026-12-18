@@ -550,6 +550,46 @@ test('open issues show the gap between automation stages', () => {
     'waiting',
     '순서 대기',
   ]);
+  const dependency = comment(2, 'waiting_dependency', {
+    phase: 'preflight',
+    reasonCode: 'predecessor',
+  });
+  const waiting = observe([finished], [dependency]);
+  assert.deepEqual(waiting.issueRecoveryBadge, {
+    kind: 'waiting',
+    stageLabel: '선행 작업 대기',
+  });
+  assert.equal(waiting.stage, 'queued');
+  assert.equal(waiting.issueLeader, 'resting');
+  assert.equal(waiting.workActive, undefined);
+  assert.ok(!waiting.adventurers?.some(({ active }) => active));
+  assert.equal(waiting.pullRecovery, undefined);
+  assert.equal(
+    observe([finished], [dependency], pull, { ...target, state: 'closed' })
+      .issueRecoveryBadge,
+    undefined,
+  );
+  assert.deepEqual(
+    badge(observe([{ ...finished, conclusion: 'failure' }], [dependency])),
+    ['failed', undefined],
+  );
+  assert.deepEqual(
+    badge(
+      observe(
+        [finished, { ...development, status: 'queued', id: 103 }],
+        [dependency],
+      ),
+    ),
+    ['pending', undefined],
+  );
+  const newerRecord = {
+    ...checkpoint('developing'),
+    updated_at: '2026-11-19T10:01:00Z',
+  };
+  assert.deepEqual(badge(observe([finished], [dependency, newerRecord])), [
+    'stopped',
+    '작업 종료 후 기록 없음',
+  ]);
   assert.deepEqual(
     pullBadge(observe([finished], [checkpoint('awaiting_preview')])),
     ['waiting', '프리뷰 준비 중'],
@@ -577,6 +617,10 @@ test('open issues show the gap between automation stages', () => {
       'stopped',
       label,
     ]);
+    assert.deepEqual(
+      badge(observe([{ ...finished, conclusion }], [dependency])),
+      ['stopped', label],
+    );
     assert.deepEqual(
       pullBadge(
         observe([finished, { ...ci, conclusion }], [checkpoint('ready')]),
@@ -861,6 +905,17 @@ test('automation stage display matrix shows each state on the issue or on its PR
       runs: [finished],
       sequential: true,
       issue: 'waiting:순서 대기',
+    },
+    {
+      name: '선행 작업 대기',
+      runs: [finished],
+      comments: [
+        comment(2, 'waiting_dependency', {
+          phase: 'preflight',
+          reasonCode: 'predecessor',
+        }),
+      ],
+      issue: 'waiting:선행 작업 대기',
     },
     {
       name: 'CI 시간 초과',

@@ -693,7 +693,15 @@ export function makeQuests(
     }
     const staleCheckpointHead =
       checkpointPull && checkpointPull.head.sha !== state?.head;
+    const dependencyWaiting =
+      issue.state === 'open' &&
+      state?.status === 'waiting_dependency' &&
+      matchingRun &&
+      !staleCheckpointHead &&
+      run?.status === 'completed' &&
+      run.conclusion === 'success';
     if (
+      !dependencyWaiting &&
       run?.status === 'completed' &&
       (!state || (matchingRun && !staleCheckpointHead)) &&
       ((stage === 'idle' && outcome === 'complete') ||
@@ -809,7 +817,7 @@ export function makeQuests(
       reason = issueStop?.reason;
     }
     const queuedBadge: RecoveryBadge | undefined =
-      stage === 'queued' && issue.state === 'open'
+      stage === 'queued' && issue.state === 'open' && !dependencyWaiting
         ? {
             kind:
               run &&
@@ -907,6 +915,8 @@ export function makeQuests(
         sequentialParents.has(parents.get(issue.number) ?? -1)
       )
         return onIssue({ kind: 'waiting', stageLabel: '순서 대기' });
+      if (stage === 'queued' && dependencyWaiting)
+        return onIssue({ kind: 'waiting', stageLabel: '선행 작업 대기' });
       if (stage === 'returned' && state)
         return onIssue({
           kind: 'stopped',
