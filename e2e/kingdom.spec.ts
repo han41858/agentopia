@@ -1005,6 +1005,56 @@ test.describe('왕국 기본 표시', () => {
   });
 });
 
+for (const width of [360, 1280]) {
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${width}px ${mode}: 초안 PR 시설만 밝은 2px 점선으로 구분하고 크기는 같다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openWorld(page, [alpha], mode);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      const cores = page
+        .getByRole('region', { name: 'alpha', exact: true })
+        .locator('.facility-marker .facility-core');
+      await expect(cores).toHaveCount(3);
+      const measured = await cores.evaluateAll((elements) =>
+        elements.map((element) => {
+          const style = getComputedStyle(element);
+          const box = element.getBoundingClientRect();
+          const child = element.firstElementChild?.getBoundingClientRect();
+          return {
+            draft: element.getAttribute('data-draft'),
+            outline: `${style.outlineStyle} ${style.outlineColor}`,
+            // Small screens scale the map, so the width is not exactly 2px.
+            width: parseFloat(style.outlineWidth),
+            offset: parseFloat(style.outlineOffset),
+            border: `${style.borderTopStyle} ${style.borderTopWidth}`,
+            opacity: style.opacity,
+            size: [box.width, box.height],
+            // The art keeps its place inside the box.
+            inset: child ? [child.left - box.left, child.top - box.top] : null,
+          };
+        }),
+      );
+      const [open, , draft] = measured;
+      expect(draft.draft).toBe('true');
+      expect(draft.outline).toBe('dashed rgb(200, 217, 210)');
+      expect(draft.width).toBeGreaterThanOrEqual(1.5);
+      expect(draft.width).toBeLessThanOrEqual(2);
+      expect(draft.offset).toBeCloseTo(-draft.width, 3);
+      expect(open.draft).toBe('false');
+      expect(open.outline).toMatch(/^none /);
+      expect(draft.border).toBe(open.border);
+      expect(draft.size).toEqual(open.size);
+      expect(draft.inset).toEqual(open.inset);
+      expect(draft.opacity).toBe(open.opacity);
+    });
+  }
+}
+
 for (const viewport of ['desktop', 'mobile']) {
   test(`${viewport}: 단계 전환 배지의 단계 문구는 두 모드에서 읽을 수 있다`, async ({
     page,
