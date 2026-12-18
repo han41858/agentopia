@@ -1464,6 +1464,13 @@ for (const width of [1280, 360]) {
               facilityGap: facility
                 ? y(facility.getBoundingClientRect().top) - y(roadBottom)
                 : null,
+              artGap: facility
+                ? y(
+                    facility
+                      .querySelector('.facility-sprite')!
+                      .getBoundingClientRect().top,
+                  ) - y(roadBottom)
+                : null,
               geometry: rects.map((rect) => [
                 rect.width * matrix.a,
                 rect.height * matrix.d,
@@ -1506,8 +1513,12 @@ for (const width of [1280, 360]) {
           if (hasPull) {
             // One junction and one workshop keep their existing compact spacing.
             await expect(roads).toHaveCSS('row-gap', '0px');
-            expect(current.facilityGap).not.toBeNull();
-            expect(current.facilityGap!).toBeGreaterThanOrEqual(-0.1);
+            // The facility art comes up to the junction button, so only the
+            // marker's own top padding lies under it.
+            expect(current.artGap).not.toBeNull();
+            expect(current.artGap!).toBeGreaterThanOrEqual(-0.1);
+            expect(current.facilityGap!).toBeLessThan(0);
+            expect(current.facilityGap!).toBeGreaterThanOrEqual(-3.1);
           } else {
             // Restore only the old bottom rules, keeping the data and viewport fixed.
             const baseline = await page.addStyleTag({
