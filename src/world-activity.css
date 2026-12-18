@@ -165,14 +165,10 @@
   position: relative;
   display: grid;
 }
-.monster-marker-art:has(> .monster-recovery) {
-  /* Leave space for the badge only when it is drawn beside the monster. */
-  margin-inline: 16px;
-}
 .monster-marker-art > .monster-recovery {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 100%;
+  /* Overlap the art without exceeding the button padding. */
+  inset-block-start: -1px;
+  inset-inline-end: -1px;
 }
 .adventurer {
   position: relative;
