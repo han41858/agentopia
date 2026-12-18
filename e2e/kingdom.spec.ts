@@ -1808,7 +1808,11 @@ for (const viewport of ['desktop', 'mobile']) {
               badge: badge ? bounds(badge) : null,
               contents: Array.from(
                 element.querySelectorAll('.monster-glyph, .expedition-number'),
-                (target) => ({ name: target.className, box: bounds(target) }),
+                (target) => ({
+                  name: target.className,
+                  box: bounds(target),
+                  isArt: target.matches('.monster-glyph'),
+                }),
               ),
             };
           });
@@ -1840,8 +1844,8 @@ for (const viewport of ['desktop', 'mobile']) {
           if (left === right || top === bottom) continue;
           expect(
             isDisjoint(target.box),
-            `${label}와 자기 마커의 ${target.name} 영역은 겹치지 않는다`,
-          ).toBe(true);
+            `${label}는 자기 마커의 그림에만 겹친다 (${target.name})`,
+          ).toBe(!target.isArt);
         }
         for (const other of markers) {
           if (other === marker) continue;
@@ -1881,6 +1885,87 @@ for (const viewport of ['desktop', 'mobile']) {
       }
     }
   });
+}
+
+for (const mode of ['world', 'simple'] as const) {
+  for (const width of [1280, 390]) {
+    test(`${mode} ${width}px: 이슈 배지 유무와 관계없이 마커 너비가 같다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const quests = Array.from({ length: 11 }, (_, index): Quest => {
+        const number = 20 + index;
+        return {
+          number,
+          title: `배지 배치 테스트 ${number}`,
+          url: `https://github.com/${alpha}/issues/${number}`,
+          state: 'open',
+          stage: 'idle',
+          parent:
+            number === 30 ? 29 : number > 20 && number < 29 ? 20 : undefined,
+          issueRecoveryBadge: number <= 26 ? { kind: 'pending' } : undefined,
+          adventurers: [{ agent: 'codex', roles: ['develop'] }],
+          pulls: [],
+          runs: [],
+        };
+      });
+      await mockGitHub(page);
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('repo') !== alpha || params.get('measure') !== 'refresh')
+          return route.fallback();
+        await route.fulfill({ json: { ...alphaReport, quests } });
+      });
+      await seedSettings(page, [alpha], mode);
+      await page.goto('/');
+      await settled(page);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const marker = (number: number) =>
+        kingdom.locator(`[data-road-issue="${number}"]`);
+      await expect(marker(20)).toHaveClass(/\bboss-marker\b/);
+      await expect(marker(29)).toHaveClass(/\bboss-marker\b/);
+      const widths = new Map<number, number>();
+      for (const { number, issueRecoveryBadge } of quests) {
+        const issue = marker(number);
+        await expect(issue).toBeVisible();
+        const box = (await issue.boundingBox())!;
+        widths.set(number, box.width);
+        expect(box.width).toBeGreaterThanOrEqual(43.9);
+        expect(box.height).toBeGreaterThanOrEqual(43.9);
+
+        const art = (await issue.locator('.monster-glyph').boundingBox())!;
+        const label = (await issue
+          .locator('.expedition-number')
+          .boundingBox())!;
+        const party = (await issue.locator('.adventurer-party').boundingBox())!;
+        for (const part of [art, label, party]) {
+          expect(part.x + part.width / 2).toBeCloseTo(box.x + box.width / 2, 0);
+        }
+
+        const badge = issue.locator('svg.monster-recovery');
+        await expect(badge).toHaveCount(issueRecoveryBadge ? 1 : 0);
+        if (!issueRecoveryBadge) continue;
+        const icon = (await badge.boundingBox())!;
+        expect(icon.x).toBeGreaterThanOrEqual(box.x);
+        expect(icon.y).toBeGreaterThanOrEqual(box.y);
+        expect(icon.x + icon.width).toBeLessThanOrEqual(box.x + box.width);
+        expect(icon.y + icon.height).toBeLessThanOrEqual(box.y + box.height);
+        expect(icon.x).toBeLessThan(art.x + art.width);
+        expect(icon.x + icon.width).toBeGreaterThanOrEqual(art.x + art.width);
+        expect(icon.y).toBeLessThanOrEqual(art.y);
+        expect(icon.y + icon.height).toBeGreaterThan(art.y);
+      }
+      expect(widths.get(20)!).toBeCloseTo(widths.get(29)!, 1);
+      for (let number = 21; number < 28; number++) {
+        expect(widths.get(number)!).toBeCloseTo(widths.get(28)!, 1);
+      }
+    });
+  }
 }
 
 test.describe('PR 시설 분류', () => {
