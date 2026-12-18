@@ -174,17 +174,20 @@ for (const mode of ['world', 'simple'] as const) {
       }
       let previous: string | undefined;
       await expect
-        .poll(async () => {
-          const current = await poses();
-          const key = current.join();
-          const advanced =
-            previous !== undefined &&
-            current.length > 0 &&
-            current.every((delay) => delay.endsWith('s') && delay !== '0s') &&
-            key !== previous;
-          previous = key;
-          return advanced;
-        })
+        .poll(
+          async () => {
+            const current = await poses();
+            const key = current.join();
+            const advanced =
+              previous !== undefined &&
+              current.length > 0 &&
+              current.every((delay) => delay === '-0.5s') &&
+              key !== previous;
+            previous = key;
+            return advanced;
+          },
+          { intervals: [100] },
+        )
         .toBe(true);
     };
     const visibility = (value: 'visible' | 'hidden') =>
@@ -943,10 +946,184 @@ for (const { mode, width, outcome } of [
   });
 }
 
+for (const width of [360, 1280]) {
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${width}px ${mode}: 캐릭터와 도구가 500ms씩 고정된 두 자세를 유지한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const time = new Date('2026-11-22T03:00:00Z');
+      await page.clock.install({ time });
+      await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+      await page.addInitScript(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+      });
+
+      const report = structuredClone(alphaReport);
+      const review = report.quests.find(({ number }) => number === 3)!;
+      review.stage = 'reviewing';
+      review.adventurers = [
+        { agent: 'claude', roles: ['review'], active: 'review' },
+      ];
+      const ci = report.quests.find(({ number }) => number === 4)!;
+      ci.stage = 'ci';
+      ci.issueLeader = 'active';
+      ci.issueCIStatus = 'running';
+      ci.released = false;
+      ci.pulls = [];
+      const hammer = report.forges!.find(({ number }) => number === 12)!;
+      hammer.stage = 'revising';
+      hammer.runs = [];
+      const scroll = report.forges!.find(({ number }) => number === 13)!;
+      scroll.stage = 'reviewing';
+      await mockGitHub(page);
+      await page.route('**/api/github?**', (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        return params.get('repo') === alpha &&
+          params.get('measure') === 'refresh'
+          ? route.fulfill({ json: report })
+          : route.fallback();
+      });
+      await seedSettings(page, [alpha], mode);
+      await page.goto('/');
+      await settled(page);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      const region = page.locator('.kingdom-region');
+      await expect(region).toHaveAttribute('data-kingdom-visible', '');
+      const actors = [
+        ['[data-road-issue="1"] .codex .adventurer-avatar', 'attack'],
+        ['[data-road-issue="1"] .codex .adventurer-role', 'attack'],
+        ['[data-road-issue="3"] .claude .adventurer-avatar', 'review-nod'],
+        ['[data-road-issue="3"] .claude .adventurer-role', 'read-scroll'],
+        ['[data-road-issue="4"] .working-party-leader', 'forge-test'],
+        ['[data-road-pr="11"] .codex .adventurer-avatar', 'forge-test'],
+        ['[data-road-pr="11"] .codex .adventurer-role', 'forge-hammer'],
+        ['[data-road-pr="12"] .facility-tool', 'forge-hammer'],
+        ['[data-road-pr="13"] .facility-tool', 'read-scroll'],
+      ];
+      const poses = () =>
+        region.evaluate(
+          (node, selectors) =>
+            selectors.map((selector) => {
+              const target = node.querySelector(selector);
+              if (!target) throw new Error(`자세 확인 대상 없음: ${selector}`);
+              const style = getComputedStyle(target);
+              const { transform } = style;
+              const neutral =
+                transform === 'none' || new DOMMatrix(transform).isIdentity;
+              return {
+                name: style.animationName,
+                duration: style.animationDuration,
+                state: style.animationPlayState,
+                transform: neutral ? 'none' : transform,
+              };
+            }),
+          actors.map(([selector]) => selector),
+        );
+      const rest = actors.map(([, name]) => ({
+        name,
+        duration: '1s',
+        state: 'paused',
+        transform: 'none',
+      }));
+      expect(await poses()).toEqual(rest);
+      await page.clock.runFor(499);
+      expect(await poses()).toEqual(rest);
+      await page.clock.runFor(1);
+      const work = await poses();
+      expect(work.map(({ transform }) => transform)).not.toContain('none');
+      expect(work.map((pose) => ({ ...pose, transform: 'none' }))).toEqual(
+        rest,
+      );
+
+      // 작업 자세에서 새 보고서를 반영해도 다음 전환은 밀리지 않습니다.
+      await page.clock.runFor(250);
+      if (width === 360) {
+        await page.getByRole('button', { name: '상단 도구 열기' }).click();
+      }
+      review.title = '갱신된 리뷰 과제';
+      report.updatedAt = '2026-11-22T03:00:01Z';
+      await page.getByRole('button', { name: '새로 고침' }).click();
+      await expect(region.locator('[data-road-issue="3"]')).toHaveAttribute(
+        'title',
+        /갱신된 리뷰 과제/,
+      );
+      await settled(page);
+      expect(await poses()).toEqual(work);
+
+      for (let phase = 1; phase < 20; phase++) {
+        const [current, next] = phase % 2 ? [work, rest] : [rest, work];
+        await page.clock.runFor(phase === 1 ? 249 : 499);
+        expect(await poses(), `${phase}단계 유지`).toEqual(current);
+        await page.clock.runFor(1);
+        expect(await poses(), `${phase}단계 전환`).toEqual(next);
+      }
+
+      await page.clock.runFor(500);
+      expect(await poses()).toEqual(work);
+      const expectClockStopped = async () => {
+        for (let tick = 0; tick < 2; tick++) {
+          await page.clock.runFor(500);
+          expect(
+            await page.evaluate(() =>
+              document.documentElement.style.getPropertyValue('--motion-pose'),
+            ),
+          ).toBe('-500ms');
+        }
+      };
+      const outside = await page.addStyleTag({
+        content: '.kingdom-region { transform: translateY(200vh); }',
+      });
+      await expect(region).not.toHaveAttribute('data-kingdom-visible', '');
+      expect(await poses()).toEqual(rest);
+      await expectClockStopped();
+      await outside.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
+      await expect(region).toHaveAttribute('data-kingdom-visible', '');
+      expect(await poses()).toEqual(work);
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect.poll(poses).toEqual(
+        actors.map(() => ({
+          name: 'none',
+          duration: '0s',
+          state: 'running',
+          transform: 'none',
+        })),
+      );
+      await expectClockStopped();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await expect.poll(poses).toEqual(work);
+
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(region).not.toHaveAttribute('data-kingdom-visible', '');
+      expect(await poses()).toEqual(rest);
+      await expectClockStopped();
+    });
+  }
+}
+
 test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면 다시 움직인다', async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const time = new Date('2026-11-22T03:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+  });
   await openWorld(page, [empty]);
   const pose = () =>
     page.evaluate(() =>
@@ -962,8 +1139,10 @@ test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면
     );
   expect(await loops()).toBe(0);
   const idle = await pose();
-  await page.waitForTimeout(1_500);
-  expect(await pose()).toBe(idle);
+  for (let tick = 0; tick < 3; tick++) {
+    await page.clock.runFor(500);
+    expect(await pose()).toBe(idle);
+  }
 
   const report = structuredClone(emptyReport);
   report.quests = [
@@ -988,8 +1167,12 @@ test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면
     page.locator('[data-road-issue="3"] .codex .adventurer-avatar'),
   ).toBeVisible();
   expect(await loops()).toBeGreaterThan(0);
-  const woke = await pose();
-  await expect.poll(pose).not.toBe(woke);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(500);
+      return pose();
+    })
+    .toBe('-500ms');
 });
 
 test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차오른다', async ({
