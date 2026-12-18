@@ -230,35 +230,38 @@
 }
 .adventurer-glyph.develop .adventurer-avatar,
 .adventurer-glyph.develop .adventurer-role {
-  animation: attack 1.7s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: attack 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 .adventurer-glyph.review .adventurer-role {
-  animation: read-scroll 1.8s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: read-scroll 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 .adventurer-glyph.review .adventurer-avatar {
-  animation: review-nod 1.8s ease-in-out infinite;
-  animation-play-state: paused;
+  animation: review-nod 1s steps(2, jump-none) infinite paused;
   animation-delay: var(--motion-pose, 0s);
 }
 @keyframes review-nod {
-  45% {
+  from {
+    transform: none;
+  }
+  to {
     transform: translateY(1px) rotate(6deg);
   }
 }
 @keyframes attack {
-  35% {
-    transform: translate(-2px, 1px);
+  from {
+    transform: none;
   }
-  48% {
+  to {
     transform: translate(3px, -3px) rotate(-12deg);
   }
 }
 @keyframes read-scroll {
-  45% {
+  from {
+    transform: none;
+  }
+  to {
     transform: translateY(-3px) scale(1.2);
   }
 }
