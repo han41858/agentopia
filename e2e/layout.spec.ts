@@ -511,9 +511,15 @@ function courtyardLayout(area: Locator) {
         });
         if (!inside && !palace)
           outside.push(element.getAttribute('aria-label') ?? element.className);
+        const art = element.querySelector('.facility-sprite');
+        const topInset =
+          element.matches('.facility-marker') && art
+            ? art.getBoundingClientRect().top - rect.top
+            : 0;
         return {
           palace,
           bridge,
+          topInset,
           x: round(rect.left - bounds.left),
           y: round(rect.top - bounds.top),
           width: rect.width,
@@ -596,7 +602,16 @@ function expectClearCourtyard(
   expect(layout.mapOverflow).toBeLessThanOrEqual(0);
   expect(layout.pageOverflow).toBeLessThanOrEqual(0);
   expect(
-    overlappingPairs(layout.boxes.filter(({ bridge }) => !bridge)),
+    overlappingPairs(
+      layout.boxes
+        .filter(({ bridge }) => !bridge)
+        .map(({ x, y, width, height, topInset }) => ({
+          x,
+          y: y + topInset,
+          width,
+          height: height - topInset,
+        })),
+    ),
   ).toEqual([]);
   const palace = layout.boxes.find((box) => box.palace)!;
   expect(palace.width).toBeGreaterThanOrEqual(touchTarget - 0.1);
@@ -2800,6 +2815,7 @@ for (const width of [1280, 411, 390, 320]) {
             .branch-roads { row-gap: 9px; }
             .branch-roads:has(.branch-bridge, .branch-bridge-space) { margin-block-end: 14px; }
             .branch-road-tiers { row-gap: 8px; }
+            .kingdom-area { --branch-single-tier-facility-gap: 7px; }
           `,
         });
         const previous = await measure();
@@ -2824,7 +2840,9 @@ for (const width of [1280, 411, 390, 320]) {
         expect(
           overlappingPairs(
             await boxes(
-              kingdom.locator('[data-road-role="road"], .facility-marker'),
+              kingdom.locator(
+                '[data-road-role="road"], .facility-marker .facility-sprite',
+              ),
             ),
           ),
         ).toEqual([]);
@@ -2985,6 +3003,11 @@ for (const width of [1280, 411, 390, 320]) {
     test('한 계층에서 갈라지는 도로는 굽은 구간을 남기며 짧아지고 양 끝이 이어진다', async ({
       page,
     }, testInfo) => {
+      const viewportWidth = width === 390 ? 360 : width;
+      if (viewportWidth !== width) {
+        await page.setViewportSize({ width: viewportWidth, height: 800 });
+      }
+      let facilityCount = 1;
       const pulls = [
         { number: 128, base: 'develop', head: 'topic', merged: false },
         { number: 129, base: 'develop', head: 'alternate', merged: false },
@@ -3000,7 +3023,8 @@ for (const width of [1280, 411, 390, 320]) {
           await route.fallback();
           return;
         }
-        const forges: PullQuest[] = pulls.map(({ number }) => ({
+        const openPulls = pulls.slice(0, facilityCount);
+        const forges: PullQuest[] = openPulls.map(({ number }) => ({
           number,
           title: `한 계층 분기 PR ${number}`,
           url: `https://github.com/${alpha}/pull/${number}`,
@@ -3016,18 +3040,20 @@ for (const width of [1280, 411, 390, 320]) {
             forges,
             branchInventory: {
               defaultBranch: 'develop',
-              names: ['main', 'develop', ...pulls.map(({ head }) => head)],
+              names: [
+                'main',
+                'develop',
+                ...pulls.map(({ head }) => head),
+                ...(facilityCount === 1 ? ['standby'] : []),
+              ],
               partial: false,
             },
-            branchPulls: pulls,
+            branchPulls: openPulls,
           },
         });
       });
 
       const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
-      const markers = kingdom.locator(
-        '[data-road-role="road"], .facility-marker',
-      );
       const measure = () =>
         kingdom.evaluate(async (node) => {
           await new Promise<void>((resolve) => {
@@ -3069,24 +3095,116 @@ for (const width of [1280, 411, 390, 320]) {
               );
             });
           });
+          const center = (box: DOMRect) => (box.left + box.right) / 2;
+          const buttons = Array.from(
+            node.querySelectorAll('[data-road-role="road"]'),
+            (button) => ({ button, box: button.getBoundingClientRect() }),
+          );
+          const roadBottom = Math.max(...buttons.map(({ box }) => box.bottom));
+          const markers = [...node.querySelectorAll('.facility-marker')];
+          const contacts = markers.map((marker) => {
+            const box = marker.getBoundingClientRect();
+            const art = marker
+              .querySelector('.facility-sprite')!
+              .getBoundingClientRect();
+            return {
+              gap: art.top - roadBottom,
+              padding: art.top - box.top,
+              overlap: roadBottom - box.top,
+              overlapHits: buttons.flatMap(({ button, box: road }) => {
+                const left = Math.max(road.left, box.left);
+                const right = Math.min(road.right, box.right);
+                if (right - left < 4 || road.bottom <= box.top) return [];
+                return [
+                  button.contains(
+                    document.elementFromPoint(
+                      (left + right) / 2,
+                      (road.bottom + box.top) / 2,
+                    ),
+                  ),
+                ];
+              }),
+              artHit: marker.contains(
+                document.elementFromPoint(center(art), art.top + 1),
+              ),
+            };
+          });
+          const curves = markers.map((marker) => {
+            const number = marker
+              .closest('[data-road-pr]')!
+              .getAttribute('data-road-pr');
+            const head = number === '128' ? 'topic' : 'alternate';
+            const dot = rect(`[data-road-node="${head}"] .branch-junction`);
+            const art = marker
+              .querySelector('.facility-sprite')!
+              .getBoundingClientRect();
+            const path = paths.find(
+              (candidate) => candidate.dataset.roadKey === `pr-${number}`,
+            )!;
+            const matrix = path.getScreenCTM()!;
+            const length = path.getTotalLength();
+            const point = (progress: number) =>
+              path.getPointAtLength(progress * length).matrixTransform(matrix);
+            const start = point(0);
+            const end = point(1);
+            const samples = Array.from({ length: 32 }, (_, i) => point(i / 32));
+            const maskId = path.parentElement
+              ?.getAttribute('mask')
+              ?.match(/^url\(#(.+)\)$/)?.[1];
+            const mask = maskId ? document.getElementById(maskId) : null;
+            const masked = Array.from(
+              mask?.querySelectorAll<SVGImageElement>('image') ?? [],
+            ).some((image) => {
+              const corner = new DOMPoint(
+                image.x.baseVal.value,
+                image.y.baseVal.value,
+              ).matrixTransform(matrix);
+              return (
+                Math.abs(corner.x - art.left) < 1 &&
+                Math.abs(corner.y - art.top) < 1
+              );
+            });
+            return {
+              errors: [
+                start.x - center(dot),
+                start.y - dot.bottom,
+                end.x - center(marker.getBoundingClientRect()),
+                end.y - (art.top + art.height / 2),
+              ].map(Math.abs),
+              offset: Math.abs(end.x - start.x),
+              bendsBeforeArt: samples.some(
+                ({ x, y }) => y < art.top && Math.abs(x - start.x) > 0.1,
+              ),
+              masked,
+            };
+          });
           return {
             gaps: [row.top - plaza.bottom, facilities.top - row.bottom],
             endpointErrors,
             sizes: targets.map(({ width, height }) => [width, height]),
+            contacts,
+            curves,
           };
         });
 
-      for (const mode of ['world', 'simple']) {
-        if (mode === 'simple') await switchToSimple(page, touch);
-        else {
-          await page.reload();
-          await settled(page);
-        }
+      async function check(mode: string, count: number) {
+        facilityCount = count;
+        await page.reload();
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
         await expect(kingdom.locator('.branch-road-row')).toHaveCount(1);
-        await expect(kingdom.locator('.facility-marker')).toHaveCount(2);
+        await expect(kingdom.locator('[data-road-role="road"]')).toHaveCount(
+          count === 1 ? 3 : 2,
+        );
+        const facilities = kingdom.locator('.facility-marker');
+        await expect(facilities).toHaveCount(count);
         await expect(
-          kingdom.locator('.branch-road-lines path').first(),
-        ).toBeAttached();
+          kingdom.locator('.branch-road-lines path[data-road-key^="pr-"]'),
+        ).toHaveCount(count);
+        await facilities.first().scrollIntoViewIfNeeded();
         const current = await measure();
         const baseline = await page.addStyleTag({
           content: `
@@ -3100,25 +3218,45 @@ for (const width of [1280, 411, 390, 320]) {
         });
         const previous = await measure();
         await baseline.evaluate((node) => node.parentNode?.removeChild(node));
-        await testInfo.attach(`single-tier-fork-${width}-${mode}`, {
-          body: JSON.stringify(
-            { viewportWidth: width, current, previous },
-            null,
-            2,
-          ),
-          contentType: 'application/json',
-        });
-        for (const [index, gap] of current.gaps.entries()) {
-          expect(gap).toBeGreaterThan(0);
+        await testInfo.attach(
+          `single-tier-fork-${viewportWidth}-${mode}-${count}`,
+          {
+            body: JSON.stringify({ viewportWidth, current, previous }, null, 2),
+            contentType: 'application/json',
+          },
+        );
+        expect(current.gaps[0]).toBeGreaterThan(0);
+        for (const [index, gap] of current.gaps.entries())
           expect(gap).toBeLessThan(previous.gaps[index]);
-        }
-        // The band below the fan stays the longer one, so the bend is visible.
-        expect(current.gaps[1]).toBeGreaterThan(current.gaps[0]);
         expect(current.sizes).toEqual(previous.sizes);
-        expect(current.endpointErrors.length).toBeGreaterThan(0);
         for (const error of current.endpointErrors)
           expect(error).toBeLessThan(1);
-        expect(overlappingPairs(await boxes(markers))).toEqual([]);
+        const hits = current.contacts.flatMap(({ overlapHits }) => overlapHits);
+        expect(hits.length).toBeGreaterThan(0);
+        expect(hits).not.toContain(false);
+        for (const { gap, padding, overlap, artHit } of current.contacts) {
+          expect(Math.abs(gap)).toBeLessThanOrEqual(0.6);
+          expect(overlap).toBeGreaterThan(0);
+          expect(overlap).toBeLessThanOrEqual(padding + 0.1);
+          expect(artHit).toBe(true);
+        }
+        if (count === 1) expect(current.curves[0].offset).toBeGreaterThan(1);
+        for (const {
+          errors,
+          offset,
+          bendsBeforeArt,
+          masked,
+        } of current.curves) {
+          for (const error of errors) expect(error).toBeLessThan(1);
+          if (offset > 1) expect(bendsBeforeArt).toBe(true);
+          expect(masked).toBe(true);
+        }
+      }
+
+      for (const mode of ['world', 'simple']) {
+        if (mode === 'simple') await switchToSimple(page, touch);
+        await check(mode, 1);
+        await check(mode, 2);
       }
     });
 

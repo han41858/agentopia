@@ -482,19 +482,14 @@
   }
 }
 .kingdom-area:has(
-    > .branch-roads > .branch-road-tiers > .branch-road-row:only-child
-  ):not(:has(.branch-road-row > [data-road-role='road']:only-child))
+    > .branch-roads
+      > .branch-road-tiers
+      > .branch-road-row:only-child
+      > [data-road-role='road']:not(:only-child)
+  )
   > .kingdom-workshops {
-  /* The facility row's top margin sets the band below a fan of junctions. */
-  margin-top: var(--branch-single-tier-facility-gap, 5.5px);
-}
-@media (max-width: 640px) {
-  .kingdom-area:has(
-      > .branch-roads > .branch-road-tiers > .branch-road-row:only-child
-    ):not(:has(.branch-road-row > [data-road-role='road']:only-child))
-    > .kingdom-workshops {
-    margin-top: var(--branch-single-tier-facility-gap, 4.5px);
-  }
+  /* Cancel the fan's 3px bottom margin and overlap the marker's 3px inset. */
+  margin-top: var(--branch-single-tier-facility-gap, -6px);
 }
 .kingdom-area:has(.kingdom-workshops > li:only-child)
   .branch-roads:has(.branch-plaza):has(
@@ -514,13 +509,18 @@
      top padding goes under the button, which stays the target there. */
   margin-top: -3px;
 }
+.kingdom-area:has(> .kingdom-workshops)
+  > .branch-roads
+  > .branch-road-tiers
+  > .branch-road-row:only-child
+  > [data-road-role='road']:not(:only-child),
 .kingdom-area:has(> .branch-roads > .branch-plaza):has(
     > .kingdom-workshops > li:only-child
   )
   > .branch-roads
   .branch-road-row:only-child
   > [data-road-role='road']:only-child {
-  /* The same layout as the rule above: the button stays over the padding. */
+  /* The junction stays over the facility marker's top padding. */
   position: relative;
   z-index: 2;
 }
