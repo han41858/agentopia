@@ -504,6 +504,26 @@
   --branch-plaza-gap: 0px;
   --branch-facility-gap: 0px;
 }
+.kingdom-area:has(> .branch-roads > .branch-plaza):has(
+    > .branch-roads
+      .branch-road-row:only-child
+      > [data-road-role='road']:only-child
+  )
+  > .kingdom-workshops:has(> li:only-child) {
+  /* Bring the facility art up to the junction button. Only the marker's own
+     top padding goes under the button, which stays the target there. */
+  margin-top: -3px;
+}
+.kingdom-area:has(> .branch-roads > .branch-plaza):has(
+    > .kingdom-workshops > li:only-child
+  )
+  > .branch-roads
+  .branch-road-row:only-child
+  > [data-road-role='road']:only-child {
+  /* The same layout as the rule above: the button stays over the padding. */
+  position: relative;
+  z-index: 2;
+}
 .kingdom-area:has(> .branch-roads > .branch-plaza):not(
     :has(> .kingdom-workshops)
   ) {

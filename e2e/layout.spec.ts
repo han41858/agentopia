@@ -1464,6 +1464,13 @@ for (const width of [1280, 360]) {
               facilityGap: facility
                 ? y(facility.getBoundingClientRect().top) - y(roadBottom)
                 : null,
+              artGap: facility
+                ? y(
+                    facility
+                      .querySelector('.facility-sprite')!
+                      .getBoundingClientRect().top,
+                  ) - y(roadBottom)
+                : null,
               geometry: rects.map((rect) => [
                 rect.width * matrix.a,
                 rect.height * matrix.d,
@@ -1506,8 +1513,12 @@ for (const width of [1280, 360]) {
           if (hasPull) {
             // One junction and one workshop keep their existing compact spacing.
             await expect(roads).toHaveCSS('row-gap', '0px');
-            expect(current.facilityGap).not.toBeNull();
-            expect(current.facilityGap!).toBeGreaterThanOrEqual(-0.1);
+            // The facility art comes up to the junction button, so only the
+            // marker's own top padding lies under it.
+            expect(current.artGap).not.toBeNull();
+            expect(current.artGap!).toBeGreaterThanOrEqual(-0.1);
+            expect(current.facilityGap!).toBeLessThan(0);
+            expect(current.facilityGap!).toBeGreaterThanOrEqual(-3.1);
           } else {
             // Restore only the old bottom rules, keeping the data and viewport fixed.
             const baseline = await page.addStyleTag({
@@ -3235,8 +3246,37 @@ for (const width of [1280, 411, 390, 320]) {
           gap: art.y - square.y - square.height,
           clearances: [
             junction.y - square.y - square.height,
-            pr.y - junction.y - junction.height,
+            // The facility art stays clear of the junction button.
+            art.y - junction.y - junction.height,
           ],
+          // From the dot of the junction down to the facility art.
+          dotGap:
+            art.y -
+            (await boxes(branch.locator('.branch-junction')))[0].y -
+            (await boxes(branch.locator('.branch-junction')))[0].height,
+          // Only the marker's own top padding goes under the junction button.
+          overlap: junction.y + junction.height - pr.y,
+          padding: art.y - pr.y,
+          targets: await page.evaluate(
+            ([junction, art]) => {
+              const at = (x: number, y: number) => {
+                const target = document
+                  .elementFromPoint(x, y)
+                  ?.closest('[data-road-role], .facility-marker');
+                return target?.matches('.facility-marker')
+                  ? 'facility'
+                  : target?.getAttribute('data-road-role');
+              };
+              const middle = junction.x + junction.width / 2;
+              return [
+                at(middle, junction.y + 1),
+                at(middle, junction.y + junction.height - 0.5),
+                at(art.x + art.width / 2, art.y + 1),
+                at(art.x + 1, art.y + art.height / 2),
+              ];
+            },
+            [junction, art],
+          ),
           sizes: [square, junction, pr, art].map(({ width, height }) => [
             width,
             height,
@@ -3464,6 +3504,24 @@ for (const width of [1280, 411, 390, 320]) {
         expect(current.sizes).toEqual(previous.sizes);
         for (const gap of current.clearances)
           expect(gap).toBeGreaterThanOrEqual(-0.1);
+        // The facility is drawn up to the junction button; where the two
+        // boxes meet, each point still belongs to one target.
+        // The art meets the lower edge of the junction button: 9px below the
+        // dot with a pointer, and below the 44px target on a touch screen.
+        expect(Math.abs(current.clearances[1])).toBeLessThanOrEqual(0.6);
+        if (width === 1280) expect(current.dotGap).toBeCloseTo(9, 0);
+        else {
+          expect(current.dotGap).toBeGreaterThan(18);
+          expect(current.dotGap).toBeLessThan(21);
+        }
+        expect(current.overlap).toBeGreaterThan(0);
+        expect(current.overlap).toBeLessThanOrEqual(current.padding + 0.1);
+        expect(current.targets).toEqual([
+          'road',
+          'road',
+          'facility',
+          'facility',
+        ]);
 
         const empty = crowded === 2 ? 9 : 2;
         const [zero, one, many, normal, boss, group] = await Promise.all(
