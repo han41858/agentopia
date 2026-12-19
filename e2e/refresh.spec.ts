@@ -1929,12 +1929,14 @@ test('잠든 왕국은 조회하지 않고 왕궁에서 깨우면 즉시 최신 
   expect(github.calls.filter(({ repo }) => repo === alpha)).toHaveLength(0);
   await dialog.getByRole('button', { name: '왕국 깨우기' }).click();
   await expect.poll(() => github.count('report', alpha)).toBe(1);
+  await dialog.getByRole('button', { name: '닫기' }).click();
   await expect(
     kingdom.getByRole('button', { name: /^이슈 #1 · / }),
   ).toBeVisible();
   expect(new URL(page.url()).searchParams.get('repo')).toBe(alpha);
   await kingdom.locator('.kingdom').click();
   await dialog.getByRole('button', { name: '왕국 잠들기' }).click();
+  await dialog.getByRole('button', { name: '닫기' }).click();
   await expect(palace).toBeVisible();
   await expect(refresh).toBeDisabled();
   expect(new URL(page.url()).searchParams.get('repo')).toBe('~' + alpha);
@@ -1966,7 +1968,9 @@ test('잠든 왕국의 늦은 응답은 깨운 뒤에도 새 결과를 덮어쓰
     await expect.poll(() => github.count('report', alpha)).toBe(2);
     await expect.poll(() => github.count('report', noPlaza)).toBe(2);
     await palace.click();
-    await page.getByRole('button', { name: '왕국 잠들기' }).click();
+    const dialog = page.getByRole('dialog', { name: alpha });
+    await dialog.getByRole('button', { name: '왕국 잠들기' }).click();
+    await dialog.getByRole('button', { name: '닫기' }).click();
     await expect(palace).toHaveAttribute('aria-label', 'alpha · 잠든 왕국');
     await expect(
       page.getByRole('button', { name: '새로 고침' }),

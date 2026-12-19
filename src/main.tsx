@@ -339,14 +339,14 @@ function App() {
     if (hidden.length) protectHistory(hidden);
   }, [repositories, snapshots, token]);
 
-  function saveRepositories(next: Repository[], membershipChanged: boolean) {
+  function saveRepositories(next: Repository[], observationChanged: boolean) {
     writeRepositoryWorld(next);
     const updated = {
       token: configuration.current.settings.token,
       repositories: next,
     };
     configuration.current.settings = updated;
-    if (membershipChanged) configuration.current.epoch++;
+    if (observationChanged) configuration.current.epoch++;
     setSettings(updated);
   }
 
@@ -382,23 +382,17 @@ function App() {
   }, []);
 
   function toggleSleeping(region: Region) {
-    const current = configuration.current.settings;
-    const knownPrivate = readHistory().some(
-      (repo) => repo.slug === region.slug && repo.private,
+    const repo = configuration.current.settings.repositories.find(
+      ({ slug }) => slug === region.slug,
     );
-    const next = current.repositories.map((repo) =>
-      repo.slug === region.slug
-        ? {
-            ...repo,
-            private:
-              refreshJobs.current.jobs.get(repo.slug)?.restricted ??
-              (repo.private || knownPrivate),
-            sleeping: !repo.sleeping,
-          }
-        : repo,
-    );
-    writeRepositoryWorld(next);
-    restoreSettings({ ...current, repositories: next });
+    if (repo)
+      changeRepositories(
+        [],
+        [],
+        [],
+        [],
+        new Map([[repo.slug, !repo.sleeping]]),
+      );
   }
 
   function setToken(value: string) {
@@ -437,11 +431,12 @@ function App() {
     added: Repository[],
     removed: string[],
     order: string[],
+    sleepChanges: ReadonlyMap<string, boolean>,
   ) {
     const current = configuration.current;
     if (current.epoch !== repositoryEpoch) return false;
-    // A restored order wins. If access and membership are unchanged, fresh
-    // confirmations can still be appended without replaying the old order.
+    // If only the order was restored, keep it while applying confirmations
+    // and sleep changes against the same membership and credentials.
     const sameConfiguration = current.settings === settings;
     if (!sameConfiguration && removed.length) return false;
     const additionOrder = new Set(added.map(({ slug }) => slug));
@@ -450,6 +445,7 @@ function App() {
       removed,
       sameConfiguration ? order : [],
       order.filter((slug) => additionOrder.has(slug)),
+      sleepChanges,
     );
     return true;
   }
@@ -459,6 +455,7 @@ function App() {
     removed: string[],
     order: string[] = [],
     appended: string[] = [],
+    sleepChanges?: ReadonlyMap<string, boolean>,
   ) {
     const { repositories } = configuration.current.settings;
     const present = new Set(repositories.map(({ slug }) => slug));
@@ -468,6 +465,24 @@ function App() {
     const remaining = new Map(
       [...kept, ...fresh].map((repo) => [repo.slug, repo]),
     );
+    const invalidated = new Set(dropped);
+    if (sleepChanges?.size) {
+      const knownPrivate = new Set(
+        readHistory()
+          .filter((repo) => repo.private)
+          .map(({ slug }) => slug),
+      );
+      for (const [slug, sleeping] of sleepChanges) {
+        const repo = remaining.get(slug);
+        if (!repo || sleeping === Boolean(repo.sleeping)) continue;
+        const restricted = present.has(slug)
+          ? (refreshJobs.current.jobs.get(slug)?.restricted ??
+            (repo.private || knownPrivate.has(slug)))
+          : repo.private;
+        remaining.set(slug, { ...repo, private: restricted, sleeping });
+        invalidated.add(slug);
+      }
+    }
     const desired = order.length
       ? order
       : [...kept.map(({ slug }) => slug), ...appended];
@@ -477,29 +492,33 @@ function App() {
       return repo ? [repo] : [];
     });
     next.push(...remaining.values());
-    const membershipChanged = dropped.size > 0 || fresh.length > 0;
+    const observationChanged = invalidated.size > 0 || fresh.length > 0;
     if (
-      membershipChanged ||
+      observationChanged ||
       next.some((repo, index) => repo !== repositories[index])
     )
-      saveRepositories(next, membershipChanged);
+      saveRepositories(next, observationChanged);
     // An explicit add is recorded again even after its entry was deleted.
     if (fresh.length) {
       for (const { slug } of fresh) recordedHistory.current.add(slug);
       recordHistory(fresh);
     }
-    if (!dropped.size) return;
+    if (!invalidated.size) return;
     setInspections((current) =>
-      current.filter(({ entry }) => !dropped.has(entry.region.slug)),
+      current.filter(({ entry }) => !invalidated.has(entry.region.slug)),
     );
     setSnapshots((current) => {
       const remaining = { ...current };
-      for (const slug of dropped) delete remaining[slug];
+      for (const slug of invalidated) delete remaining[slug];
       return remaining;
     });
     if (selected && dropped.has(selected.slug)) setSelected(undefined);
-    if (selectedQuest && dropped.has(selectedQuest.region.slug))
+    if (selectedQuest && invalidated.has(selectedQuest.region.slug))
       setSelectedQuest(undefined);
+    if (selectedHeritage && invalidated.has(selectedHeritage.region.slug))
+      setSelectedHeritage(undefined);
+    if (selectedRoad && invalidated.has(selectedRoad.region.slug))
+      setSelectedRoad(undefined);
   }
 
   function removeRegion(region: Region) {
@@ -830,7 +849,7 @@ function App() {
         {showAdd && (
           <RepositoryDialog
             token={token}
-            regions={worldRegions}
+            repositories={repositories}
             save={saveRepositoryDraft}
             close={() => setShowAdd(false)}
           />

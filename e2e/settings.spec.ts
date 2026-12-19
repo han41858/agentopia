@@ -104,6 +104,80 @@ test.describe('저장소 설정', () => {
     });
   }
 
+  for (const width of [1280, 411, 320]) {
+    const touch = width < 640;
+    test.describe(`${width}px의 휴면 초안`, () => {
+      test.use({ viewport: { width, height: 800 }, hasTouch: touch });
+
+      test('현재 초안의 해·달을 표시하며 저장할 때만 지도에 반영한다', async ({
+        page,
+      }) => {
+        const github = await openWorld(
+          page,
+          [alpha],
+          touch ? 'simple' : 'world',
+        );
+        const dialog = page.getByRole('dialog', { name: '저장소 관리' });
+        const sleep = dialog.getByRole('button', {
+          name: `${alpha} 왕국 잠들기`,
+        });
+        const wake = dialog.getByRole('button', {
+          name: `${alpha} 왕국 깨우기`,
+        });
+        const save = dialog.getByRole('button', { name: '저장', exact: true });
+        const activate = (button: Locator) =>
+          touch ? button.tap() : button.press('Space');
+        const open = async () => {
+          const tools = page.getByRole('button', { name: '상단 도구 열기' });
+          if (touch) await tools.tap();
+          await page.getByRole('button', { name: '저장소 관리' }).click();
+        };
+
+        await open();
+        await expect(sleep).toHaveAttribute('title', '왕국 잠들기');
+        await expect(sleep.locator('.lucide-sun')).toBeVisible();
+        if (touch) {
+          await expect(sleep).toHaveCSS('width', '44px');
+          await expect(sleep).toHaveCSS('height', '44px');
+        }
+        await expect(save).toBeDisabled();
+        await activate(sleep);
+        await expect(wake).toHaveAttribute('title', '왕국 깨우기');
+        await expect(wake.locator('.lucide-moon')).toBeVisible();
+        await expect(save).toBeEnabled();
+        await activate(wake);
+        await expect(save).toBeDisabled();
+        await activate(sleep);
+        expect(savedRepositories(page)).toEqual([alpha]);
+        if (touch) await dialog.getByRole('button', { name: '닫기' }).tap();
+        else await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        await open();
+        await expect(save).toBeDisabled();
+        await activate(sleep);
+        await expect(save).toBeEnabled();
+        await activate(save);
+        await expect(dialog).toBeHidden();
+        expect(savedRepositories(page)).toEqual([`~${alpha}`]);
+        expect(github.count('repository', alpha)).toBe(0);
+
+        await open();
+        await expect(wake.locator('.lucide-moon')).toBeVisible();
+        await expect(save).toBeDisabled();
+        const previousReports = github.count('report', alpha);
+        await activate(wake);
+        await expect(save).toBeEnabled();
+        await activate(save);
+        await expect(dialog).toBeHidden();
+        expect(savedRepositories(page)).toEqual([alpha]);
+        await expect
+          .poll(() => github.count('report', alpha))
+          .toBe(previousReports + 1);
+      });
+    });
+  }
+
   test('owner/repo로 추가하면 왕국이 생기고 새로 고침해도 남는다', async ({
     page,
   }) => {
@@ -299,17 +373,21 @@ test.describe('저장소 설정', () => {
     const { dialog, options, save, summary } = await openAccountList(page);
     await options.getByLabel(noPlaza).uncheck();
     await options.getByLabel(added).check();
+    for (const slug of [alpha, added])
+      await dialog.getByRole('button', { name: `${slug} 왕국 잠들기` }).click();
     await save.click();
 
     await expect(dialog.getByRole('alert')).toContainText(
       `${added} · 저장소에 접근할 수 없습니다.`,
     );
-    // 실패한 추가는 제거로 처리하지 않고 다시 시도할 수 있게 선택으로 남깁니다.
-    await expect(page.getByRole('region', { name: 'added' })).toHaveCount(0);
-    await expect.poll(() => savedRepositories(page)).toEqual([alpha]);
+    // 실패한 추가는 휴면 초안과 함께 남겨 다시 시도할 수 있습니다.
+    await expect.poll(() => savedRepositories(page)).toEqual([`~${alpha}`]);
     await expect(options.getByLabel(added)).toBeChecked();
     await expect(options.getByLabel(noPlaza)).not.toBeChecked();
-    await expect(summary).toHaveText('추가 1개 · 제거 0개');
+    await expect(
+      dialog.getByRole('button', { name: `${added} 왕국 깨우기` }),
+    ).toBeVisible();
+    await expect(summary).toHaveText('추가 1개 · 제거 0개 · 휴면 변경 1개');
   });
 
   test('접근 확인 중 복원된 왕국 순서를 저장이 덮어쓰지 않는다', async ({
@@ -341,6 +419,7 @@ test.describe('저장소 설정', () => {
     const handle = dialog.getByRole('button', { name: /added 순서 변경/ });
     await handle.press('ArrowUp');
     await expect(handle).toHaveAccessibleName(`${added} 순서 변경, 2/3`);
+    await dialog.getByRole('button', { name: `${alpha} 왕국 잠들기` }).click();
     await save.click();
     await expect(save).toBeDisabled();
 
@@ -352,7 +431,7 @@ test.describe('저장소 설정', () => {
     await expect(dialog).toBeHidden();
     await expect
       .poll(() => savedRepositories(page))
-      .toEqual([noPlaza, alpha, added]);
+      .toEqual([noPlaza, `~${alpha}`, added]);
     await expect(page.getByRole('region', { name: 'added' })).toBeVisible();
   });
 
@@ -445,14 +524,18 @@ test.describe('저장소 설정', () => {
         .getByRole('button', { name: /added 순서 변경/ })
         .press('ArrowUp');
       await expect(names).toHaveText([noPlaza, added, alpha]);
+      for (const slug of [noPlaza, added])
+        await list.getByRole('button', { name: `${slug} 왕국 잠들기` }).click();
       expect(savedRepositories(page)).toEqual([alpha, noPlaza, empty]);
       await save.click();
       await expect(dialog).toBeHidden();
       await expect
         .poll(() => savedRepositories(page))
-        .toEqual([noPlaza, added, alpha]);
+        .toEqual([`~${noPlaza}`, `~${added}`, alpha]);
       await expect(firstKingdom).toHaveAttribute('aria-label', 'noplaza');
-      await expect.poll(() => github.count('report', added)).toBe(1);
+      await expect(page.locator('.sleeping-kingdom')).toHaveCount(2);
+      expect(github.count('repository', added)).toBe(1);
+      expect(github.count('report', added)).toBe(0);
       expect(github.count('report', alpha)).toBe(1);
       expect(github.count('report', noPlaza)).toBe(1);
     });

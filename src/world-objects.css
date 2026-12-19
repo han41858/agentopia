@@ -636,6 +636,7 @@
 }
 
 .kingdom-area.sleeping-kingdom {
+  padding: 0;
   filter: saturate(0.4);
 }
 .sleeping-kingdom .kingdom-label svg {

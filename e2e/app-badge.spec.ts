@@ -342,12 +342,17 @@ test('잠든 왕국을 배지에서 빼고 깨운 뒤에는 최신 조회 결과
   const palace = page
     .getByRole('region', { name: 'alpha', exact: true })
     .locator('.kingdom');
-  await palace.click();
-  await page.getByRole('button', { name: '왕국 잠들기' }).click();
+  await page.getByRole('button', { name: '저장소 관리' }).click();
+  const settings = page.getByRole('dialog', { name: '저장소 관리' });
+  await settings.getByRole('button', { name: `${alpha} 왕국 잠들기` }).click();
+  expect(await lastBadge(page)).toBe(1);
+  await settings.getByRole('button', { name: '저장', exact: true }).click();
   await expect.poll(() => lastBadge(page)).toBe('clear');
   reply = calm;
   await palace.click();
-  await page.getByRole('button', { name: '왕국 깨우기' }).click();
+  const detail = page.getByRole('dialog', { name: alpha });
+  await detail.getByRole('button', { name: '왕국 깨우기' }).click();
+  await detail.getByRole('button', { name: '닫기' }).click();
   await expect(palace).not.toHaveAttribute('aria-label', 'alpha · 잠든 왕국');
   await expect(page.getByRole('button', { name: '새로 고침' })).toHaveAttribute(
     'aria-busy',

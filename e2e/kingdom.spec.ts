@@ -131,6 +131,42 @@ function moneyFlowProgressReport() {
 }
 
 test.describe('왕국 기본 표시', () => {
+  for (const width of [1280, 411, 320]) {
+    test(`잠든 왕국에는 두 모드 모두 왕궁과 달, 이름만 남는다 (${width}px)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const github = await mockGitHub(page);
+      for (const mode of ['world', 'simple'] as const) {
+        const url = new URLSearchParams({ repo: `~${alpha}`, mode });
+        await page.goto(`/?${url}`);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        const kingdom = page.getByRole('region', {
+          name: 'alpha',
+          exact: true,
+        });
+        const area = kingdom.locator('.sleeping-kingdom');
+        const palace = area.getByRole('button', { name: 'alpha · 잠든 왕국' });
+        const art = mode === 'world' ? 'svg' : 'img';
+        await expect(
+          palace.locator(`${art}[data-sprite="palace"]`),
+        ).toBeVisible();
+        await expect(palace.locator('.lucide-moon')).toBeVisible();
+        await expect(palace.locator('.kingdom-label')).toHaveText('alpha');
+        await expect(palace).toHaveAttribute('title', 'alpha · 잠든 왕국');
+        await expect(kingdom.locator(':scope > *')).toHaveCount(1);
+        await expect(area.locator(':scope > *')).toHaveCount(1);
+        await expect(palace.locator(':scope > *')).toHaveCount(2);
+        await expect(area).toHaveCSS('padding', '0px');
+        await expect(area).toHaveCSS('filter', 'saturate(0.4)');
+      }
+      expect(github.calls).toHaveLength(0);
+    });
+  }
+
   test('왕궁, 유산, 도로, 시설, 몬스터를 응답대로 그린다', async ({ page }) => {
     await openWorld(page);
     const kingdom = page.getByRole('region', { name: 'alpha' });

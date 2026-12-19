@@ -84,6 +84,65 @@ async function detailAlignment(dialog: Locator) {
 }
 
 test.describe('상세 창', () => {
+  for (const width of [1280, 411, 320]) {
+    const touch = width < 640;
+    test.describe(`${width}px의 휴면 왕궁 상세`, () => {
+      test.use({ viewport: { width, height: 800 }, hasTouch: touch });
+
+      test('관측 없이 열리고 같은 창에서 깨우기·잠들기·제거를 실행한다', async ({
+        page,
+      }) => {
+        await page.clock.install();
+        const github = await mockGitHub(page);
+        const url = new URLSearchParams({
+          repo: `~${alpha}`,
+          mode: touch ? 'simple' : 'world',
+        });
+        await page.goto(`/?${url}`);
+        const activate = (button: Locator) =>
+          touch ? button.tap() : button.press('Enter');
+        await activate(page.getByRole('button', { name: 'alpha · 잠든 왕국' }));
+        const dialog = page.getByRole('dialog', { name: alpha });
+        const wake = dialog.getByRole('button', { name: '왕국 깨우기' });
+        const sleep = dialog.getByRole('button', { name: '왕국 잠들기' });
+        const remove = dialog.getByRole('button', { name: '월드맵에서 제거' });
+        const notice = dialog.getByText(/GitHub 기록을 조회하지 않습니다/);
+        await expect(dialog.getByRole('link', { name: alpha })).toHaveAttribute(
+          'href',
+          `https://github.com/${alpha}`,
+        );
+        await expect(dialog.getByRole('link')).toHaveCount(1);
+        await expect(dialog.getByRole('button')).toHaveCount(3);
+        await expect(remove).toBeVisible();
+        await expect(notice).toBeVisible();
+        await page.clock.fastForward(120_000);
+        expect(github.calls).toHaveLength(0);
+
+        const history = dialog.getByRole('heading', { name: /배포 기록/ });
+        await activate(wake);
+        await expect(sleep).toBeVisible();
+        expect(new URL(page.url()).searchParams.get('repo')).toBe(alpha);
+        await expect(history).toBeVisible();
+        expect(github.count('report', alpha)).toBe(1);
+
+        await activate(sleep);
+        await expect(wake).toBeVisible();
+        await expect(notice).toBeVisible();
+        await expect(history).toHaveCount(0);
+        expect(new URL(page.url()).searchParams.get('repo')).toBe(`~${alpha}`);
+
+        await activate(remove);
+        const confirm = page.getByRole('dialog', { name: '월드맵에서 제거' });
+        await activate(
+          confirm.getByRole('button', { name: '제거', exact: true }),
+        );
+        await expect(confirm).toBeHidden();
+        expect(new URL(page.url()).searchParams.get('repo')).toBe('');
+        await expect(page.locator('.kingdom-region')).toHaveCount(0);
+      });
+    });
+  }
+
   for (const mode of ['world', 'simple'] as const) {
     for (const width of [1280, 320]) {
       test(`공통 머리글과 본문 기준선: ${mode}, ${width}px`, async ({
