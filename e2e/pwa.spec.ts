@@ -113,14 +113,19 @@ for (const width of [1280, 390]) {
       return page.getByRole('button', { name: '월드 주소 복사' });
     }
 
-    test('왕국 순서와 표시 모드만 복사하고 복사한 주소로 다시 연다', async ({
+    test('복사한 주소에서 왕국 순서·휴면 상태·표시 모드를 복원한다', async ({
       page,
       baseURL,
     }) => {
       await stubClipboard(page, 'records');
-      const repositories = `repo=${encodeURIComponent(empty)}&repo=${encodeURIComponent(alpha)}`;
+      const repositories = new URLSearchParams([
+        ['repo', empty],
+        ['repo', `~${alpha}`],
+      ]);
       await openTokenWorld(page, `/?other=1&${repositories}&mode=world#map`);
-      await expect(page.locator('.kingdom-wall')).toHaveCount(2);
+      await expect(page.locator('.kingdom-wall')).toHaveCount(1);
+      const palace = page.getByRole('button', { name: 'alpha · 잠든 왕국' });
+      await expect(palace.locator('svg[data-sprite="palace"]')).toBeVisible();
 
       const copy = await copyButton(page);
       await copy.click();
@@ -156,10 +161,11 @@ for (const width of [1280, 390]) {
         'data-display-mode',
         'simple',
       );
-      await expect(page.locator('.kingdom-wall')).toHaveCount(2);
+      await expect(page.locator('.kingdom-wall')).toHaveCount(1);
+      await expect(palace.locator('img[data-sprite="palace"]')).toBeVisible();
       expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([
         empty,
-        alpha,
+        `~${alpha}`,
       ]);
     });
 

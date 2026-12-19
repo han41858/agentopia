@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { GripVertical, KeyRound, X } from 'lucide-react';
+import { GripVertical, KeyRound, Moon, Sun, X } from 'lucide-react';
 import { repositoryInput, repositoryOwner } from '../server/model.ts';
-import type { Region, Repository, RepositoryPage } from '../server/model.ts';
+import type { Repository, RepositoryPage } from '../server/model.ts';
 import type { TokenStatus } from './token-status.ts';
 import {
   forgetHistory,
@@ -83,8 +83,13 @@ export function TokenDialog({
 
 type RepositoryPanelProps = {
   token: string;
-  regions: Region[];
-  save: (added: Repository[], removed: string[], order: string[]) => boolean;
+  repositories: Repository[];
+  save: (
+    added: Repository[],
+    removed: string[],
+    order: string[],
+    sleepChanges: ReadonlyMap<string, boolean>,
+  ) => boolean;
   close: () => void;
 };
 
@@ -102,7 +107,7 @@ export function RepositoryDialog(props: RepositoryPanelProps) {
 
 function RepositoryPanel({
   token,
-  regions,
+  repositories,
   save,
   close,
 }: RepositoryPanelProps) {
@@ -110,6 +115,7 @@ function RepositoryPanel({
   const [page, setPage] = useState<RepositoryPage>();
   // Only checkboxes the user set against the map: true adds, false removes.
   const [changes, setChanges] = useState<Map<string, boolean>>(new Map());
+  const [sleepDraft, setSleepDraft] = useState<Map<string, boolean>>(new Map());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -147,7 +153,9 @@ function RepositoryPanel({
       .map((repo) => [repo.slug, repo]),
   );
   const owner = repositoryOwner(value);
-  const existing = new Set(regions.map(({ slug }) => slug));
+  const existing = new Map(
+    repositories.map(({ slug, sleeping }) => [slug, Boolean(sleeping)]),
+  );
   const additions = [...changes].filter(
     ([slug, selected]) => selected && !existing.has(slug),
   );
@@ -158,7 +166,7 @@ function RepositoryPanel({
   const recent = [
     ...new Set([
       ...remembered.keys(),
-      ...existing,
+      ...existing.keys(),
       ...additions.map(([slug]) => slug),
     ]),
   ];
@@ -167,16 +175,17 @@ function RepositoryPanel({
       (slug) => !existing.has(slug) && changes.get(slug) !== true,
     ),
   );
-  const [order, setOrder] = useState<{ regions: Region[]; slugs: string[] }>();
+  const [order, setOrder] = useState<{
+    repositories: Repository[];
+    slugs: string[];
+  }>();
   const [expandedName, setExpandedName] = useState<string>();
   const baseline = [
-    ...regions
-      .map(({ slug }) => slug)
-      .filter((slug) => changes.get(slug) !== false),
+    ...[...existing.keys()].filter((slug) => changes.get(slug) !== false),
     ...additions.map(([slug]) => slug),
   ];
   const ordered =
-    order?.regions === regions
+    order?.repositories === repositories
       ? order.slugs.filter((slug) => baseline.includes(slug))
       : [];
   const editing = [
@@ -184,11 +193,16 @@ function RepositoryPanel({
     ...baseline.filter((slug) => !ordered.includes(slug)),
   ];
   const reordered = editing.some((slug, index) => slug !== baseline[index]);
-  const changed = reordered || additions.length + removals.length > 0;
-  const sort = useRepositoryOrder(editing, regions, pending, (slugs) =>
+  const sleepChanges = [...sleepDraft].filter(
+    ([slug, sleeping]) =>
+      baseline.includes(slug) && sleeping !== (existing.get(slug) ?? false),
+  );
+  const changed =
+    reordered || additions.length + removals.length + sleepChanges.length > 0;
+  const sort = useRepositoryOrder(editing, repositories, pending, (slugs) =>
     setOrder(
       slugs.some((slug, index) => slug !== baseline[index])
-        ? { regions, slugs }
+        ? { repositories, slugs }
         : undefined,
     ),
   );
@@ -281,6 +295,14 @@ function RepositoryPanel({
       else next.set(slug, selected);
       return next;
     });
+    if (!selected && !existing.has(slug)) {
+      setSleepDraft((current) => {
+        if (!current.has(slug)) return current;
+        const next = new Map(current);
+        next.delete(slug);
+        return next;
+      });
+    }
     if (!selected)
       setOrder(
         (current) =>
@@ -322,16 +344,23 @@ function RepositoryPanel({
         const verifiedSlug = canonical.get(slug);
         return verifiedSlug ? [verifiedSlug] : [];
       });
+      const sleepUpdates = new Map<string, boolean>();
+      for (const [slug, sleeping] of sleepChanges) {
+        const target = existing.has(slug) ? slug : canonical.get(slug);
+        if (target) sleepUpdates.set(target, sleeping);
+      }
       if (
         !save(
           [...verified.values()],
           removals.map(([slug]) => slug),
           slugs,
+          sleepUpdates,
         )
       ) {
         checked.current.clear();
         setOrder(undefined);
         setChanges(new Map());
+        setSleepDraft(new Map());
         setError(
           '월드맵 구성이 바뀌었습니다. 목록을 확인한 뒤 다시 편집하세요.',
         );
@@ -344,12 +373,40 @@ function RepositoryPanel({
       }
       setOrder(undefined);
       setChanges(failed);
+      setSleepDraft(new Map(sleepChanges.filter(([slug]) => failed.has(slug))));
       setError(errors.join('\n'));
     });
   }
 
   function forget(slugs: ReadonlySet<string>) {
     setHistory(forgetHistory(slugs, Boolean(token)));
+  }
+
+  function sleepControl(slug: string) {
+    const saved = existing.get(slug) ?? false;
+    const sleeping = sleepDraft.get(slug) ?? saved;
+    const action = sleeping ? '왕국 깨우기' : '왕국 잠들기';
+    const Icon = sleeping ? Moon : Sun;
+    return (
+      <button
+        className="repository-history-forget"
+        type="button"
+        aria-label={`${slug} ${action}`}
+        title={action}
+        disabled={busy}
+        onClick={() =>
+          setSleepDraft((current) => {
+            const next = new Map(current);
+            const value = !(current.get(slug) ?? saved);
+            if (value === saved) next.delete(slug);
+            else next.set(slug, value);
+            return next;
+          })
+        }
+      >
+        <Icon size={16} aria-hidden="true" />
+      </button>
+    );
   }
 
   // Both lists read the same pending changes and render the same state.
@@ -471,6 +528,7 @@ function RepositoryPanel({
                       >
                         {slug}
                       </button>
+                      {sleepControl(slug)}
                       <button
                         className="repository-history-forget"
                         type="button"
@@ -563,7 +621,7 @@ function RepositoryPanel({
           <div className="repository-actions">
             <span role="status">
               {changed
-                ? `추가 ${additions.length}개 · 제거 ${removals.length}개${reordered ? ' · 순서 변경' : ''}`
+                ? `추가 ${additions.length}개 · 제거 ${removals.length}개${reordered ? ' · 순서 변경' : ''}${sleepChanges.length ? ` · 휴면 변경 ${sleepChanges.length}개` : ''}`
                 : '변경 없음'}
             </span>
             <button

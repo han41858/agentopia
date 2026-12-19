@@ -562,7 +562,7 @@ export function RegionDetail({
       }
     >
       {sleeping ? (
-        <p>잠든 왕국</p>
+        <p>잠든 왕국 · GitHub 기록을 조회하지 않습니다.</p>
       ) : (
         <>
           {snapshot?.error && <p className="fetch-error">{snapshot.error}</p>}
