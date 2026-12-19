@@ -635,11 +635,20 @@
   border-color: #796047;
 }
 
-.kingdom-area.sleeping-kingdom {
-  padding: 0;
-  filter: saturate(0.4);
+/* Darken only the scenery; keep the name, moon and button feedback bright. */
+.sleeping-kingdom .kingdom-wall,
+.sleeping-kingdom .kingdom-crest > [data-sprite='palace'] {
+  filter: saturate(0.55) brightness(0.62);
 }
-.sleeping-kingdom .kingdom-label svg {
-  margin-inline-start: 5px;
-  vertical-align: middle;
+.sleeping-kingdom .kingdom-crest {
+  position: relative;
+  display: grid;
+}
+.kingdom-moon {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  color: #fff0bc;
+  filter: drop-shadow(0 1px 1px #10171c);
+  pointer-events: none;
 }

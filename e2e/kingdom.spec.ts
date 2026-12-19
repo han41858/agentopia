@@ -7,7 +7,7 @@ import type {
   Quest,
   Run,
 } from '../server/model.ts';
-import { alpha, alphaReport, emptyReport, noPlaza } from './fixtures.ts';
+import { alpha, alphaReport, empty, emptyReport, noPlaza } from './fixtures.ts';
 import { mockGitHub, openWorld, seedSettings, settled } from './github.ts';
 import { expect, labels, test } from './test.ts';
 
@@ -132,9 +132,7 @@ function moneyFlowProgressReport() {
 
 test.describe('왕국 기본 표시', () => {
   for (const width of [1280, 411, 320]) {
-    test(`잠든 왕국에는 두 모드 모두 왕궁과 달, 이름만 남는다 (${width}px)`, async ({
-      page,
-    }) => {
+    test(`잠든 왕국의 밤 표현과 공통 성벽 (${width}px)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       const github = await mockGitHub(page);
       for (const mode of ['world', 'simple'] as const) {
@@ -151,19 +149,181 @@ test.describe('왕국 기본 표시', () => {
         const area = kingdom.locator('.sleeping-kingdom');
         const palace = area.getByRole('button', { name: 'alpha · 잠든 왕국' });
         const art = mode === 'world' ? 'svg' : 'img';
-        await expect(
-          palace.locator(`${art}[data-sprite="palace"]`),
-        ).toBeVisible();
-        await expect(palace.locator('.lucide-moon')).toBeVisible();
-        await expect(palace.locator('.kingdom-label')).toHaveText('alpha');
+        const crest = palace.locator(`${art}[data-sprite="palace"]`);
+        const moon = palace.locator('.lucide-moon');
+        const name = palace.locator('.kingdom-label');
+        const wall = area.locator(':scope > .kingdom-wall');
+        const night = 'saturate(0.55) brightness(0.62)';
+        await expect(crest).toBeVisible();
+        await expect(crest).toHaveCSS('filter', night);
+        await expect(wall).toBeVisible();
+        await expect(wall).toHaveCSS('filter', night);
+        await expect(wall.locator('.kingdom-wall-edge')).toHaveCSS(
+          'visibility',
+          mode === 'world' ? 'visible' : 'hidden',
+        );
+        await expect(wall.locator('.kingdom-wall-masonry')).toHaveCSS(
+          'stroke-width',
+          mode === 'world' ? '6px' : '1.5px',
+        );
+        await expect(moon).toBeVisible();
+        await expect(moon).toHaveCSS('stroke', 'rgb(255, 240, 188)');
+        await expect(moon).toHaveAttribute('aria-hidden', 'true');
+        await expect(name).toBeVisible();
+        await expect(name).toHaveText('alpha');
         await expect(palace).toHaveAttribute('title', 'alpha · 잠든 왕국');
         await expect(kingdom.locator(':scope > *')).toHaveCount(1);
-        await expect(area.locator(':scope > *')).toHaveCount(1);
-        await expect(palace.locator(':scope > *')).toHaveCount(2);
-        await expect(area).toHaveCSS('padding', '0px');
-        await expect(area).toHaveCSS('filter', 'saturate(0.4)');
+        await expect(area.locator(':scope > *')).toHaveCount(2);
+        await expect(kingdom.getByRole('button')).toHaveCount(1);
+        await expect(area).toHaveCSS('filter', 'none');
+        await expect(palace).toHaveCSS('filter', 'none');
+        const paddingInline = width <= 640 ? 16 : 24;
+        await expect(area).toHaveCSS('padding', `20px ${paddingInline}px 34px`);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+        const layout = await palace.evaluate((button) => {
+          const area = button.parentElement;
+          const region = area?.parentElement;
+          const art = button.querySelector('[data-sprite="palace"]');
+          const moon = button.querySelector('.lucide-moon');
+          const label = button.querySelector('.kingdom-label strong');
+          if (
+            !region ||
+            !area ||
+            !art ||
+            !(button instanceof HTMLButtonElement) ||
+            !(moon instanceof SVGSVGElement) ||
+            !label
+          ) {
+            throw new Error('잠든 왕국의 구성 요소를 찾지 못했습니다.');
+          }
+          const sizes = () =>
+            [region, area, button, art].map((element) => {
+              const { width, height } = element.getBoundingClientRect();
+              return [width, height];
+            });
+          const offsets = () => {
+            const crest = art.getBoundingClientRect();
+            const glyph = moon.getBoundingClientRect();
+            return {
+              top: glyph.top - crest.top,
+              right: crest.right - glyph.right,
+            };
+          };
+          const hit = button.getBoundingClientRect();
+          const glyph = moon.getBoundingClientRect();
+          const inside =
+            glyph.left >= hit.left &&
+            glyph.top >= hit.top &&
+            glyph.right <= hit.right &&
+            glyph.bottom <= hit.bottom;
+          const normal = offsets();
+          const withMoon = sizes();
+          moon.style.display = 'none';
+          const withoutMoon = sizes();
+          moon.style.display = '';
+
+          const original = label.textContent;
+          const shortHeight = label.getBoundingClientRect().height;
+          label.textContent = '긴왕국이름'.repeat(30);
+          const wrapped = offsets();
+          const wrappedHeight = label.getBoundingClientRect().height;
+          label.textContent = original;
+
+          return {
+            inside,
+            normal,
+            wrapped,
+            shortHeight,
+            wrappedHeight,
+            withMoon,
+            withoutMoon,
+            inlineSpace: area.offsetWidth - button.offsetWidth,
+            blockSpace: area.offsetHeight - button.offsetHeight,
+            viewBox: `0 0 ${area.offsetWidth} ${area.offsetHeight}`,
+          };
+        });
+        expect(layout.inside).toBe(true);
+        for (const offset of [layout.normal.top, layout.normal.right]) {
+          expect(offset).toBeGreaterThanOrEqual(0);
+          expect(offset).toBeLessThanOrEqual(14);
+        }
+        expect(layout.wrappedHeight).toBeGreaterThan(layout.shortHeight);
+        expect(layout.wrapped.top).toBeCloseTo(layout.normal.top, 1);
+        expect(layout.wrapped.right).toBeCloseTo(layout.normal.right, 1);
+        expect(layout.withMoon).toEqual(layout.withoutMoon);
+        expect(
+          Math.abs(layout.inlineSpace - 2 * paddingInline),
+        ).toBeLessThanOrEqual(1);
+        expect(Math.abs(layout.blockSpace - 54)).toBeLessThanOrEqual(1);
+        await expect(wall).toHaveAttribute('viewBox', layout.viewBox);
+        expect(github.calls).toHaveLength(0);
       }
-      expect(github.calls).toHaveLength(0);
+    });
+  }
+
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${mode} 모드의 혼합 월드에서 잠들고 깨우면 활성 표현이 돌아온다`, async ({
+      page,
+    }) => {
+      const github = await mockGitHub(page);
+      const url = new URLSearchParams([
+        ['repo', alpha],
+        ['repo', empty],
+        ['mode', mode],
+      ]);
+      await page.goto(`/?${url}`);
+      await settled(page);
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const neighbor = page.getByRole('region', { name: 'empty', exact: true });
+      const palace = kingdom.locator('.kingdom');
+      const art = palace.locator('[data-sprite="palace"]');
+      const wall = kingdom.locator('.kingdom-wall');
+      const name = palace.locator('.kingdom-label');
+      const moon = palace.locator('.lucide-moon');
+      const issue = kingdom.getByRole('button', { name: /^이슈 #1 · / });
+      const dialog = page.getByRole('dialog', { name: alpha });
+      const night = 'saturate(0.55) brightness(0.62)';
+      const activeArt = /^(none|drop-shadow\(.+\))$/;
+
+      await expect(issue).toBeVisible();
+      await expect(art).toHaveCSS('filter', activeArt);
+      await expect(wall).toHaveCSS('filter', 'none');
+      const activeNameColor = await name.evaluate(
+        (element) => getComputedStyle(element).color,
+      );
+      await palace.click();
+      await dialog.getByRole('button', { name: '왕국 잠들기' }).click();
+      await dialog.getByRole('button', { name: '닫기' }).click();
+      await expect(art).toHaveCSS('filter', night);
+      await expect(wall).toHaveCSS('filter', night);
+      await expect(name).toHaveCSS('color', activeNameColor);
+      await expect(issue).toHaveCount(0);
+      await expect(neighbor.locator('[data-sprite="palace"]')).toHaveCSS(
+        'filter',
+        'none',
+      );
+      await expect(neighbor.locator('.kingdom-wall')).toHaveCSS(
+        'filter',
+        'none',
+      );
+      await expect(page.locator('.world')).toHaveCSS('filter', 'none');
+
+      await moon.scrollIntoViewIfNeeded();
+      const target = await moon.boundingBox();
+      if (!target) throw new Error('달 글리프를 찾지 못했습니다.');
+      await page.mouse.click(
+        target.x + target.width / 2,
+        target.y + target.height / 2,
+      );
+      await dialog.getByRole('button', { name: '왕국 깨우기' }).click();
+      await dialog.getByRole('button', { name: '닫기' }).click();
+      await expect.poll(() => github.count('report', alpha)).toBeGreaterThan(1);
+      await expect(issue).toBeVisible();
+      await expect(moon).toHaveCount(0);
+      await expect(art).toHaveCSS('filter', activeArt);
+      await expect(wall).toHaveCSS('filter', 'none');
+      await expect(name).toHaveCSS('color', activeNameColor);
     });
   }
 

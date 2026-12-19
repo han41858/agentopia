@@ -202,20 +202,19 @@ export function SleepingKingdom({
       style={kingdomTheme(region.slug)}
     >
       <div className="kingdom-area sleeping-kingdom">
+        <KingdomWall />
         <button
           className="kingdom"
           aria-label={label}
           title={label}
           onClick={() => select(region)}
         >
-          <WorldArt
-            sprite="palace"
-            size={objectSizes.palace}
-            className="kingdom-crest"
-          />
+          <span className="kingdom-crest">
+            <WorldArt sprite="palace" size={objectSizes.palace} />
+            <Moon className="kingdom-moon" size={14} aria-hidden="true" />
+          </span>
           <span className="kingdom-label">
             <strong>{region.name}</strong>
-            <Moon size={14} aria-hidden="true" />
           </span>
         </button>
       </div>
