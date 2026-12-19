@@ -296,7 +296,7 @@ export function measureRoadLayout(
     crossings,
     artwork: [
       ...area.querySelectorAll<HTMLImageElement>(
-        '.branch-bridge, [data-road-role="plaza"] img, .facility-core img',
+        '.branch-bridge, [data-road-role="plaza"] img, .plaza-cargo, .facility-core img',
       ),
     ].map((img) => ({
       sprite: img.dataset.sprite as WorldSprite,

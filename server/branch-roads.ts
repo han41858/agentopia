@@ -35,6 +35,28 @@ export function branchCenters(inventory: BranchInventory) {
   return { palace, plaza, bridge: plaza !== undefined };
 }
 
+// Commits on the plaza branch that the palace branch does not have yet.
+// `revisions` are the two branch heads the count was taken from.
+export type PlazaBacklog = {
+  palace: string;
+  plaza: string;
+  commits: number;
+  revisions?: [palace: string, plaza: string];
+  // Set by the map when a later comparison failed and this count was kept.
+  stale?: boolean;
+};
+
+// Only a `dev` default branch beside a separate palace branch piles up cargo.
+export function backlogBranches(inventory: BranchInventory) {
+  const { palace, plaza } = branchCenters(inventory);
+  return plaza === 'dev' ? { palace, plaza } : undefined;
+}
+
+export function backlogStage(commits: number | undefined) {
+  if (!commits || commits < 1) return 0;
+  return commits < 5 ? 1 : commits < 10 ? 2 : 3;
+}
+
 export function buildBranchRoads(
   inventory: BranchInventory,
   pulls: readonly BranchPull[],

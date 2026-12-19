@@ -2,6 +2,8 @@
 export const objectSizes = {
   palace: 96,
   plaza: 80,
+  // Small, medium and large piles beside the plaza.
+  plazaCargo: [20, 28, 36],
   moatBridge: 192,
   compactMoatBridge: 168,
   facility: 48,

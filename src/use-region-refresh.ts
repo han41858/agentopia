@@ -30,6 +30,8 @@ export type RefreshJobs = {
       restricted?: boolean;
       branchCheckedAt?: number;
       historyCheckedAt?: number;
+      // Last plaza comparison, sent back so unchanged heads are not compared.
+      backlog?: Report['plazaBacklog'];
     }
   >;
 };
@@ -253,6 +255,13 @@ export function useRegionRefresh({
         const params = new URLSearchParams({ repo: slug, measure: 'refresh' });
         if (force) params.set('refresh', '1');
         if (checkBranches) params.set('branches', '1');
+        // Lets the server skip the comparison while both heads are unchanged.
+        const counted = previous?.backlog;
+        if (checkBranches && counted?.revisions)
+          params.set(
+            'backlog',
+            [...counted.revisions, counted.commits].join(','),
+          );
         if (cachedHistory) params.set('history', 'cached');
         const { refreshTicket, ...fetched } = await request<
           Report & { refreshTicket?: string }
@@ -296,6 +305,9 @@ export function useRegionRefresh({
           restricted: fetched.branchInventory?.private ?? previous?.restricted,
           branchCheckedAt,
           historyCheckedAt,
+          // Rounds that skip the branches or fail to compare keep the last
+          // count; the server only reuses it for the same two heads.
+          backlog: fetched.plazaBacklog ?? previous?.backlog,
         });
         setSnapshots((current) => {
           const snapshot = reportSnapshot(report, current[slug]);
@@ -345,6 +357,7 @@ export function useRegionRefresh({
           ticket: denied ? undefined : previous?.ticket,
           restricted: previous?.restricted,
           branchCheckedAt,
+          backlog: denied ? undefined : previous?.backlog,
         });
         const message =
           (error instanceof Error && error.message) ||

@@ -121,6 +121,7 @@ export const KingdomRegion = memo(function KingdomRegion({
         </button>
         <BranchRoadMap
           placement={placement ?? emptyPlacement}
+          backlog={report?.plazaBacklog?.commits}
           highlightedIssue={
             localFocus?.kind !== 'pull' ? localFocus?.number : undefined
           }

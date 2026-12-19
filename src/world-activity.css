@@ -542,7 +542,28 @@
   width: 100%;
 }
 .branch-plaza {
+  position: relative;
   row-gap: 0;
+}
+.plaza-cargo {
+  /* Sits on the plaza's lower right without taking part in the layout. */
+  position: absolute;
+  bottom: 3px;
+  left: calc(50% + 31px);
+  pointer-events: none;
+}
+.plaza-cargo[data-sprite='plazaCargo1'] {
+  aspect-ratio: 20 / 36;
+}
+.plaza-cargo[data-sprite='plazaCargo2'] {
+  aspect-ratio: 28 / 36;
+}
+.plaza-cargo[data-sprite='plazaCargo3'] {
+  aspect-ratio: 36 / 36;
+}
+[data-display-mode='simple'] .plaza-cargo {
+  bottom: 2px;
+  left: calc(50% + 19px);
 }
 .branch-plaza img {
   display: block;
