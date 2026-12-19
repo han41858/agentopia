@@ -561,9 +561,6 @@ export function RegionDetail({
         </button>
       }
     >
-      <button className="text-button" onClick={toggleSleeping}>
-        {sleeping ? '왕국 깨우기' : '왕국 잠들기'}
-      </button>
       {sleeping ? (
         <p>잠든 왕국</p>
       ) : (
@@ -653,6 +650,9 @@ export function RegionDetail({
           )}
         </>
       )}
+      <button className="text-button" onClick={toggleSleeping}>
+        {sleeping ? '왕국 깨우기' : '왕국 잠들기'}
+      </button>
     </Dialog>
   );
 }
