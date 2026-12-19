@@ -377,6 +377,46 @@ test.describe('왕국 기본 표시', () => {
   });
 
   for (const mode of ['world', 'simple'] as const) {
+    test(`${mode} 모드의 광장 짐은 광장 조작을 가로채지 않는다`, async ({
+      page,
+    }) => {
+      await mockGitHub(page);
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          params.get('measure') !== 'refresh'
+        ) {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({
+          json: {
+            ...alphaReport,
+            plazaBacklog: { palace: 'main', plaza: 'dev', commits: 12 },
+          },
+        });
+      });
+      await seedSettings(page, [alpha], mode);
+      await page.goto('/');
+      await settled(page);
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const cargo = kingdom.locator('.plaza-cargo');
+      await expect(cargo).toHaveAttribute('data-sprite', 'plazaCargo3');
+      await expect(cargo).toHaveCSS('pointer-events', 'none');
+      const plaza = kingdom.getByRole('button', { name: '개발 광장 · dev' });
+      const dialog = page.getByRole('dialog', { name: '개발 광장' });
+
+      await plaza.click();
+      await expect(dialog.locator('.plaza-backlog')).toHaveText(
+        'main에 반영되지 않은 dev 커밋 12개',
+      );
+      await dialog.getByRole('button', { name: '닫기' }).click();
+      await expect(dialog).toBeHidden();
+      await plaza.press('Enter');
+      await expect(dialog).toBeVisible();
+    });
+
     test(`${mode} 모드에서 PR·이슈 아이콘은 원래 제목을 툴팁으로 표시한다`, async ({
       page,
     }) => {
