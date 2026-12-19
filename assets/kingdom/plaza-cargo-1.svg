@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 36" width="20" height="36">
+  <title>짐 — 소형</title>
+  <style>* { vector-effect: non-scaling-stroke; }</style>
+  <ellipse cx="10.0" cy="33.4" rx="9.0" ry="2.4" fill="#231a3d" opacity=".25"/>
+  <g stroke="#231a3d" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="4" y="22" width="12" height="11" fill="#e2a05b"/><g stroke="none"><rect x="5.9" y="23.9" width="8.2" height="7.2" fill="#8c6146"/><clipPath id="c1"><rect x="5.9" y="23.9" width="8.2" height="7.2"/></clipPath><g clip-path="url(#c1)" fill="#e2a05b"><polygon points="5.34,24.54 13.54,31.74 14.66,30.46 6.46,23.26"/><polygon points="13.54,23.26 5.34,30.46 6.46,31.74 14.66,24.54"/></g></g></g>
+  <rect x="11.2" y="22.75" width="4.1" height="9.5" fill="#231a3d" opacity=".14"/>
+</svg>

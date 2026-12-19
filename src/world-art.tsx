@@ -34,6 +34,9 @@ import legacyMonument from '../assets/kingdom/legacy-monument.svg';
 import legacySageLibrary from '../assets/kingdom/legacy-sage-library.svg';
 import plaza from '../assets/kingdom/plaza.svg';
 import moatBridge from '../assets/kingdom/moat-bridge.svg';
+import plazaCargo1 from '../assets/kingdom/plaza-cargo-1.svg';
+import plazaCargo2 from '../assets/kingdom/plaza-cargo-2.svg';
+import plazaCargo3 from '../assets/kingdom/plaza-cargo-3.svg';
 import palace from '../assets/kingdom/palace.svg';
 import palaceCrack from '../assets/kingdom/palace-crack.svg';
 import legacyArchiveSource from '../assets/kingdom/legacy-archive.svg?raw';
@@ -70,6 +73,9 @@ const images = {
   palace,
   palaceCrack,
   plaza,
+  plazaCargo1,
+  plazaCargo2,
+  plazaCargo3,
   moatBridge,
 } as const;
 

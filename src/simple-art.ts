@@ -72,6 +72,19 @@ export const simpleSprites = {
     '0 0 96 72',
   ),
   moatBridge: symbol('<path d="M48 0v28" fill="none"/>', '0 0 96 28'),
+  // Cargo keeps each stage's sprite box and stacks one square per crate.
+  plazaCargo1: symbol(
+    '<rect x="5.5" y="25" width="9" height="9" rx="1.5"/>',
+    '0 0 20 36',
+  ),
+  plazaCargo2: symbol(
+    '<rect x="3.5" y="25" width="9" height="9" rx="1.5"/><rect x="15.5" y="25" width="9" height="9" rx="1.5"/><rect x="9.5" y="14" width="9" height="9" rx="1.5"/>',
+    '0 0 28 36',
+  ),
+  plazaCargo3: symbol(
+    '<rect x="1.5" y="25" width="9" height="9" rx="1.5"/><rect x="13.5" y="25" width="9" height="9" rx="1.5"/><rect x="25.5" y="25" width="9" height="9" rx="1.5"/><rect x="7.5" y="14" width="9" height="9" rx="1.5"/><rect x="19.5" y="14" width="9" height="9" rx="1.5"/><rect x="13.5" y="3" width="9" height="9" rx="1.5"/>',
+    '0 0 36 36',
+  ),
   monster: symbol(
     '<circle cx="24" cy="24" r="18" fill="#384353" stroke="#c1b4c8"/>',
   ),

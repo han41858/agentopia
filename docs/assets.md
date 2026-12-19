@@ -20,16 +20,21 @@
 
 왕궁 균열은 왕궁 그림을 바꾸지 않고 같은 위치와 크기로 그 위에 겹치는 투명 배경 그림입니다. 벽면 안에서만 갈라지며 지붕, 문, 깃발과 왕국색은 가리지 않습니다. 금이 끝으로 갈수록 가늘어지도록 선마다 굵기를 달리하므로, 다른 SVG와 달리 `vector-effect: non-scaling-stroke`를 쓰지 않고 표시 크기에 따라 굵기가 함께 변합니다. 간단 모드는 왕궁 기호와 같은 선 색의 균열 기호를 겹칩니다.
 
-| 미리보기                                                    | 이름        | 표시 기준                       | 원본                                                                     |
-| ----------------------------------------------------------- | ----------- | ------------------------------- | ------------------------------------------------------------------------ |
-| ![왕궁](../assets/kingdom/palace.svg)                       | 왕궁        | 저장소의 중심                   | [palace.svg](../assets/kingdom/palace.svg)                               |
-| ![왕궁 균열](../assets/kingdom/palace-crack.svg)            | 왕궁 균열   | 왕궁 브랜치의 워크플로 실패     | [palace-crack.svg](../assets/kingdom/palace-crack.svg)                   |
-| ![광장](../assets/kingdom/plaza.svg)                        | 개발 광장   | 개발 활동의 중심                | [plaza.svg](../assets/kingdom/plaza.svg)                                 |
-| ![해자와 다리](../assets/kingdom/moat-bridge.svg)           | 해자와 다리 | 왕궁과 개발 광장 사이           | [moat-bridge.svg](../assets/kingdom/moat-bridge.svg)                     |
-| ![완공 기념비](../assets/kingdom/legacy-monument.svg)       | 완공 기념비 | 머지된 PR                       | [legacy-monument.svg](../assets/kingdom/legacy-monument.svg)             |
-| ![영웅의 전당](../assets/kingdom/legacy-hall-of-heroes.svg) | 영웅의 전당 | completed 사유로 종료된 이슈    | [legacy-hall-of-heroes.svg](../assets/kingdom/legacy-hall-of-heroes.svg) |
-| ![기록 보관소](../assets/kingdom/legacy-archive.svg)        | 기록 보관소 | 이슈·PR 대화와 코드 인라인 댓글 | [legacy-archive.svg](../assets/kingdom/legacy-archive.svg)               |
-| ![현자의 서고](../assets/kingdom/legacy-sage-library.svg)   | 현자의 서고 | 제출된 PR 리뷰                  | [legacy-sage-library.svg](../assets/kingdom/legacy-sage-library.svg)     |
+짐은 광장 그림을 바꾸지 않고 광장 오른쪽 아래에 겹쳐 놓는 나무 상자입니다. 폭은 20·28·36px, 높이는 36px이며 왕국색과 애니메이션을 쓰지 않습니다. 간단 모드는 상자 수만큼 작은 사각형을 같은 자리에 쌓습니다.
+
+| 미리보기                                                    | 이름        | 표시 기준                                 | 원본                                                                     |
+| ----------------------------------------------------------- | ----------- | ----------------------------------------- | ------------------------------------------------------------------------ |
+| ![왕궁](../assets/kingdom/palace.svg)                       | 왕궁        | 저장소의 중심                             | [palace.svg](../assets/kingdom/palace.svg)                               |
+| ![왕궁 균열](../assets/kingdom/palace-crack.svg)            | 왕궁 균열   | 왕궁 브랜치의 워크플로 실패               | [palace-crack.svg](../assets/kingdom/palace-crack.svg)                   |
+| ![광장](../assets/kingdom/plaza.svg)                        | 개발 광장   | 개발 활동의 중심                          | [plaza.svg](../assets/kingdom/plaza.svg)                                 |
+| ![짐 소형](../assets/kingdom/plaza-cargo-1.svg)             | 짐(소형)    | 왕궁에 반영되지 않은 `dev` 커밋 1~4개     | [plaza-cargo-1.svg](../assets/kingdom/plaza-cargo-1.svg)                 |
+| ![짐 중형](../assets/kingdom/plaza-cargo-2.svg)             | 짐(중형)    | 왕궁에 반영되지 않은 `dev` 커밋 5~9개     | [plaza-cargo-2.svg](../assets/kingdom/plaza-cargo-2.svg)                 |
+| ![짐 대형](../assets/kingdom/plaza-cargo-3.svg)             | 짐(대형)    | 왕궁에 반영되지 않은 `dev` 커밋 10개 이상 | [plaza-cargo-3.svg](../assets/kingdom/plaza-cargo-3.svg)                 |
+| ![해자와 다리](../assets/kingdom/moat-bridge.svg)           | 해자와 다리 | 왕궁과 개발 광장 사이                     | [moat-bridge.svg](../assets/kingdom/moat-bridge.svg)                     |
+| ![완공 기념비](../assets/kingdom/legacy-monument.svg)       | 완공 기념비 | 머지된 PR                                 | [legacy-monument.svg](../assets/kingdom/legacy-monument.svg)             |
+| ![영웅의 전당](../assets/kingdom/legacy-hall-of-heroes.svg) | 영웅의 전당 | completed 사유로 종료된 이슈              | [legacy-hall-of-heroes.svg](../assets/kingdom/legacy-hall-of-heroes.svg) |
+| ![기록 보관소](../assets/kingdom/legacy-archive.svg)        | 기록 보관소 | 이슈·PR 대화와 코드 인라인 댓글           | [legacy-archive.svg](../assets/kingdom/legacy-archive.svg)               |
+| ![현자의 서고](../assets/kingdom/legacy-sage-library.svg)   | 현자의 서고 | 제출된 PR 리뷰                            | [legacy-sage-library.svg](../assets/kingdom/legacy-sage-library.svg)     |
 
 ## PR 시설
 

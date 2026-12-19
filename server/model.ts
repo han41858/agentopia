@@ -1,6 +1,10 @@
 import { indexPulls, pullIssue } from './pull-index.ts';
 export { linkedPullIssues, pullIssue } from './pull-index.ts';
-import type { BranchInventory, BranchPull } from './branch-roads.ts';
+import type {
+  BranchInventory,
+  BranchPull,
+  PlazaBacklog,
+} from './branch-roads.ts';
 import type { BranchWorkflows } from './palace-health.ts';
 import { summarizeActivity } from './activity.ts';
 import type { ActivityProfile, PullActivity } from './activity.ts';
@@ -234,6 +238,8 @@ export type Report = {
   pullQuests?: PullQuest[];
   forges?: PullQuest[];
   branchInventory?: BranchInventory & { private?: boolean };
+  // Present only when the branch list was read and the kingdom piles up cargo.
+  plazaBacklog?: PlazaBacklog;
   branchPulls?: BranchPull[];
   branchWorkflows?: BranchWorkflows[];
   tags?: { name: string; committedAt?: string }[];

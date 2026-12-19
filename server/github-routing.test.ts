@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { githubResponse } from './github.ts';
+import type { Report } from './model.ts';
 
 function apiUrl(query: string) {
   return new URL(`https://example.test/api/github?${query}`);
@@ -169,4 +170,65 @@ test('githubResponse surfaces branch warning when readBranches fails in report r
   const body = parseBody(response);
   assert.equal(body.branchInventory, undefined);
   assert.deepEqual(body.warnings, ['Actions', '브랜치 목록']);
+});
+
+test('githubResponse reports the plaza backlog, reuses a known count, and warns when the comparison fails', async (context) => {
+  const palaceHead = 'a'.repeat(40);
+  const plazaHead = 'b'.repeat(40);
+  const root = '/repos/example/backlog-route';
+  let compared = 0;
+  let failing = false;
+  context.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const { pathname } = new URL(input);
+    if (pathname === root) return Response.json({ default_branch: 'dev' });
+    if (pathname === `${root}/branches`)
+      return Response.json([
+        { name: 'dev', commit: { sha: plazaHead } },
+        { name: 'main', commit: { sha: palaceHead } },
+      ]);
+    if (pathname === `${root}/compare/${palaceHead}...${plazaHead}`) {
+      compared += 1;
+      return failing
+        ? Response.json({ message: 'compare error' }, { status: 500 })
+        : Response.json({ ahead_by: 12 });
+    }
+    if (pathname === `${root}/actions/runs`)
+      return Response.json({ workflow_runs: [] });
+    if (pathname === `${root}/issues` || pathname === `${root}/pulls`)
+      return Response.json([]);
+    throw new Error(`Unexpected fetch: ${pathname}`);
+  });
+  const load = async (query = '') =>
+    JSON.parse(
+      (
+        await githubResponse(
+          apiUrl(
+            `repo=example/backlog-route&branches=1&history=cached${query}`,
+          ),
+          'GET',
+          'Bearer backlog_route_token',
+        )
+      ).body,
+    ) as Report;
+
+  const first = await load();
+  assert.deepEqual(first.plazaBacklog, {
+    palace: 'main',
+    plaza: 'dev',
+    commits: 12,
+    revisions: [palaceHead, plazaHead],
+  });
+  assert.equal(first.warnings.includes('미반영 커밋'), false);
+  assert.equal(compared, 1);
+
+  const known = await load(`&backlog=${palaceHead},${plazaHead},12`);
+  assert.deepEqual(known.plazaBacklog, first.plazaBacklog);
+  assert.equal(compared, 1);
+
+  failing = true;
+  const failed = await load();
+  assert.equal(failed.plazaBacklog, undefined);
+  assert.equal(failed.branchInventory?.defaultBranch, 'dev');
+  assert.equal(failed.warnings.includes('미반영 커밋'), true);
+  assert.equal(compared, 2);
 });

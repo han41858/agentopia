@@ -9,6 +9,7 @@ import type {
   Region,
 } from '../server/model.ts';
 import { stages } from '../server/model.ts';
+import type { PlazaBacklog } from '../server/branch-roads.ts';
 import { palaceWorkflowFailures } from '../server/palace-health.ts';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
 import { facilityKind, isCurrentFacility } from './facility-kind.ts';
@@ -438,10 +439,12 @@ export function FacilityRows({ entries }: { entries: PullQuest[] }) {
 export function PlazaDetail({
   region,
   pulls,
+  backlog,
   close,
 }: {
   region: Region;
   pulls: PullQuest[];
+  backlog?: PlazaBacklog;
   close: () => void;
 }) {
   const current = pulls.filter(isCurrentFacility);
@@ -452,6 +455,13 @@ export function PlazaDetail({
     );
   return (
     <Dialog className="detail-dialog" title="개발 광장" close={close}>
+      {backlog && (
+        <p className="plaza-backlog">
+          {backlog.commits > 0
+            ? `${backlog.palace}에 반영되지 않은 ${backlog.plaza} 커밋 ${backlog.commits.toLocaleString('ko-KR')}개`
+            : `${backlog.plaza}의 커밋이 모두 ${backlog.palace}에 반영되었습니다.`}
+        </p>
+      )}
       <h4>작업중</h4>
       {current.length ? (
         <FacilityRows entries={current} />

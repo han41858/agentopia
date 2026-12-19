@@ -1,3 +1,4 @@
+import { backlogBranches } from '../server/branch-roads.ts';
 import { withPublishedRelease } from '../server/model.ts';
 import { retainBranchWorkflows } from '../server/palace-health.ts';
 import type {
@@ -271,6 +272,19 @@ function retainEqualBranchData<T>(previous: T, next: T): T {
     : next;
 }
 
+// A round that did not read the branches, or could not compare them, keeps
+// the last count while the same two branches are still compared.
+function retainedBacklog(report: Report, oldReport: Report) {
+  if (!report.branchInventory) return oldReport.plazaBacklog;
+  if (report.plazaBacklog || !report.warnings.includes('미반영 커밋'))
+    return report.plazaBacklog;
+  const target = backlogBranches(report.branchInventory);
+  const old = oldReport.plazaBacklog;
+  return target?.palace === old?.palace && target?.plaza === old?.plaza
+    ? old
+    : undefined;
+}
+
 export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
   if (!previous?.report) return { report: withObservation(report) };
   const oldReport = previous.report;
@@ -299,6 +313,10 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
     branchInventory: retainEqualBranchData(
       oldReport.branchInventory,
       report.branchInventory ?? oldReport.branchInventory,
+    ),
+    plazaBacklog: retainEqualBranchData(
+      oldReport.plazaBacklog,
+      retainedBacklog(report, oldReport),
     ),
     branchPulls: missingPulls
       ? (oldReport.branchPulls ?? report.branchPulls)

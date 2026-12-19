@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { refreshCache } from './refresh-cache.ts';
 import { indexPulls } from './pull-index.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
-import { preferredPalaceBranches } from './branch-roads.ts';
-import type { BranchInventory } from './branch-roads.ts';
+import { backlogBranches, preferredPalaceBranches } from './branch-roads.ts';
+import type { BranchInventory, PlazaBacklog } from './branch-roads.ts';
 import {
   branchWorkflows,
   withoutRemovedWorkflows,
@@ -753,11 +753,13 @@ export function regionReport(
   return entry.value;
 }
 
-export async function readBranches(
+type BranchList = BranchInventory & { private?: boolean };
+
+async function readBranchHeads(
   region: Region,
   token?: string,
   force = false,
-): Promise<BranchInventory & { private?: boolean }> {
+): Promise<{ inventory: BranchList; heads: Map<string, string> }> {
   const get = client(region, token, force);
   let partial = false;
   const branchTtl = 120_000;
@@ -767,7 +769,7 @@ export async function readBranches(
       undefined,
       10 * 60_000,
     ),
-    get<{ name: string }[]>(
+    get<{ name: string; commit?: { sha?: string } }[]>(
       '/branches?per_page=100',
       (next) => {
         partial = next;
@@ -778,28 +780,115 @@ export async function readBranches(
   const defaultBranch = repository.default_branch;
   if (!defaultBranch) throw new GitHubError(502);
   const names = branches.map(({ name }) => name);
+  const heads = new Map<string, string>();
+  for (const { name, commit } of branches)
+    if (commit?.sha && revision.test(commit.sha)) heads.set(name, commit.sha);
   if (partial) {
     // A truncated list cannot rule out a higher-priority palace branch.
     for (const name of preferredPalaceBranches) {
       if (name === defaultBranch || names.includes(name)) break;
-      const branch = await get<{ name: string } | null>(
-        `/branches/${name}`,
-        undefined,
-        branchTtl,
-        'branch-probe',
-      );
+      const branch = await get<{
+        name: string;
+        commit?: { sha?: string };
+      } | null>(`/branches/${name}`, undefined, branchTtl, 'branch-probe');
       if (branch) {
         names.push(branch.name);
+        if (branch.commit?.sha && revision.test(branch.commit.sha))
+          heads.set(branch.name, branch.commit.sha);
         break;
       }
     }
   }
   return {
-    defaultBranch,
-    names,
-    partial,
-    ...(typeof repository.private === 'boolean'
-      ? { private: repository.private }
-      : {}),
+    inventory: {
+      defaultBranch,
+      names,
+      partial,
+      ...(typeof repository.private === 'boolean'
+        ? { private: repository.private }
+        : {}),
+    },
+    heads,
   };
+}
+
+export async function readBranches(
+  region: Region,
+  token?: string,
+  force = false,
+): Promise<BranchList> {
+  return (await readBranchHeads(region, token, force)).inventory;
+}
+
+const revision = /^[a-f0-9]{40}$/;
+
+// `known` is the count the caller already holds: `palace,plaza,commits` with
+// the two branch heads it was taken from.
+export function parseKnownBacklog(value: string | null) {
+  const [palace, plaza, commits, ...rest] = value?.split(',') ?? [];
+  if (
+    rest.length ||
+    !revision.test(palace ?? '') ||
+    !revision.test(plaza ?? '') ||
+    !/^(0|[1-9]\d{0,8})$/.test(commits ?? '')
+  )
+    return;
+  return { revisions: [palace, plaza] as const, commits: Number(commits) };
+}
+
+// The branch list and, for a kingdom that piles up cargo, the commits its
+// plaza branch is ahead of the palace branch. A failed comparison is reported
+// as failed, never as zero.
+export async function readBranchReport(
+  region: Region,
+  token?: string,
+  force = false,
+  known?: ReturnType<typeof parseKnownBacklog>,
+): Promise<{
+  branchInventory: BranchList;
+  plazaBacklog?: PlazaBacklog;
+  backlogFailed: boolean;
+}> {
+  const { inventory, heads } = await readBranchHeads(region, token, force);
+  const target = backlogBranches(inventory);
+  if (!target) return { branchInventory: inventory, backlogFailed: false };
+  const palaceHead = heads.get(target.palace);
+  const plazaHead = heads.get(target.plaza);
+  const revisions: PlazaBacklog['revisions'] =
+    palaceHead && plazaHead ? [palaceHead, plazaHead] : undefined;
+  if (
+    revisions &&
+    known?.revisions[0] === revisions[0] &&
+    known.revisions[1] === revisions[1]
+  )
+    return {
+      branchInventory: inventory,
+      plazaBacklog: { ...target, commits: known.commits, revisions },
+      backlogFailed: false,
+    };
+  try {
+    // Two commits compare the same forever; branch names follow the list.
+    // The second page of one commit leaves the changed files out.
+    const comparison = await client(region, token, revisions ? false : force)<{
+      ahead_by?: number;
+    }>(
+      `/compare/${revisions ? revisions.join('...') : `${target.palace}...${target.plaza}`}?per_page=1&page=2`,
+      undefined,
+      revisions ? 2 * 60 * 60_000 : 120_000,
+    );
+    const commits = comparison.ahead_by;
+    if (!Number.isSafeInteger(commits) || commits! < 0)
+      throw new GitHubError(502);
+    return {
+      branchInventory: inventory,
+      plazaBacklog: {
+        ...target,
+        commits: commits!,
+        ...(revisions ? { revisions } : {}),
+      },
+      backlogFailed: false,
+    };
+  } catch {
+    return { branchInventory: inventory, backlogFailed: true };
+  }
 }

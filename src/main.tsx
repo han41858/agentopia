@@ -875,6 +875,9 @@ function App() {
             <PlazaDetail
               region={selectedRoad.region}
               pulls={reportForges(snapshots[selectedRoad.region.slug]?.report)}
+              backlog={
+                snapshots[selectedRoad.region.slug]?.report?.plazaBacklog
+              }
               close={() => setSelectedRoad(undefined)}
             />
           )}

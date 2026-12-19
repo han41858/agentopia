@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { branchCenters, buildBranchRoads } from './branch-roads.ts';
-import { readBranches } from './github-report.ts';
+import {
+  backlogBranches,
+  backlogStage,
+  branchCenters,
+  buildBranchRoads,
+} from './branch-roads.ts';
+import {
+  parseKnownBacklog,
+  readBranchReport,
+  readBranches,
+} from './github-report.ts';
 import { githubResponse } from './github.ts';
 import { repositoryRegion } from './model.ts';
 
@@ -235,3 +244,138 @@ for (const renamed of ['main', 'master']) {
     assert.equal(fetch.mock.callCount(), 4);
   });
 }
+
+test('piles up cargo only for a dev default beside a separate palace', () => {
+  const branches = (defaultBranch: string, names: string[]) =>
+    backlogBranches({ defaultBranch, names, partial: false });
+  assert.deepEqual(branches('dev', ['dev', 'main']), {
+    palace: 'main',
+    plaza: 'dev',
+  });
+  assert.deepEqual(branches('dev', ['dev', 'master']), {
+    palace: 'master',
+    plaza: 'dev',
+  });
+  assert.equal(branches('dev', ['dev', 'feature']), undefined);
+  assert.equal(branches('develop', ['develop', 'main']), undefined);
+  assert.equal(branches('main', ['dev', 'main']), undefined);
+  assert.deepEqual(
+    [undefined, 0, 1, 4, 5, 9, 10, 250].map(backlogStage),
+    [0, 0, 1, 1, 2, 2, 3, 3],
+  );
+});
+
+const palaceHead = 'a'.repeat(40);
+const plazaHead = 'b'.repeat(40);
+
+function backlogFetch(
+  slug: string,
+  compare: (path: string) => Response,
+  heads: Record<string, string> = { main: palaceHead, dev: plazaHead },
+  defaultBranch = 'dev',
+) {
+  const root = `/repos/${slug}`;
+  const compared: string[] = [];
+  const fetch = async (input: string) => {
+    const { pathname, search } = new URL(input);
+    if (pathname === root)
+      return Response.json({ default_branch: defaultBranch });
+    if (pathname === `${root}/branches`)
+      return Response.json(
+        Object.entries(heads).map(([name, sha]) => ({
+          name,
+          commit: { sha },
+        })),
+      );
+    assert.ok(pathname.startsWith(`${root}/compare/`));
+    compared.push(pathname.slice(`${root}/compare/`.length) + search);
+    return compare(pathname);
+  };
+  return { fetch, compared };
+}
+
+test('counts the plaza commits the palace lacks by branch head and reuses a known count', async (context) => {
+  context.mock.method(console, 'debug', () => {});
+  const slug = 'example/backlog';
+  const { fetch, compared } = backlogFetch(slug, () =>
+    Response.json({ ahead_by: 7, behind_by: 2, total_commits: 7 }),
+  );
+  context.mock.method(globalThis, 'fetch', fetch);
+  const region = repositoryRegion(slug);
+  const first = await readBranchReport(region, 'backlog_token', true);
+  assert.deepEqual(first.plazaBacklog, {
+    palace: 'main',
+    plaza: 'dev',
+    commits: 7,
+    revisions: [palaceHead, plazaHead],
+  });
+  assert.equal(first.backlogFailed, false);
+  // One commit per page, second page: the count without the changed files.
+  assert.deepEqual(compared, [
+    `${palaceHead}...${plazaHead}?per_page=1&page=2`,
+  ]);
+
+  const known = parseKnownBacklog(`${palaceHead},${plazaHead},7`);
+  const second = await readBranchReport(region, 'backlog_token', true, known);
+  assert.deepEqual(second.plazaBacklog, first.plazaBacklog);
+  assert.equal(compared.length, 1);
+
+  // A count taken from other heads is not trusted.
+  const stale = parseKnownBacklog(`${palaceHead},${'c'.repeat(40)},3`);
+  const third = await readBranchReport(region, 'backlog_token', true, stale);
+  assert.equal(third.plazaBacklog?.commits, 7);
+  assert.equal(compared.length, 2);
+});
+
+test('rejects a malformed known count', () => {
+  for (const value of [
+    null,
+    '',
+    `${palaceHead},${plazaHead}`,
+    `${palaceHead},${plazaHead},-1`,
+    `${palaceHead},${plazaHead},1.5`,
+    `${palaceHead},${plazaHead},7,8`,
+    `main,dev,7`,
+  ])
+    assert.equal(parseKnownBacklog(value), undefined);
+  assert.equal(parseKnownBacklog(`${palaceHead},${plazaHead},0`)?.commits, 0);
+});
+
+test('does not compare when the kingdom piles up no cargo', async (context) => {
+  context.mock.method(console, 'debug', () => {});
+  for (const [name, defaultBranch] of [
+    ['main-only', 'main'],
+    ['develop', 'develop'],
+  ]) {
+    const slug = `example/backlog-${name}`;
+    const { fetch, compared } = backlogFetch(
+      slug,
+      () => Response.json({ ahead_by: 1 }),
+      { main: palaceHead, dev: plazaHead, develop: plazaHead },
+      defaultBranch,
+    );
+    context.mock.method(globalThis, 'fetch', fetch);
+    const result = await readBranchReport(repositoryRegion(slug));
+    assert.equal(result.plazaBacklog, undefined);
+    assert.equal(result.backlogFailed, false);
+    assert.deepEqual(compared, []);
+  }
+});
+
+test('a failed or malformed comparison is reported as failed, not as zero', async (context) => {
+  context.mock.method(console, 'debug', () => {});
+  const responses = {
+    error: () => new Response(null, { status: 500 }),
+    missing: () => Response.json({ total_commits: 0 }),
+    negative: () => Response.json({ ahead_by: -1 }),
+  };
+  for (const [name, compare] of Object.entries(responses)) {
+    const slug = `example/backlog-${name}`;
+    const { fetch } = backlogFetch(slug, compare);
+    context.mock.method(globalThis, 'fetch', fetch);
+    const result = await readBranchReport(repositoryRegion(slug));
+    assert.equal(result.plazaBacklog, undefined);
+    assert.equal(result.backlogFailed, true);
+    assert.equal(result.branchInventory.defaultBranch, 'dev');
+  }
+});

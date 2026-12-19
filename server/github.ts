@@ -2,7 +2,11 @@ import { repositoryOwner, repositoryRegion, repositorySlug } from './model.ts';
 import type { Region } from './model.ts';
 import { GitHubError, rateLimitRequest } from './github-client.ts';
 import { listRepositories, repositoryInfo } from './github-repositories.ts';
-import { regionReport, readBranches } from './github-report.ts';
+import {
+  parseKnownBacklog,
+  readBranchReport,
+  regionReport,
+} from './github-report.ts';
 import {
   pullReviews,
   activityPage,
@@ -158,9 +162,19 @@ async function loadReportRoute(
         url.searchParams.get('history') !== 'cached',
       ),
       url.searchParams.get('branches') === '1'
-        ? readBranches(region, authorization, force).then(
-            (branchInventory) => ({ branchInventory, branchFailed: false }),
-            () => ({ branchInventory: undefined, branchFailed: true }),
+        ? readBranchReport(
+            region,
+            authorization,
+            force,
+            parseKnownBacklog(url.searchParams.get('backlog')),
+          ).then(
+            (branches) => ({ ...branches, branchFailed: false }),
+            () => ({
+              branchInventory: undefined,
+              plazaBacklog: undefined,
+              backlogFailed: false,
+              branchFailed: true,
+            }),
           )
         : undefined,
     ]);
@@ -176,13 +190,19 @@ async function loadReportRoute(
           loadReport,
         )
       : { result: await loadReport(), refreshTicket: undefined };
-  const warnings = branchResult?.branchFailed
-    ? [...new Set([...result.warnings, '브랜치 목록'])].sort()
+  const branchWarning = branchResult?.branchFailed
+    ? '브랜치 목록'
+    : branchResult?.backlogFailed
+      ? '미반영 커밋'
+      : undefined;
+  const warnings = branchWarning
+    ? [...new Set([...result.warnings, branchWarning])].sort()
     : result.warnings;
   return reply(200, {
     ...result,
     warnings,
     branchInventory: branchResult?.branchInventory,
+    plazaBacklog: branchResult?.plazaBacklog,
     refreshTicket,
   });
 }

@@ -6,7 +6,11 @@ import { useDisplayMode } from './display-mode.tsx';
 import { WorldArt, spriteUrl } from './world-art.tsx';
 import { measureRoadLayout } from './road-layout.ts';
 import type { Layout, Path } from './road-layout.ts';
-import { branchCenters, buildBranchRoads } from '../server/branch-roads.ts';
+import {
+  backlogStage,
+  branchCenters,
+  buildBranchRoads,
+} from '../server/branch-roads.ts';
 import type {
   BranchInventory,
   BranchPull,
@@ -122,12 +126,15 @@ export type RoadPlacement = ReturnType<typeof placeBranchRoads>;
 
 export function BranchRoadMap({
   placement,
+  backlog,
   highlightedPull,
   highlightedIssue,
   open,
   openPlaza,
 }: {
   placement: ReturnType<typeof placeBranchRoads>;
+  // Commits the plaza branch is ahead of the palace branch.
+  backlog?: number;
   highlightedPull?: number;
   highlightedIssue?: number;
   open: (selection: RoadSelection) => void;
@@ -148,6 +155,7 @@ export function BranchRoadMap({
   const row = useRef<HTMLDivElement>(null);
   const mask = useId();
   const mode = useDisplayMode();
+  const cargo = backlogStage(backlog);
   const moatSize = plazaRoad
     ? objectSizes.moatBridge
     : objectSizes.compactMoatBridge;
@@ -471,6 +479,14 @@ export function BranchRoadMap({
           >
             <WorldArt sprite="plaza" size={objectSizes.plaza} />
           </button>
+        )}
+        {cargo > 0 && (
+          // Decorative: the count is read from the plaza's detail dialog.
+          <WorldArt
+            sprite={`plazaCargo${cargo as 1 | 2 | 3}`}
+            className="plaza-cargo"
+            size={objectSizes.plazaCargo[cargo - 1]}
+          />
         )}
       </div>
       {(rows.length > 0 || showMore) && (

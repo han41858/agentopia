@@ -253,6 +253,13 @@ export function useRegionRefresh({
         const params = new URLSearchParams({ repo: slug, measure: 'refresh' });
         if (force) params.set('refresh', '1');
         if (checkBranches) params.set('branches', '1');
+        // Lets the server skip the comparison while both heads are unchanged.
+        const counted = previous?.report?.plazaBacklog;
+        if (checkBranches && counted?.revisions)
+          params.set(
+            'backlog',
+            [...counted.revisions, counted.commits].join(','),
+          );
         if (cachedHistory) params.set('history', 'cached');
         const { refreshTicket, ...fetched } = await request<
           Report & { refreshTicket?: string }
