@@ -331,3 +331,27 @@ test.describe('앱 아이콘 배지', () => {
     expect(otherErrors).toEqual([]);
   });
 });
+
+test('잠든 왕국을 배지에서 빼고 깨운 뒤에는 최신 조회 결과를 사용한다', async ({
+  page,
+}) => {
+  let reply = single;
+  await stubBadge(page);
+  await openBadgeWorld(page, [alpha], { [alpha]: () => reply });
+  await expect.poll(() => lastBadge(page)).toBe(1);
+  const palace = page
+    .getByRole('region', { name: 'alpha', exact: true })
+    .locator('.kingdom');
+  await palace.click();
+  await page.getByRole('button', { name: '왕국 잠들기' }).click();
+  await expect.poll(() => lastBadge(page)).toBe('clear');
+  reply = calm;
+  await palace.click();
+  await page.getByRole('button', { name: '왕국 깨우기' }).click();
+  await expect(palace).not.toHaveAttribute('aria-label', 'alpha · 잠든 왕국');
+  await expect(page.getByRole('button', { name: '새로 고침' })).toHaveAttribute(
+    'aria-busy',
+    'false',
+  );
+  expect((await badgeCalls(page)).slice(1)).not.toContain(1);
+});

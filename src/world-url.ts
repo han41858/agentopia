@@ -6,10 +6,15 @@ import {
   readToken,
 } from './settings.ts';
 import type { GitHubSettings } from './settings.ts';
+import { readHistory } from './repository-history.ts';
 
 export type DisplayMode = 'world' | 'simple';
 
-type WorldConfiguration = { slugs: string[]; mode: DisplayMode };
+type WorldConfiguration = {
+  slugs: string[];
+  sleeping?: string[];
+  mode: DisplayMode;
+};
 
 function displayMode(value: string | null): DisplayMode {
   return value === 'simple' ? 'simple' : 'world';
@@ -24,9 +29,13 @@ export function readWorldConfiguration(
 ): WorldConfiguration {
   const entries = params.getAll('repo');
   const slugs = new Set<string>();
+  const sleeping: string[] = [];
   for (const entry of entries) {
-    const slug = repositorySlug(entry);
-    if (slug) slugs.add(slug);
+    const dormant = entry.startsWith('~');
+    const slug = repositorySlug(dormant ? entry.slice(1) : entry);
+    if (!slug || slugs.has(slug)) continue;
+    slugs.add(slug);
+    if (dormant) sleeping.push(slug);
   }
   const empty = entries.length === 1 && entries[0] === '';
   return {
@@ -34,15 +43,22 @@ export function readWorldConfiguration(
       slugs.size || empty
         ? [...slugs]
         : initialRepositories.map(({ slug }) => slug),
+    ...(sleeping.length ? { sleeping } : {}),
     mode: displayMode(params.get('mode')),
   };
 }
 
-export function worldUrl(current: URL, { slugs, mode }: WorldConfiguration) {
+export function worldUrl(
+  current: URL,
+  { slugs, sleeping, mode }: WorldConfiguration,
+) {
   const next = new URL(current);
   next.searchParams.delete('repo');
   for (const slug of slugs.length ? slugs : ['']) {
-    next.searchParams.append('repo', slug);
+    next.searchParams.append(
+      'repo',
+      sleeping?.includes(slug) ? '~' + slug : slug,
+    );
   }
   next.searchParams.set('mode', mode);
   return next;
@@ -93,11 +109,20 @@ export function initializeWorld(): GitHubSettings {
       // Keep the legacy data if the address could not be updated.
     }
   }
+  const { slugs, sleeping } = readWorldConfiguration(params);
+  const knownPrivate = sleeping
+    ? new Set(
+        readHistory()
+          .filter((repo) => repo.private)
+          .map(({ slug }) => slug),
+      )
+    : undefined;
   return {
     token,
-    repositories: readWorldConfiguration(params).slugs.map((slug) => ({
+    repositories: slugs.map((slug) => ({
       slug,
-      private: false,
+      private: Boolean(sleeping?.includes(slug) && knownPrivate?.has(slug)),
+      ...(sleeping?.includes(slug) ? { sleeping: true } : {}),
     })),
   };
 }

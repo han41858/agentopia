@@ -634,3 +634,11 @@
   background: #443445;
   border-color: #796047;
 }
+
+.kingdom-area.sleeping-kingdom {
+  filter: saturate(0.4);
+}
+.sleeping-kingdom .kingdom-label svg {
+  margin-inline-start: 5px;
+  vertical-align: middle;
+}

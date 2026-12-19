@@ -34,7 +34,7 @@ export type Region = {
   name: string;
 };
 
-export type Repository = { slug: string; private: boolean };
+export type Repository = { slug: string; private: boolean; sleeping?: boolean };
 export type RepositoryPage = { repositories: Repository[]; next?: string };
 
 export function repositoryOwner(value: string) {
