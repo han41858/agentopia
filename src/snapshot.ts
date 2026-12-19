@@ -275,11 +275,16 @@ function retainEqualBranchData<T>(previous: T, next: T): T {
 // A round that did not read the branches, or could not compare them, keeps
 // the last count while the same two branches are still compared.
 function retainedBacklog(report: Report, oldReport: Report) {
-  if (!report.branchInventory) return oldReport.plazaBacklog;
+  const old = oldReport.plazaBacklog;
+  if (!report.branchInventory)
+    // A failed branch list leaves the count unconfirmed; a round that did
+    // not ask for the branches says nothing about it.
+    return old && report.warnings.includes('브랜치 목록')
+      ? { ...old, stale: true }
+      : old;
   if (report.plazaBacklog || !report.warnings.includes('미반영 커밋'))
     return report.plazaBacklog;
   const target = backlogBranches(report.branchInventory);
-  const old = oldReport.plazaBacklog;
   return old && target?.palace === old.palace && target.plaza === old.plaza
     ? { ...old, stale: true }
     : undefined;

@@ -304,7 +304,7 @@ test.describe('광장의 미반영 커밋 짐', () => {
       .getByRole('dialog', { name: '개발 광장' })
       .locator('.plaza-backlog');
     const synced = 'dev의 커밋이 모두 main에 반영되었습니다.';
-    const stale = `${synced} 최근 비교에 실패해 마지막으로 확인한 값을 표시합니다.`;
+    const stale = `${synced} 최근 확인에 실패해 마지막으로 확인한 값을 표시합니다.`;
     await plaza.click();
     await expect(note).toHaveText(synced);
 
@@ -324,5 +324,41 @@ test.describe('광장의 미반영 커밋 짐', () => {
     while (!checked.has('branches')) checked = await auto();
     await expect(note).toHaveText(synced);
     expect(queries.length).toBeGreaterThan(3);
+  });
+
+  test('브랜치 목록 조회에 실패해도 광장 상세에 마지막 확인값임을 알린다', async ({
+    page,
+  }) => {
+    let reply: Partial<Report> = { plazaBacklog: backlog(0) };
+    const { auto } = await openTimed(page, () => reply);
+    const note = page
+      .getByRole('dialog', { name: '개발 광장' })
+      .locator('.plaza-backlog');
+    const synced = 'dev의 커밋이 모두 main에 반영되었습니다.';
+    const stale = `${synced} 최근 확인에 실패해 마지막으로 확인한 값을 표시합니다.`;
+    await page
+      .getByRole('region', { name: 'alpha', exact: true })
+      .locator('[data-road-role="plaza"]')
+      .click();
+
+    // 브랜치를 읽지 않는 정상 갱신은 확인된 값을 그대로 둡니다.
+    const first = await auto();
+    expect(first.has('branches')).toBe(false);
+    await expect(note).toHaveText(synced);
+
+    // 서버는 브랜치 목록을 읽지 못하면 목록 없이 경고만 보냅니다.
+    reply = { branchInventory: undefined, warnings: ['브랜치 목록'] };
+    let checked = await auto();
+    while (!checked.has('branches')) checked = await auto();
+    await expect(note).toHaveText(stale);
+
+    const plain = await auto();
+    expect(plain.has('branches')).toBe(false);
+    await expect(note).toHaveText(stale);
+
+    reply = { plazaBacklog: backlog(0) };
+    checked = await auto();
+    while (!checked.has('branches')) checked = await auto();
+    await expect(note).toHaveText(synced);
   });
 });
