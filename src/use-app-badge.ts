@@ -21,16 +21,12 @@ function writeBadge(count: number) {
 // Shows on the app icon how many works of the displayed kingdoms need a
 // person. Only the active window writes, so a window with another world does
 // not overwrite the badge from the background.
-export function useAppBadge(snapshots: (Snapshot | undefined)[]) {
-  // Wait for the initial world, then keep already observed kingdoms counted
-  // while newly added or awakened kingdoms are still fetching.
-  const initialized = useRef(false);
-  const ready = snapshots.every(Boolean);
-  const count =
-    ready || initialized.current
-      ? attentionCount(snapshots.map((snapshot) => snapshot?.report))
-      : undefined;
-  const latest = useRef(count);
+export function useAppBadge(
+  snapshots: (Snapshot | undefined)[],
+  sleeping: ReadonlySet<string>,
+) {
+  const previousSleeping = useRef(sleeping);
+  const latest = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!('setAppBadge' in navigator)) return;
@@ -50,9 +46,19 @@ export function useAppBadge(snapshots: (Snapshot | undefined)[]) {
   }, []);
 
   useEffect(() => {
-    if (ready) initialized.current = true;
+    const putToSleep = [...sleeping].some(
+      (slug) => !previousSleeping.current.has(slug),
+    );
+    previousSleeping.current = sleeping;
+    // Keep the previous badge while new or reauthenticated kingdoms load.
+    // An explicit sleep transition must remove the old count immediately.
+    if (!putToSleep && !snapshots.every(Boolean)) {
+      latest.current = undefined;
+      return;
+    }
+    const count = attentionCount(snapshots.map((snapshot) => snapshot?.report));
+    if (latest.current === count) return;
     latest.current = count;
-    if (count !== undefined && 'setAppBadge' in navigator && windowActive())
-      writeBadge(count);
-  }, [count, ready]);
+    if ('setAppBadge' in navigator && windowActive()) writeBadge(count);
+  }, [snapshots, sleeping]);
 }

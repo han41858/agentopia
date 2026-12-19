@@ -278,19 +278,7 @@ function App() {
     useCallback(
       (value: string) => {
         const { token, repositories } = configuration.current.settings;
-        if (value === token) return;
-        const next = repositories.filter(
-          ({ slug, private: restricted }) =>
-            !(refreshJobs.current.jobs.get(slug)?.restricted ?? restricted),
-        );
-        if (next.length !== repositories.length) {
-          try {
-            writeRepositoryWorld(next);
-          } catch {
-            // Drop old private kingdoms even when the browser rejects URL writes.
-          }
-        }
-        restoreSettings({ token: value, repositories: next });
+        if (value !== token) restoreSettings({ token: value, repositories });
       },
       [restoreSettings],
     ),
@@ -420,7 +408,7 @@ function App() {
         .filter((repo) => repo.private)
         .map(({ slug }) => slug),
     );
-    const next = repositories.filter(
+    let next = repositories.filter(
       ({ slug, sleeping, private: restricted }) =>
         !(
           refreshJobs.current.jobs.get(slug)?.restricted ??
@@ -431,7 +419,8 @@ function App() {
       try {
         writeRepositoryWorld(next);
       } catch {
-        // Drop old private kingdoms even when the browser rejects URL writes.
+        // Keep the configuration when the address cannot be updated.
+        next = repositories;
       }
     }
     storeToken(value);
@@ -554,7 +543,7 @@ function App() {
   }, [snapshots]);
 
   const regionSnapshots = refreshRegions.map(({ slug }) => snapshots[slug]);
-  useAppBadge(regionSnapshots);
+  useAppBadge(regionSnapshots, sleeping);
   const usageReading = useCoreUsage(token);
   const tokenStatus = getTokenStatus({
     snapshots: regionSnapshots,

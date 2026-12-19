@@ -1029,6 +1029,55 @@ test.describe('GitHub 토큰', () => {
     expect(savedRepositories(page)).toEqual([alpha]);
   });
 
+  test('다른 탭에서 토큰을 해제해도 비공개 왕국의 주소는 유지한다', async ({
+    page,
+    context,
+  }) => {
+    const other = await context.newPage();
+    const github = await mockGitHub(page);
+    await mockGitHub(other);
+    await page.addInitScript((initialToken) => {
+      if (!localStorage.getItem('agentopia.github-settings'))
+        localStorage.setItem(
+          'agentopia.github-settings',
+          JSON.stringify({ token: initialToken }),
+        );
+    }, token);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('repo') !== added || !params.has('measure'))
+        return route.fallback();
+      if (route.request().headers().authorization !== `Bearer ${token}`)
+        return route.fallback();
+      return route.fulfill({
+        json: {
+          ...emptyReport,
+          branchInventory: {
+            defaultBranch: 'main',
+            names: ['main'],
+            partial: false,
+            private: true,
+          },
+        },
+      });
+    });
+    await page.goto(`/?${new URLSearchParams({ repo: added })}`);
+    const kingdom = page.getByRole('region', { name: 'added', exact: true });
+    await expect(kingdom.getByTitle('왕궁 · main')).toBeVisible();
+    const url = page.url();
+
+    await other.goto('/');
+    await other.evaluate(() =>
+      localStorage.setItem(
+        'agentopia.github-settings',
+        JSON.stringify({ token: '' }),
+      ),
+    );
+    await expect.poll(() => github.count('report', added)).toBe(1);
+    expect(page.url()).toBe(url);
+    await expect(kingdom).toBeVisible();
+  });
+
   for (const reload of [false, true]) {
     test(`토큰 해제 시 확인된 비공개 왕국을 제거한다 (새로고침: ${reload})`, async ({
       page,
