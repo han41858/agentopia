@@ -42,6 +42,8 @@ export type PlazaBacklog = {
   plaza: string;
   commits: number;
   revisions?: [palace: string, plaza: string];
+  // Set by the map when a later comparison failed and this count was kept.
+  stale?: boolean;
 };
 
 // Only a `dev` default branch beside a separate palace branch piles up cargo.

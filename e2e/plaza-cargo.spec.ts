@@ -234,4 +234,95 @@ test.describe('광장의 미반영 커밋 짐', () => {
     await refresh();
     await expect(cargo).toHaveCount(0);
   });
+
+  /** 시계를 멈춘 채 열고, 브랜치를 읽지 않는 갱신에는 실제 서버처럼 브랜치 정보를 뺍니다. */
+  async function openTimed(page: Page, next: () => Partial<Report>) {
+    const time = new Date('2026-11-22T03:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const queries = await serveAlpha(page, () => next());
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (
+        params.get('repo') !== alpha ||
+        params.get('measure') !== 'refresh' ||
+        params.has('branches')
+      )
+        return route.fallback();
+      queries.push(params);
+      const { branchInventory, plazaBacklog, ...rest } = alphaReport;
+      (void branchInventory, plazaBacklog);
+      await route.fulfill({ json: rest });
+    });
+    await seedSettings(page, [alpha], 'world');
+    await page.goto('/');
+    await settled(page);
+    /** 다음 자동 갱신 한 번이 끝날 때까지 시간을 보냅니다. */
+    async function auto() {
+      const sent = queries.length;
+      for (let step = 0; step < 20 && queries.length === sent; step++)
+        await page.clock.fastForward(15_000);
+      expect(queries.length).toBe(sent + 1);
+      await settled(page);
+      return queries.at(-1)!;
+    }
+    return { queries, auto };
+  }
+
+  test('브랜치를 읽지 않는 갱신 뒤에도 같은 HEAD의 마지막 비교를 서버에 알린다', async ({
+    page,
+  }) => {
+    const { queries, auto } = await openTimed(page, () => ({
+      plazaBacklog: backlog(7),
+    }));
+    const cargo = page.locator('.plaza-cargo');
+    await expect(cargo).toHaveAttribute('data-sprite', 'plazaCargo2');
+    expect(queries[0].get('branches')).toBe('1');
+    expect(queries[0].has('backlog')).toBe(false);
+
+    const plain = await auto();
+    expect(plain.has('branches')).toBe(false);
+    expect(plain.has('backlog')).toBe(false);
+    await expect(cargo).toHaveAttribute('data-sprite', 'plazaCargo2');
+
+    let checked = await auto();
+    while (!checked.has('branches')) checked = await auto();
+    expect(checked.get('backlog')).toBe([...heads, 7].join(','));
+    await expect(cargo).toHaveAttribute('data-sprite', 'plazaCargo2');
+  });
+
+  test('0개 확인 뒤 비교에 실패하면 광장 상세에 마지막 확인값임을 알린다', async ({
+    page,
+  }) => {
+    let reply: Partial<Report> = { plazaBacklog: backlog(0) };
+    const { queries, auto } = await openTimed(page, () => reply);
+    const plaza = page
+      .getByRole('region', { name: 'alpha', exact: true })
+      .locator('[data-road-role="plaza"]');
+    const note = page
+      .getByRole('dialog', { name: '개발 광장' })
+      .locator('.plaza-backlog');
+    const synced = 'dev의 커밋이 모두 main에 반영되었습니다.';
+    const stale = `${synced} 최근 비교에 실패해 마지막으로 확인한 값을 표시합니다.`;
+    await plaza.click();
+    await expect(note).toHaveText(synced);
+
+    reply = { warnings: ['미반영 커밋'] };
+    let checked = await auto();
+    while (!checked.has('branches')) checked = await auto();
+    await expect(note).toHaveText(stale);
+    await expect(page.locator('.plaza-cargo')).toHaveCount(0);
+
+    // 브랜치를 읽지 않는 다음 갱신도 확인 불가 상태를 지우지 않습니다.
+    const plain = await auto();
+    expect(plain.has('branches')).toBe(false);
+    await expect(note).toHaveText(stale);
+
+    reply = { plazaBacklog: backlog(0) };
+    checked = await auto();
+    while (!checked.has('branches')) checked = await auto();
+    await expect(note).toHaveText(synced);
+    expect(queries.length).toBeGreaterThan(3);
+  });
 });

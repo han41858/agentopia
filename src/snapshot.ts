@@ -280,8 +280,8 @@ function retainedBacklog(report: Report, oldReport: Report) {
     return report.plazaBacklog;
   const target = backlogBranches(report.branchInventory);
   const old = oldReport.plazaBacklog;
-  return target?.palace === old?.palace && target?.plaza === old?.plaza
-    ? old
+  return old && target?.palace === old.palace && target.plaza === old.plaza
+    ? { ...old, stale: true }
     : undefined;
 }
 

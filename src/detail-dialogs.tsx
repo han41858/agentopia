@@ -460,6 +460,8 @@ export function PlazaDetail({
           {backlog.commits > 0
             ? `${backlog.palace}에 반영되지 않은 ${backlog.plaza} 커밋 ${backlog.commits.toLocaleString('ko-KR')}개`
             : `${backlog.plaza}의 커밋이 모두 ${backlog.palace}에 반영되었습니다.`}
+          {backlog.stale &&
+            ' 최근 비교에 실패해 마지막으로 확인한 값을 표시합니다.'}
         </p>
       )}
       <h4>작업중</h4>
