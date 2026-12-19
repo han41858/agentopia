@@ -123,7 +123,7 @@ for (const width of [1280, 390]) {
         ['repo', `~${alpha}`],
       ]);
       await openTokenWorld(page, `/?other=1&${repositories}&mode=world#map`);
-      await expect(page.locator('.kingdom-wall')).toHaveCount(1);
+      await expect(page.locator('.kingdom-wall')).toHaveCount(2);
       const palace = page.getByRole('button', { name: 'alpha · 잠든 왕국' });
       await expect(palace.locator('svg[data-sprite="palace"]')).toBeVisible();
 
@@ -161,7 +161,7 @@ for (const width of [1280, 390]) {
         'data-display-mode',
         'simple',
       );
-      await expect(page.locator('.kingdom-wall')).toHaveCount(1);
+      await expect(page.locator('.kingdom-wall')).toHaveCount(2);
       await expect(palace.locator('img[data-sprite="palace"]')).toBeVisible();
       expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([
         empty,
