@@ -227,7 +227,8 @@ export function BranchRoadMap({
       observer.disconnect();
       changes.disconnect();
     };
-  }, [palace, plaza, bridge, palaceRoad, visible, roads, mode]);
+    // Cargo changes the paint mask without resizing the observed boxes.
+  }, [palace, plaza, bridge, palaceRoad, visible, roads, mode, cargo]);
 
   const focusedPulls = new Set<number>();
   if (highlightedPull !== undefined) focusedPulls.add(highlightedPull);
@@ -481,12 +482,13 @@ export function BranchRoadMap({
           </button>
         )}
         {cargo > 0 && (
-          // Decorative: the count is read from the plaza's detail dialog.
-          <WorldArt
-            sprite={`plazaCargo${cargo as 1 | 2 | 3}`}
-            className="plaza-cargo"
-            size={objectSizes.plazaCargo[cargo - 1]}
-          />
+          <div className="plaza-cargo-layer" aria-hidden="true">
+            <WorldArt
+              sprite={`plazaCargo${cargo as 1 | 2 | 3}`}
+              className="plaza-cargo"
+              size={objectSizes.plazaCargo[cargo - 1]}
+            />
+          </div>
         )}
       </div>
       {(rows.length > 0 || showMore) && (

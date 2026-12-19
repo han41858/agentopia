@@ -142,6 +142,143 @@ function outsideWall(page: Page, selector: string) {
   }, selector);
 }
 
+for (const width of [1280, 411, 320]) {
+  test.describe(`광장 짐과 지도 배치 (${width}px)`, () => {
+    test.use({
+      viewport: { width, height: 900 },
+      hasTouch: width < 640,
+      reducedMotion: 'reduce',
+    });
+
+    for (const mode of ['world', 'simple'] as const) {
+      test(`${mode}: 최초 비교와 짐 단계 변경에도 배치가 유지된다`, async ({
+        page,
+      }) => {
+        await mockGitHub(page);
+        let commits: number | undefined;
+        let reports = 0;
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          const repo = params.get('repo');
+          if (
+            params.get('measure') !== 'refresh' ||
+            (repo !== empty && repo !== alpha)
+          ) {
+            await route.fallback();
+            return;
+          }
+          reports++;
+          await route.fulfill({
+            json: {
+              ...(repo === alpha
+                ? alphaReport
+                : {
+                    ...emptyReport,
+                    branchInventory: {
+                      defaultBranch: 'dev',
+                      names: ['main', 'dev', 'topic'],
+                      partial: false,
+                    },
+                  }),
+              plazaBacklog:
+                commits === undefined
+                  ? undefined
+                  : { palace: 'main', plaza: 'dev', commits },
+            },
+          });
+        });
+        await seedSettings(page, [empty, alpha], mode);
+        await page.goto('/');
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        // 빈 왕국의 광장을 좁혀 기존 대형 짐이 행의 오른쪽을 넘는 조건을 만듭니다.
+        await page.addStyleTag({
+          content: `
+            .kingdom-region[aria-label='empty'] .branch-plaza {
+              max-width: 104px;
+              grid-template-columns: minmax(0, 1fr);
+            }
+          `,
+        });
+        if (width < 640) await page.locator('.header-bookmark').tap();
+        const map = page.locator('.map-viewport');
+        const narrow = page.getByRole('region', { name: 'empty', exact: true });
+        await expect(narrow.locator('[data-road-key="topic"]')).toBeAttached();
+        await expect(map.locator('.heritage-slot')).toHaveCount(3);
+        const cargo = map.locator('.plaza-cargo');
+        await expect(cargo).toHaveCount(0);
+
+        const measure = () =>
+          map.evaluate(async (node) => {
+            await new Promise<void>((resolve) => {
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              );
+            });
+            const geometry = node.querySelectorAll(
+              '.kingdom-region, .kingdom-area, .kingdom-wall, .branch-plaza, [data-road-role="plaza"], .branch-junction, .facility-marker',
+            );
+            return {
+              scale: getComputedStyle(node).getPropertyValue('--map-scale'),
+              scrollWidths: [
+                document.documentElement.scrollWidth,
+                node.scrollWidth,
+                ...Array.from(geometry, (element) => element.scrollWidth),
+              ],
+              boxes: Array.from(geometry, (element) => {
+                const { x, y, width, height } = element.getBoundingClientRect();
+                return [x + scrollX, y + scrollY, width, height];
+              }),
+              roads: Array.from(
+                node.querySelectorAll('[data-road-key]'),
+                (path) => path.getAttribute('d'),
+              ),
+              walls: Array.from(
+                node.querySelectorAll('.kingdom-wall'),
+                (wall) => wall.getAttribute('viewBox'),
+              ),
+            };
+          });
+        const baseline = await measure();
+        const refresh = page.locator('.refresh-button');
+        for (const [count, stage] of [
+          [0, 0],
+          [1, 1],
+          [5, 2],
+          [10, 3],
+          [0, 0],
+        ]) {
+          const previous = reports;
+          commits = count;
+          await refresh.click();
+          await expect.poll(() => reports).toBeGreaterThan(previous);
+          await settled(page);
+          await expect(cargo).toHaveCount(stage ? 2 : 0);
+          if (stage) {
+            for (const pile of await cargo.all()) {
+              await expect(pile).toHaveAttribute(
+                'data-sprite',
+                `plazaCargo${stage}`,
+              );
+            }
+            const [pile] = await boxes(narrow.locator('.plaza-cargo'));
+            const [plaza] = await boxes(narrow.locator('.branch-plaza'));
+            expect(pile.width).toBeGreaterThan(0);
+            expect(pile.x + pile.width).toBeLessThanOrEqual(
+              plaza.x + plaza.width + 0.1,
+            );
+            expect(await outsideWall(page, '.plaza-cargo')).toEqual([]);
+          }
+          expect(await measure()).toEqual(baseline);
+        }
+      });
+    }
+  });
+}
+
 test.describe('모바일 하위 이슈 배치', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

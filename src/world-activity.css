@@ -545,12 +545,18 @@
   position: relative;
   row-gap: 0;
 }
-.plaza-cargo {
-  /* Sits on the plaza's lower right without taking part in the layout. */
+.plaza-cargo-layer {
+  --plaza-cargo-offset: 31px;
+  /* Absolute positioning skips grid sizing; clipping also bounds overflow. */
   position: absolute;
-  bottom: 3px;
-  left: calc(50% + 31px);
+  inset: 0 0 3px min(100%, calc(50% + var(--plaza-cargo-offset)));
+  display: flex;
+  align-items: flex-end;
+  overflow: clip;
   pointer-events: none;
+}
+.plaza-cargo {
+  max-width: 100%;
 }
 .plaza-cargo[data-sprite='plazaCargo1'] {
   aspect-ratio: 20 / 36;
@@ -561,9 +567,9 @@
 .plaza-cargo[data-sprite='plazaCargo3'] {
   aspect-ratio: 36 / 36;
 }
-[data-display-mode='simple'] .plaza-cargo {
+[data-display-mode='simple'] .plaza-cargo-layer {
+  --plaza-cargo-offset: 19px;
   bottom: 2px;
-  left: calc(50% + 19px);
 }
 .branch-plaza img {
   display: block;
