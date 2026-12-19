@@ -1907,3 +1907,77 @@ test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정
   };
   expect(await refresh()).toBeGreaterThan(0);
 });
+
+test('잠든 왕국은 조회하지 않고 왕궁에서 깨우면 즉시 최신 보고서를 조회한다', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const github = await mockGitHub(page);
+  await page.goto(
+    `/?${new URLSearchParams({ repo: '~' + alpha, mode: 'simple' })}`,
+  );
+  const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+  const palace = kingdom.getByRole('button', { name: 'alpha · 잠든 왕국' });
+  await expect(palace).toBeVisible();
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  await expect(refresh).toBeDisabled();
+  await expect(page.locator('.refresh-fill')).toHaveCount(0);
+  await palace.click();
+  const dialog = page.getByRole('dialog', { name: alpha });
+  await expect(dialog.getByText('잠든 왕국')).toBeVisible();
+  await page.clock.runFor(120_000);
+  expect(github.calls.filter(({ repo }) => repo === alpha)).toHaveLength(0);
+  await dialog.getByRole('button', { name: '왕국 깨우기' }).click();
+  await expect.poll(() => github.count('report', alpha)).toBe(1);
+  await expect(
+    kingdom.getByRole('button', { name: /^이슈 #1 · / }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('repo')).toBe(alpha);
+  await kingdom.locator('.kingdom').click();
+  await dialog.getByRole('button', { name: '왕국 잠들기' }).click();
+  await expect(palace).toBeVisible();
+  await expect(refresh).toBeDisabled();
+  expect(new URL(page.url()).searchParams.get('repo')).toBe('~' + alpha);
+  await page.clock.runFor(120_000);
+  expect(github.count('report', alpha)).toBe(1);
+});
+
+test('잠든 왕국의 늦은 응답은 깨운 뒤에도 새 결과를 덮어쓰지 않는다', async ({
+  page,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let hold = false;
+  const github = await mockGitHub(page, {
+    hold: ({ kind, repo }) =>
+      kind === 'report' && repo === alpha && hold ? held : undefined,
+  });
+  await seedSettings(page, [alpha, noPlaza]);
+  await page.goto('/');
+  await settled(page);
+  const palace = page
+    .getByRole('region', { name: 'alpha', exact: true })
+    .locator('.kingdom');
+  try {
+    hold = true;
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await expect.poll(() => github.count('report', alpha)).toBe(2);
+    await expect.poll(() => github.count('report', noPlaza)).toBe(2);
+    await palace.click();
+    await page.getByRole('button', { name: '왕국 잠들기' }).click();
+    await expect(palace).toHaveAttribute('aria-label', 'alpha · 잠든 왕국');
+    await expect(
+      page.getByRole('button', { name: '새로 고침' }),
+    ).toHaveAttribute('aria-busy', 'false');
+    hold = false;
+    await palace.click();
+    await page.getByRole('button', { name: '왕국 깨우기' }).click();
+    await expect.poll(() => github.count('report', alpha)).toBe(3);
+    await settled(page);
+    expect(github.count('report', noPlaza)).toBe(2);
+  } finally {
+    release();
+  }
+});

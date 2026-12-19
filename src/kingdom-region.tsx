@@ -1,3 +1,4 @@
+import { Moon } from 'lucide-react';
 import { memo } from 'react';
 import type { PullQuest, Region } from '../server/model.ts';
 import type { Heritage } from '../server/heritage.ts';
@@ -185,3 +186,39 @@ export const KingdomRegion = memo(function KingdomRegion({
     </section>
   );
 });
+
+export function SleepingKingdom({
+  region,
+  select,
+}: {
+  region: Region;
+  select: (region: Region) => void;
+}) {
+  const label = `${region.name} · 잠든 왕국`;
+  return (
+    <section
+      className="kingdom-region"
+      aria-label={region.name}
+      style={kingdomTheme(region.slug)}
+    >
+      <div className="kingdom-area sleeping-kingdom">
+        <button
+          className="kingdom"
+          aria-label={label}
+          title={label}
+          onClick={() => select(region)}
+        >
+          <WorldArt
+            sprite="palace"
+            size={objectSizes.palace}
+            className="kingdom-crest"
+          />
+          <span className="kingdom-label">
+            <strong>{region.name}</strong>
+            <Moon size={14} aria-hidden="true" />
+          </span>
+        </button>
+      </div>
+    </section>
+  );
+}

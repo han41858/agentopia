@@ -81,3 +81,19 @@ test('공유 주소는 이중 슬래시 경로에서도 현재 출처를 유지�
     'https://app.example//other.example/map?repo=owner%2Frepo&mode=world',
   );
 });
+
+test('휴면 접두사를 제거한 식별자로 중복을 판정하고 첫 상태를 유지한다', () => {
+  const state = readWorldConfiguration(
+    new URLSearchParams(
+      'repo=%7EOrg/B&repo=org/b&repo=org/a&repo=~org/a&repo=~~org/c&mode=simple',
+    ),
+  );
+  assert.deepEqual(state, {
+    slugs: ['org/b', 'org/a'],
+    sleeping: ['org/b'],
+    mode: 'simple',
+  });
+  const shared = sharedWorldUrl(new URL('https://example.test/'), state);
+  assert.deepEqual(shared.searchParams.getAll('repo'), ['~org/b', 'org/a']);
+  assert.deepEqual(readWorldConfiguration(shared.searchParams), state);
+});

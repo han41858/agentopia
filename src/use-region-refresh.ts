@@ -374,6 +374,7 @@ export function useRegionRefresh({
     }
 
     refresh.current = () => {
+      if (!slugs.size) return;
       state.forceRequested = true;
       schedule();
     };

@@ -22,10 +22,14 @@ function writeBadge(count: number) {
 // person. Only the active window writes, so a window with another world does
 // not overwrite the badge from the background.
 export function useAppBadge(snapshots: (Snapshot | undefined)[]) {
-  // The count is unknown until every displayed kingdom has answered once.
-  const count = snapshots.every(Boolean)
-    ? attentionCount(snapshots.map((snapshot) => snapshot?.report))
-    : undefined;
+  // Wait for the initial world, then keep already observed kingdoms counted
+  // while newly added or awakened kingdoms are still fetching.
+  const initialized = useRef(false);
+  const ready = snapshots.every(Boolean);
+  const count =
+    ready || initialized.current
+      ? attentionCount(snapshots.map((snapshot) => snapshot?.report))
+      : undefined;
   const latest = useRef(count);
 
   useEffect(() => {
@@ -46,8 +50,9 @@ export function useAppBadge(snapshots: (Snapshot | undefined)[]) {
   }, []);
 
   useEffect(() => {
+    if (ready) initialized.current = true;
     latest.current = count;
     if (count !== undefined && 'setAppBadge' in navigator && windowActive())
       writeBadge(count);
-  }, [count]);
+  }, [count, ready]);
 }

@@ -38,7 +38,11 @@ import { getRefreshResult, reportForges } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
 import { storeToken } from './settings.ts';
 import { getTokenStatus } from './token-status.ts';
-import { protectHistory, recordHistory } from './repository-history.ts';
+import {
+  protectHistory,
+  readHistory,
+  recordHistory,
+} from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
 import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
@@ -57,7 +61,7 @@ import {
   remainingRefreshSeconds,
   stepRefreshProgress,
 } from './refresh-progress.ts';
-import { KingdomRegion } from './kingdom-region.tsx';
+import { KingdomRegion, SleepingKingdom } from './kingdom-region.tsx';
 import type { RoadTarget } from './kingdom-region.tsx';
 import { useRegionRefresh } from './use-region-refresh.ts';
 import type {
@@ -85,6 +89,16 @@ const refreshMessages = {
   failed: '모든 왕국의 GitHub 조회에 실패했습니다.',
 };
 
+function writeRepositoryWorld(repositories: Repository[]) {
+  replaceWorld({
+    slugs: repositories.map(({ slug }) => slug),
+    sleeping: repositories
+      .filter((repo) => repo.sleeping)
+      .map(({ slug }) => slug),
+    mode: currentWorld().mode,
+  });
+}
+
 function App() {
   const mode = useDisplayMode();
   const isSimple = mode === 'simple';
@@ -92,7 +106,11 @@ function App() {
   const configuration = useRef({ settings: initialSettings, epoch: 0 });
   const repositoryEpoch = configuration.current.epoch;
   const { token, repositories } = settings;
+  const sleeping = new Set(
+    repositories.filter((repo) => repo.sleeping).map(({ slug }) => slug),
+  );
   const repositoryMembership = repositories
+    .filter((repo) => !repo.sleeping)
     .map(({ slug }) => slug)
     .sort()
     .join('\n');
@@ -219,10 +237,25 @@ function App() {
     const sameMembership =
       retained.size === previous.repositories.length &&
       previous.repositories.every(({ slug }) => retained.has(slug));
+    const sameObservation =
+      sameMembership &&
+      next.repositories.every(
+        (repo) =>
+          Boolean(repo.sleeping) ===
+          Boolean(
+            previous.repositories.find(({ slug }) => slug === repo.slug)
+              ?.sleeping,
+          ),
+      );
+    const observed = new Set(
+      next.repositories
+        .filter((repo) => !repo.sleeping)
+        .map(({ slug }) => slug),
+    );
     configuration.current.settings = next;
-    if (tokenChanged || !sameMembership) configuration.current.epoch++;
+    if (tokenChanged || !sameObservation) configuration.current.epoch++;
     setSettings(next);
-    if (!tokenChanged && sameMembership) return;
+    if (!tokenChanged && sameObservation) return;
 
     setShowAdd(false);
     setSelected(undefined);
@@ -236,7 +269,7 @@ function App() {
     } else {
       setSnapshots((current) =>
         Object.fromEntries(
-          Object.entries(current).filter(([slug]) => retained.has(slug)),
+          Object.entries(current).filter(([slug]) => observed.has(slug)),
         ),
       );
     }
@@ -245,7 +278,19 @@ function App() {
     useCallback(
       (value: string) => {
         const { token, repositories } = configuration.current.settings;
-        if (value !== token) restoreSettings({ token: value, repositories });
+        if (value === token) return;
+        const next = repositories.filter(
+          ({ slug, private: restricted }) =>
+            !(refreshJobs.current.jobs.get(slug)?.restricted ?? restricted),
+        );
+        if (next.length !== repositories.length) {
+          try {
+            writeRepositoryWorld(next);
+          } catch {
+            // Drop old private kingdoms even when the browser rejects URL writes.
+          }
+        }
+        restoreSettings({ token: value, repositories: next });
       },
       [restoreSettings],
     ),
@@ -254,18 +299,28 @@ function App() {
   useEffect(() => {
     function restoreWorld() {
       const { token, repositories } = configuration.current.settings;
-      const { slugs } = currentWorld();
+      const { slugs, sleeping } = currentWorld();
       if (
         slugs.length === repositories.length &&
-        slugs.every((slug, index) => slug === repositories[index].slug)
+        slugs.every(
+          (slug, index) =>
+            slug === repositories[index].slug &&
+            Boolean(sleeping?.includes(slug)) ===
+              Boolean(repositories[index].sleeping),
+        )
       )
         return;
       const bySlug = new Map(repositories.map((repo) => [repo.slug, repo]));
       restoreSettings({
         token,
-        repositories: slugs.map(
-          (slug) => bySlug.get(slug) ?? { slug, private: false },
-        ),
+        repositories: slugs.map((slug) => ({
+          slug,
+          private:
+            refreshJobs.current.jobs.get(slug)?.restricted ??
+            bySlug.get(slug)?.private ??
+            false,
+          sleeping: sleeping?.includes(slug),
+        })),
       });
     }
     window.addEventListener('popstate', restoreWorld);
@@ -297,10 +352,7 @@ function App() {
   }, [repositories, snapshots, token]);
 
   function saveRepositories(next: Repository[], membershipChanged: boolean) {
-    replaceWorld({
-      slugs: next.map(({ slug }) => slug),
-      mode: currentWorld().mode,
-    });
+    writeRepositoryWorld(next);
     const updated = {
       token: configuration.current.settings.token,
       repositories: next,
@@ -341,18 +393,45 @@ function App() {
     return () => window.removeEventListener('keydown', refreshOnKeyDown);
   }, []);
 
+  function toggleSleeping(region: Region) {
+    const current = configuration.current.settings;
+    const knownPrivate = readHistory().some(
+      (repo) => repo.slug === region.slug && repo.private,
+    );
+    const next = current.repositories.map((repo) =>
+      repo.slug === region.slug
+        ? {
+            ...repo,
+            private:
+              refreshJobs.current.jobs.get(repo.slug)?.restricted ??
+              (repo.private || knownPrivate),
+            sleeping: !repo.sleeping,
+          }
+        : repo,
+    );
+    writeRepositoryWorld(next);
+    restoreSettings({ ...current, repositories: next });
+  }
+
   function setToken(value: string) {
     if (value === token) return;
-    let next = repositories.filter(
-      ({ slug, private: restricted }) =>
-        !(refreshJobs.current.jobs.get(slug)?.restricted ?? restricted),
+    const knownPrivate = new Set(
+      readHistory()
+        .filter((repo) => repo.private)
+        .map(({ slug }) => slug),
+    );
+    const next = repositories.filter(
+      ({ slug, sleeping, private: restricted }) =>
+        !(
+          refreshJobs.current.jobs.get(slug)?.restricted ??
+          (restricted || (sleeping && knownPrivate.has(slug)))
+        ),
     );
     if (next.length !== repositories.length) {
       try {
-        replaceWorld({ slugs: next.map(({ slug }) => slug), mode });
+        writeRepositoryWorld(next);
       } catch {
-        // Clear the old authentication even if the address cannot be changed.
-        next = repositories;
+        // Drop old private kingdoms even when the browser rejects URL writes.
       }
     }
     storeToken(value);
@@ -474,7 +553,7 @@ function App() {
     return placements;
   }, [snapshots]);
 
-  const regionSnapshots = worldRegions.map(({ slug }) => snapshots[slug]);
+  const regionSnapshots = refreshRegions.map(({ slug }) => snapshots[slug]);
   useAppBadge(regionSnapshots);
   const usageReading = useCoreUsage(token);
   const tokenStatus = getTokenStatus({
@@ -516,7 +595,7 @@ function App() {
   const refreshDescription = [refreshMessages[refreshStatus], waitMessage]
     .filter(Boolean)
     .join(' ');
-  const refreshFill = !loading && progress && (
+  const refreshFill = refreshRegions.length > 0 && !loading && progress && (
     <span
       className="refresh-fill"
       style={{ animationDuration: `${progress.until - progress.from}ms` }}
@@ -542,7 +621,7 @@ function App() {
           ? waitMessage
           : refreshDescription
       }
-      disabled={!worldRegions.length}
+      disabled={!refreshRegions.length}
       onMouseEnter={updateRemaining}
       onFocus={updateRemaining}
       onClick={() => refresh.current?.()}
@@ -636,6 +715,14 @@ function App() {
         <section className="map-viewport" aria-label="저장소 왕국">
           <div className="kingdoms" ref={kingdoms}>
             {worldRegions.map((region) => {
+              if (sleeping.has(region.slug))
+                return (
+                  <SleepingKingdom
+                    key={region.slug}
+                    region={region}
+                    select={select}
+                  />
+                );
               const focus = selectedQuest ?? inspected;
               const snapshot = snapshots[region.slug];
               return (
@@ -745,6 +832,8 @@ function App() {
             key={selected.slug}
             region={selected}
             snapshot={snapshots[selected.slug]}
+            sleeping={sleeping.has(selected.slug)}
+            toggleSleeping={() => toggleSleeping(selected)}
             remove={() => removeRegion(selected)}
             close={() => setSelected(undefined)}
           />
