@@ -89,57 +89,136 @@ test.describe('상세 창', () => {
     test.describe(`${width}px의 휴면 왕궁 상세`, () => {
       test.use({ viewport: { width, height: 800 }, hasTouch: touch });
 
-      test('관측 없이 열리고 같은 창에서 깨우기·잠들기·제거를 실행한다', async ({
-        page,
-      }) => {
-        await page.clock.install();
-        const github = await mockGitHub(page);
-        const url = new URLSearchParams({
-          repo: `~${alpha}`,
-          mode: touch ? 'simple' : 'world',
+      for (const mode of ['world', 'simple'] as const) {
+        test(`${mode}: 헤더 휴면 전환·닫기·제거`, async ({ page }) => {
+          await page.clock.install();
+          const github = await mockGitHub(page);
+          const openSleepingWorld = (slug: string) =>
+            page.goto(`/?${new URLSearchParams({ repo: `~${slug}`, mode })}`);
+          await openSleepingWorld(alpha);
+          await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+            'data-display-mode',
+            mode,
+          );
+          const activate = (button: Locator) =>
+            touch ? button.tap() : button.press('Enter');
+          const palace = page.getByRole('button', {
+            name: 'alpha · 잠든 왕국',
+          });
+          await activate(palace);
+          const dialog = page.getByRole('dialog', { name: alpha });
+          const header = dialog.locator('.dialog-heading');
+          const buttons = header.getByRole('button');
+          const toggle = buttons.nth(0);
+          const remove = buttons.nth(1);
+          const close = buttons.nth(2);
+          const notice = dialog.getByText(/GitHub 기록을 조회하지 않습니다/);
+          const history = dialog.getByRole('heading', { name: /배포 기록/ });
+
+          async function expectToggle(action: string, glyph: 'moon' | 'sun') {
+            await expect(toggle).toBeVisible();
+            await expect(toggle).toHaveAccessibleName(action);
+            await expect(toggle).toHaveAttribute('title', action);
+            await expect(toggle).toHaveText('');
+            await expect(toggle.locator(`svg.lucide-${glyph}`)).toBeVisible();
+            await expect(
+              dialog.getByRole('button', { name: /^왕국 (깨우기|잠들기)$/ }),
+            ).toHaveCount(1);
+          }
+
+          const link = header.getByRole('link', { name: alpha });
+          await expect(link).toHaveAttribute(
+            'href',
+            `https://github.com/${alpha}`,
+          );
+          await expect(dialog.getByRole('link')).toHaveCount(1);
+          await expect(buttons).toHaveCount(3);
+          await expectToggle('왕국 깨우기', 'moon');
+          await expect(remove).toHaveAccessibleName('월드맵에서 제거');
+          await expect(close).toHaveAccessibleName('닫기');
+          await expect(notice).toBeVisible();
+          await page.clock.fastForward(120_000);
+          expect(github.calls).toHaveLength(0);
+
+          await activate(toggle);
+          await expectToggle('왕국 잠들기', 'sun');
+          await expect(notice).toHaveCount(0);
+          expect(new URL(page.url()).searchParams.get('repo')).toBe(alpha);
+          await expect(history).toBeVisible();
+          expect(github.count('report', alpha)).toBe(1);
+
+          if (touch) await toggle.tap();
+          else {
+            await expect(toggle).toBeFocused();
+            await page.keyboard.press('Space');
+          }
+          await expectToggle('왕국 깨우기', 'moon');
+          await expect(notice).toBeVisible();
+          await expect(history).toHaveCount(0);
+          expect(new URL(page.url()).searchParams.get('repo')).toBe(
+            `~${alpha}`,
+          );
+          await page.clock.fastForward(120_000);
+          expect(github.count('report', alpha)).toBe(1);
+
+          await activate(remove);
+          const confirm = page.getByRole('dialog', { name: '월드맵에서 제거' });
+          await activate(confirm.getByRole('button', { name: '취소' }));
+          await expect(confirm).toBeHidden();
+          await expectToggle('왕국 깨우기', 'moon');
+          await activate(close);
+          await expect(dialog).toBeHidden();
+          await activate(palace);
+          await activate(remove);
+          await activate(
+            confirm.getByRole('button', { name: '제거', exact: true }),
+          );
+          await expect(confirm).toBeHidden();
+          expect(new URL(page.url()).searchParams.get('repo')).toBe('');
+          await expect(page.locator('.kingdom-region')).toHaveCount(0);
+
+          const longName = `alpha-${'long'.repeat(22)}`;
+          const longSlug = `${alpha.split('/')[0]}/${longName}`;
+          await openSleepingWorld(longSlug);
+          await page
+            .getByRole('button', { name: `${longName} · 잠든 왕국` })
+            .press('Enter');
+          const longHeader = page
+            .getByRole('dialog', { name: longSlug })
+            .locator('.dialog-heading');
+          const title = longHeader.getByRole('link', { name: longSlug });
+          await expect(title).toHaveAttribute(
+            'href',
+            `https://github.com/${longSlug}`,
+          );
+          await expect(title).toBeInViewport({ ratio: 1 });
+          const longButtons = longHeader.getByRole('button');
+          await expect(longButtons).toHaveCount(3);
+          for (const button of await longButtons.all()) {
+            const size = touch ? '44px' : '36px';
+            await expect(button).toHaveCSS('width', size);
+            await expect(button).toHaveCSS('height', size);
+            await expect(button).toBeInViewport({ ratio: 1 });
+          }
+          const [linkBox, wakeBox, removeBox, closeBox] = await longHeader
+            .locator('a, button')
+            .evaluateAll((nodes) =>
+              nodes.map((node) => {
+                const { left, right, top } = node.getBoundingClientRect();
+                return { left, right, top };
+              }),
+            );
+          expect(linkBox.right).toBeGreaterThan(linkBox.left);
+          expect(wakeBox.left).toBeGreaterThan(linkBox.right);
+          expect(removeBox.left).toBeGreaterThan(wakeBox.right);
+          expect(closeBox.left).toBeGreaterThan(removeBox.right);
+          expect(removeBox.left - wakeBox.right).toBeCloseTo(
+            closeBox.left - removeBox.right,
+          );
+          expect(wakeBox.top).toBe(removeBox.top);
+          expect(removeBox.top).toBe(closeBox.top);
         });
-        await page.goto(`/?${url}`);
-        const activate = (button: Locator) =>
-          touch ? button.tap() : button.press('Enter');
-        await activate(page.getByRole('button', { name: 'alpha · 잠든 왕국' }));
-        const dialog = page.getByRole('dialog', { name: alpha });
-        const wake = dialog.getByRole('button', { name: '왕국 깨우기' });
-        const sleep = dialog.getByRole('button', { name: '왕국 잠들기' });
-        const remove = dialog.getByRole('button', { name: '월드맵에서 제거' });
-        const notice = dialog.getByText(/GitHub 기록을 조회하지 않습니다/);
-        await expect(dialog.getByRole('link', { name: alpha })).toHaveAttribute(
-          'href',
-          `https://github.com/${alpha}`,
-        );
-        await expect(dialog.getByRole('link')).toHaveCount(1);
-        await expect(dialog.getByRole('button')).toHaveCount(3);
-        await expect(remove).toBeVisible();
-        await expect(notice).toBeVisible();
-        await page.clock.fastForward(120_000);
-        expect(github.calls).toHaveLength(0);
-
-        const history = dialog.getByRole('heading', { name: /배포 기록/ });
-        await activate(wake);
-        await expect(sleep).toBeVisible();
-        expect(new URL(page.url()).searchParams.get('repo')).toBe(alpha);
-        await expect(history).toBeVisible();
-        expect(github.count('report', alpha)).toBe(1);
-
-        await activate(sleep);
-        await expect(wake).toBeVisible();
-        await expect(notice).toBeVisible();
-        await expect(history).toHaveCount(0);
-        expect(new URL(page.url()).searchParams.get('repo')).toBe(`~${alpha}`);
-
-        await activate(remove);
-        const confirm = page.getByRole('dialog', { name: '월드맵에서 제거' });
-        await activate(
-          confirm.getByRole('button', { name: '제거', exact: true }),
-        );
-        await expect(confirm).toBeHidden();
-        expect(new URL(page.url()).searchParams.get('repo')).toBe('');
-        await expect(page.locator('.kingdom-region')).toHaveCount(0);
-      });
+      }
     });
   }
 
@@ -2187,11 +2266,14 @@ test.describe('상세 창', () => {
     await expect(remove).toBeVisible();
     await expect(close).toBeVisible();
 
+    const sleep = dialog.getByRole('button', { name: '왕국 잠들기' });
     await expect(link).toBeFocused();
     await page.keyboard.press('Tab');
+    await expect(sleep).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(remove).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await expect(link).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
   });
 
   for (const width of [1280, 390, 320]) {
