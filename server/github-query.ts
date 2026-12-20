@@ -3,7 +3,11 @@ import {
   recordCoreUsage,
   recordRefreshResponse,
 } from './github-debug.ts';
-import { reportCachePath, refreshCache } from './refresh-cache.ts';
+import {
+  branchCachePaths,
+  reportCachePath,
+  refreshCache,
+} from './refresh-cache.ts';
 import { compactReportBody } from './report-fields.ts';
 import { createHash } from 'node:crypto';
 
@@ -93,6 +97,16 @@ export async function githubGet(
   const now = Date.now();
   const session = token ? refreshCache.getStore() : undefined;
   const resource = session && reportCachePath(requestUrl, repo);
+  const branchResource = resource && branchCachePaths.includes(resource);
+  if (session && resource && branchResource) {
+    session.branchReads.add(resource);
+    // Inventory and palace workflow checks may read the same repository.
+    const current = session.next[resource];
+    if (current) {
+      observeGitHub(repo, endpoint, 'hit');
+      return current;
+    }
+  }
   const entry = resource
     ? session.previous[resource]
     : token
@@ -175,7 +189,7 @@ export async function githubGet(
         checkedAt: Date.now(),
       };
     }
-    if (session && resource && (result.etag || ttl > 0))
+    if (session && resource && (branchResource || result.etag || ttl > 0))
       session.next[resource] = result;
     if (!token) {
       if (!cached.has(key) && cached.size >= 512)

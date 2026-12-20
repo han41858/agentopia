@@ -12,6 +12,12 @@ const maxDecoded = 1024 * 1024;
 const signingKey = randomBytes(32);
 const lifetime = 2 * 60 * 60_000;
 type Entries = Record<string, QueryResponse>;
+export const repositoryCachePath = '/';
+export const branchListCachePath = '/branches?per_page=100';
+export const branchCachePaths: readonly string[] = [
+  repositoryCachePath,
+  branchListCachePath,
+];
 type PullActivityCache = {
   revision: string;
   checkedAt: number;
@@ -23,6 +29,7 @@ type Session = {
   nextActivity?: PullActivityCache;
   previous: Entries;
   next: Entries;
+  branchReads: Set<string>;
   pending: Map<string, Promise<QueryResponse>>;
   denied?: Error;
 };
@@ -31,16 +38,15 @@ export const refreshCache = new AsyncLocalStorage<Session>();
 // Only server-generated report paths may exchange bodies with the tab.
 export function reportCachePath(url: URL, repo: string) {
   const prefix = '/repos/' + repo;
-  if (
-    url.origin !== 'https://api.github.com' ||
-    !url.pathname.startsWith(prefix + '/')
-  )
-    return;
+  if (url.origin !== 'https://api.github.com') return;
+  if (url.pathname === prefix && !url.search) return repositoryCachePath;
+  if (!url.pathname.startsWith(prefix + '/')) return;
   const path = url.pathname.slice(prefix.length) + url.search;
   if (
     /^\/(issues|pulls)\?per_page=50&state=all&sort=updated&direction=desc$/.test(
       path,
     ) ||
+    path === branchListCachePath ||
     path === '/actions/runs?per_page=100' ||
     path === '/issues/comments?per_page=100&sort=updated&direction=desc' ||
     path === '/pulls?per_page=50&state=open&sort=updated&direction=desc' ||
@@ -81,12 +87,24 @@ export async function withRefreshCache<T>(
     previous,
     previousActivity,
     next: {},
+    branchReads: new Set(),
     pending: new Map(),
   };
   const result = await refreshCache.run(session, load);
   if (session.denied) throw session.denied;
-  if (!Object.keys(session.next).length) return { result };
   const at = Date.now();
+  // Some map refreshes skip branch checks. Keep their validators without
+  // renewing the TTL or carrying forward a branch read that failed.
+  for (const path of branchCachePaths) {
+    const entry = previous[path];
+    if (
+      !session.branchReads.has(path) &&
+      entry &&
+      at - entry.checkedAt < lifetime
+    )
+      session.next[path] = entry;
+  }
+  if (!Object.keys(session.next).length) return { result };
   async function encode(activity?: PullActivityCache) {
     const raw = JSON.stringify({ at, entries: session.next, activity });
     if (Buffer.byteLength(raw) > maxDecoded) return;

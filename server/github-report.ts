@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { refreshCache } from './refresh-cache.ts';
+import { branchListCachePath, refreshCache } from './refresh-cache.ts';
 import { indexPulls } from './pull-index.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
 import { backlogBranches, preferredPalaceBranches } from './branch-roads.ts';
@@ -620,6 +620,7 @@ export async function getReport(
 
 type ContentRow = { path: string; type: string };
 const contentListLimit = 1000;
+const repositoryTtl = 10 * 60_000;
 
 // The workflow files of a branch, or nothing when they cannot be confirmed.
 // GitHub also answers 404 for content the token may not read, so a missing
@@ -682,7 +683,7 @@ async function readCurrentBranchWorkflows(
     const repository = await get<{ default_branch?: string }>(
       '',
       undefined,
-      10 * 60_000,
+      repositoryTtl,
     );
     const branches = workflowFileBranches(entries, [
       ...preferredPalaceBranches,
@@ -767,10 +768,10 @@ async function readBranchHeads(
     get<{ default_branch?: string; private?: boolean }>(
       '',
       undefined,
-      10 * 60_000,
+      repositoryTtl,
     ),
     get<{ name: string; commit?: { sha?: string } }[]>(
-      '/branches?per_page=100',
+      branchListCachePath,
       (next) => {
         partial = next;
       },

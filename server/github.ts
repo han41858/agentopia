@@ -60,8 +60,10 @@ function isRefreshCacheRequest(
     ticket !== undefined &&
     Boolean(authorization) &&
     url.searchParams.get('measure') === 'refresh' &&
-    [...url.searchParams.keys()].every((key) =>
-      ['repo', 'measure', 'branches', 'refresh', 'history'].includes(key),
+    [...url.searchParams.keys()].every(
+      (key) =>
+        ['repo', 'measure', 'branches', 'refresh', 'history'].includes(key) ||
+        (key === 'backlog' && url.searchParams.get('branches') === '1'),
     )
   );
 }
