@@ -268,6 +268,168 @@ test('piles up cargo only for a dev default beside a separate palace', () => {
 const palaceHead = 'a'.repeat(40);
 const plazaHead = 'b'.repeat(40);
 
+test('branch rounds revalidate the ticket without changing palace and plaza results', async (t) => {
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const slug = 'example/branch-ticket';
+  const root = `/repos/${slug}`;
+  const listPath = '/branches?per_page=100';
+  const newPlazaHead = 'c'.repeat(40);
+  const calls: [string, string | null][] = [];
+  const compared: string[] = [];
+  let changed = false;
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init: RequestInit) => {
+      const { pathname, search } = new URL(input);
+      if (pathname === '/graphql')
+        return Response.json({
+          data: {
+            repository: {
+              refs: { nodes: [] },
+              releases: { nodes: [], pageInfo: { hasNextPage: false } },
+            },
+          },
+        });
+      assert.ok(pathname.startsWith(root));
+      const path = pathname.slice(root.length) + search;
+      const etag = new Headers(init.headers).get('if-none-match');
+      if (path === '' || path === listPath || path === '/branches/main') {
+        calls.push([path, etag]);
+        const tag =
+          path === ''
+            ? '"repo"'
+            : path === listPath && changed
+              ? '"v2"'
+              : '"v1"';
+        if (etag === tag) return new Response(null, { status: 304 });
+        const main = { name: 'main', commit: { sha: palaceHead } };
+        if (path === '')
+          return Response.json(
+            { default_branch: 'dev', private: true },
+            { headers: { etag: tag } },
+          );
+        if (path === '/branches/main')
+          return Response.json(main, { headers: { etag: tag } });
+        if (changed)
+          return Response.json(
+            [main, { name: 'dev', commit: { sha: newPlazaHead } }],
+            { headers: { etag: tag } },
+          );
+        return Response.json([{ name: 'dev', commit: { sha: plazaHead } }], {
+          headers: {
+            etag: tag,
+            link: `<https://api.github.com${root}${listPath}&page=2>; rel="next"`,
+          },
+        });
+      }
+      if (path.startsWith('/compare/')) {
+        assert.equal(etag, null);
+        compared.push(path);
+        return Response.json({ ahead_by: changed ? 9 : 7 });
+      }
+      if (path.startsWith('/actions/runs?'))
+        return Response.json({ workflow_runs: [] });
+      if (path.startsWith('/issues?') || path.startsWith('/pulls?'))
+        return Response.json([]);
+      throw new Error(`Unexpected fetch: ${path}`);
+    },
+  );
+
+  const url = new URL(
+    `https://app.test/api/github?repo=${slug}&measure=refresh&history=cached&branches=1`,
+  );
+  let ticket = '';
+  async function refresh() {
+    calls.length = 0;
+    const response = await githubResponse(
+      url,
+      ticket ? 'POST' : 'GET',
+      'Bearer fixture',
+      ticket,
+    );
+    assert.equal(response.status, 200);
+    const data = JSON.parse(response.body);
+    assert.ok(data.refreshTicket);
+    ticket = data.refreshTicket;
+    return data;
+  }
+
+  const cold = await refresh();
+  assert.deepEqual(calls, [
+    ['', null],
+    [listPath, null],
+    ['/branches/main', null],
+  ]);
+  assert.deepEqual(cold.branchInventory, {
+    defaultBranch: 'dev',
+    names: ['dev', 'main'],
+    partial: true,
+    private: true,
+  });
+  assert.deepEqual(cold.plazaBacklog, {
+    palace: 'main',
+    plaza: 'dev',
+    commits: 7,
+    revisions: [palaceHead, plazaHead],
+  });
+
+  now += 60_000;
+  url.searchParams.delete('branches');
+  assert.equal((await refresh()).branchInventory, undefined);
+  assert.deepEqual(calls, []);
+
+  now += 60_000;
+  url.searchParams.set('branches', '1');
+  url.searchParams.set('backlog', `${palaceHead},${plazaHead},7`);
+  const unchanged = await refresh();
+  assert.deepEqual(calls, [
+    [listPath, '"v1"'],
+    ['/branches/main', null],
+  ]);
+  assert.deepEqual(unchanged.branchInventory, cold.branchInventory);
+  assert.deepEqual(unchanged.plazaBacklog, cold.plazaBacklog);
+  assert.equal(compared.length, 1);
+
+  now += 120_000;
+  changed = true;
+  const updated = await refresh();
+  assert.deepEqual(calls, [[listPath, '"v1"']]);
+  assert.deepEqual(updated.branchInventory, {
+    ...cold.branchInventory,
+    names: ['main', 'dev'],
+    partial: false,
+  });
+  assert.deepEqual(updated.plazaBacklog, {
+    ...cold.plazaBacklog,
+    commits: 9,
+    revisions: [palaceHead, newPlazaHead],
+  });
+  assert.deepEqual(compared, [
+    `/compare/${palaceHead}...${plazaHead}?per_page=1&page=2`,
+    `/compare/${palaceHead}...${newPlazaHead}?per_page=1&page=2`,
+  ]);
+
+  now += 360_000;
+  url.searchParams.set('backlog', `${palaceHead},${newPlazaHead},9`);
+  const expired = await refresh();
+  assert.deepEqual(calls, [
+    ['', '"repo"'],
+    [listPath, '"v2"'],
+  ]);
+  assert.deepEqual(expired.branchInventory, updated.branchInventory);
+
+  url.searchParams.set('refresh', '1');
+  const forced = await refresh();
+  assert.deepEqual(calls, [
+    ['', '"repo"'],
+    [listPath, '"v2"'],
+  ]);
+  assert.deepEqual(forced.plazaBacklog, updated.plazaBacklog);
+  assert.equal(compared.length, 2);
+});
+
 function backlogFetch(
   slug: string,
   compare: (path: string) => Response,
