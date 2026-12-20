@@ -44,6 +44,12 @@
 .palace-dialog .dialog-title-link {
   display: block;
 }
+@media (any-pointer: coarse) {
+  .palace-dialog .dialog-heading .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}
 .icon-button.remove-region,
 .primary.remove-region {
   background: #632f38;

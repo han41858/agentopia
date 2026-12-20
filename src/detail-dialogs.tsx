@@ -1,7 +1,7 @@
 import { heritageTier } from './heritage-scale.ts';
 import { WorldArt } from './world-art.tsx';
 import { useState } from 'react';
-import { ExternalLink, Trash2, X } from 'lucide-react';
+import { ExternalLink, Moon, Sun, Trash2, X } from 'lucide-react';
 import type {
   WorkflowRunRecord,
   PullQuest,
@@ -555,6 +555,8 @@ export function RegionDetail({
     );
   }
 
+  const sleepAction = sleeping ? '왕국 깨우기' : '왕국 잠들기';
+  const SleepIcon = sleeping ? Moon : Sun;
   return (
     <Dialog
       title={region.slug}
@@ -563,14 +565,25 @@ export function RegionDetail({
       className="detail-dialog palace-dialog"
       close={close}
       headingActions={
-        <button
-          className="icon-button remove-region"
-          onClick={() => setConfirmRemoval(true)}
-          aria-label="월드맵에서 제거"
-          title="월드맵에서 제거"
-        >
-          <Trash2 size={18} aria-hidden="true" />
-        </button>
+        <>
+          <button
+            className="icon-button"
+            type="button"
+            onClick={toggleSleeping}
+            aria-label={sleepAction}
+            title={sleepAction}
+          >
+            <SleepIcon size={18} aria-hidden="true" />
+          </button>
+          <button
+            className="icon-button remove-region"
+            onClick={() => setConfirmRemoval(true)}
+            aria-label="월드맵에서 제거"
+            title="월드맵에서 제거"
+          >
+            <Trash2 size={18} aria-hidden="true" />
+          </button>
+        </>
       }
     >
       {sleeping ? (
@@ -662,9 +675,6 @@ export function RegionDetail({
           )}
         </>
       )}
-      <button className="text-button" onClick={toggleSleeping}>
-        {sleeping ? '왕국 깨우기' : '왕국 잠들기'}
-      </button>
     </Dialog>
   );
 }
