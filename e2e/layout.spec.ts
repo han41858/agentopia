@@ -4788,7 +4788,7 @@ test.describe('월드 모드의 초원 배경', () => {
       await page.setViewportSize({ width, height: 800 });
       await openWorld(page, [alpha], 'world');
       const world = page.locator('.world');
-      const background = await world.evaluate((node) => {
+      const background = await page.locator('html').evaluate((node) => {
         const style = getComputedStyle(node);
         return {
           color: style.backgroundColor,
@@ -4821,8 +4821,8 @@ test.describe('월드 모드의 초원 배경', () => {
 
   test('간단 모드의 바탕은 무늬 없는 단색으로 유지한다', async ({ page }) => {
     await openWorld(page, [alpha], 'simple');
-    const world = page.locator('.world');
-    await expect(world).toHaveCSS('background-color', 'rgb(24, 35, 44)');
-    await expect(world).toHaveCSS('background-image', 'none');
+    const root = page.locator('html');
+    await expect(root).toHaveCSS('background-color', 'rgb(24, 35, 44)');
+    await expect(root).toHaveCSS('background-image', 'none');
   });
 });

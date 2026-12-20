@@ -1,7 +1,6 @@
 :root {
   font-family: 'Noto Sans KR', system-ui, sans-serif;
   color: #eee9f7;
-  background: #152b22;
   font-synthesis: none;
   color-scheme: dark;
   --gold: #eec781;
@@ -9,6 +8,23 @@
   --panel: #1b162c;
   --rim: #382c4c;
   --display: Cinzel, Georgia, serif;
+  /* Paint the document canvas: scroll overflow can extend past the map box. */
+  background-color: #213e2c;
+  /* Tile periods differ so the tufts and the colour patches do not repeat together. */
+  background-image:
+    url('../assets/terrain/meadow-grass.svg'),
+    url('../assets/terrain/meadow-patches.svg'),
+    radial-gradient(ellipse at 51% 37%, #406546, transparent 76%);
+  /* Follow the map's small-screen zoom to keep the grass-to-facility ratio. */
+  background-size:
+    calc(420px * var(--map-scale, 1)) calc(360px * var(--map-scale, 1)),
+    calc(520px * var(--map-scale, 1)) calc(440px * var(--map-scale, 1)),
+    100% 100%;
+  background-repeat: repeat, repeat, no-repeat;
+}
+
+:root:has([data-display-mode='simple']) {
+  background: #18232c;
 }
 
 * {
@@ -64,17 +80,6 @@ svg {
   grid-template-rows: auto 1fr;
   padding-inline: var(--safe-left) var(--safe-right);
   padding-bottom: calc(var(--legend-clearance, 0px) + var(--safe-bottom));
-  background-color: #213e2c;
-  /* Tile periods differ so the tufts and the colour patches do not repeat together. */
-  background-image:
-    url('../assets/terrain/meadow-grass.svg'),
-    url('../assets/terrain/meadow-patches.svg'),
-    radial-gradient(ellipse at 51% 37%, #406546, transparent 76%);
-  /* Follow the map's small-screen zoom to keep the grass-to-facility ratio. */
-  background-size:
-    calc(420px * var(--map-scale, 1)) calc(360px * var(--map-scale, 1)),
-    calc(520px * var(--map-scale, 1)) calc(440px * var(--map-scale, 1)),
-    100% 100%;
 }
 
 .world-footer {
