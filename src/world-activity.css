@@ -784,9 +784,6 @@
 [data-display-mode='world'] .world-footer .expedition-legend img {
   opacity: 1;
 }
-[data-display-mode='simple'] .world {
-  background: #18232c;
-}
 [data-display-mode='simple'] .world-footer .legend-toggle,
 [data-display-mode='simple'] .world-footer .expedition-legend > li {
   color: #eee9f7;

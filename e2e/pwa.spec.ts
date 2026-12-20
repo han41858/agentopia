@@ -258,3 +258,49 @@ for (const mode of ['world', 'simple'] as const) {
     });
   });
 }
+
+for (const mode of ['world', 'simple'] as const) {
+  test(`${mode}: Safe Area와 월드 상자 밖의 스크롤 끝까지 문서 배경을 유지한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 400 });
+    await openWorld(page, [], mode);
+    const session = await page.context().newCDPSession(page);
+    await session.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { top: 47, right: 20, bottom: 34, left: 10 },
+    });
+    const root = page.locator('html');
+    const world = page.locator('.world');
+    await expect(world).toHaveCSS('padding-bottom', '34px');
+    await expect(root).toHaveCSS(
+      'background-color',
+      mode === 'world' ? 'rgb(33, 62, 44)' : 'rgb(24, 35, 44)',
+    );
+    await expect(root).toHaveCSS(
+      'background-image',
+      mode === 'world' ? /^url\(.*url\(.*radial-gradient\(/ : 'none',
+    );
+    await expect(world).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+    // A scrollable descendant can extend past the world's own paint box.
+    // The document canvas must still paint that area without changing layout.
+    await page.addStyleTag({
+      content:
+        '.world { position: relative; } .world::after { content: ""; position: absolute; left: 0; top: 100%; width: 1px; height: 300px; }',
+    });
+    await page.getByRole('button', { name: '범례' }).click();
+    const footer = page.locator('.world-footer');
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    const end = await world.evaluate((element) => {
+      const root = document.documentElement;
+      window.scrollTo({ top: root.scrollHeight, behavior: 'instant' });
+      return {
+        gap: root.clientHeight - element.getBoundingClientRect().bottom,
+        remaining: root.scrollHeight - root.clientHeight - window.scrollY,
+      };
+    });
+    expect(end.gap).toBeGreaterThan(0);
+    expect(end.remaining).toBeLessThanOrEqual(1);
+    await expect(footer).toBeInViewport({ ratio: 1 });
+  });
+}

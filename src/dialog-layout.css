@@ -605,13 +605,13 @@
 }
 
 @media (max-width: 640px) {
-  .world,
+  :root,
   .map-viewport {
     --map-scale: 0.8;
   }
 }
 @media (max-width: 380px) {
-  .world,
+  :root,
   .map-viewport {
     --map-scale: 0.65;
   }
