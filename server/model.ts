@@ -261,7 +261,7 @@ export type Issue = {
   labels: { name: string }[];
   comments?: number;
   updated_at?: string;
-  sub_issues_summary?: { total: number };
+  sub_issues_summary?: { total: number; completed?: number };
 };
 export type Pull = {
   number: number;

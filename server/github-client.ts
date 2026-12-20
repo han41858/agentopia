@@ -77,6 +77,7 @@ export function client(
     pagination?: (hasNext: boolean, link: string | null) => void,
     ttl = 0,
     mode?: 'branch-probe',
+    checkedSince?: number,
   ): Promise<T> {
     const search = path.startsWith('/search/');
     if (!search) checkRateLimit();
@@ -117,6 +118,7 @@ export function client(
         throw error;
       },
       mode === 'branch-probe',
+      force ? undefined : checkedSince,
     );
     pagination?.(result.next, result.link);
     return result.body as T;

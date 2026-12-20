@@ -1160,6 +1160,7 @@ test.describe('상세 창', () => {
     expectedItems?: SubIssue[];
     heading?: string;
     statuses: string[];
+    closed?: boolean;
     mobile?: boolean;
     mode?: 'world' | 'simple';
   }[] = [
@@ -1177,6 +1178,14 @@ test.describe('상세 창', () => {
       statuses: ['완료', '완료', '완료', '완료'],
       mobile: true,
       mode: 'simple',
+    },
+    {
+      name: '닫힌 상위 이슈의 상세에서 첫 페이지를 불러온다',
+      initial: { items: [], nextPage: 1 },
+      remaining: { items: done },
+      heading: '서브 이슈 · 4/4 완료',
+      statuses: ['완료', '완료', '완료', '완료'],
+      closed: true,
     },
     {
       name: '팝업을 열 때 나머지를 조회하고 종료 사유를 구분한다',
@@ -1234,10 +1243,16 @@ test.describe('상세 창', () => {
           ...parent,
           number: 199,
           url: issueUrl(199),
+          state: fixture.closed ? 'closed' : parent.state,
+          stage: fixture.closed ? 'complete' : parent.stage,
           subIssueCount: fixture.remaining?.nextPage ? 4 : items.length,
           subIssues: fixture.initial,
         },
       ];
+      if (fixture.closed) {
+        const pull = report.forges!.find(({ number }) => number === 11)!;
+        pull.issues = [199];
+      }
       const lookups: Record<string, string>[] = [];
       await page.route('**/api/github?**', async (route) => {
         const params = new URL(route.request().url()).searchParams;
@@ -1263,7 +1278,15 @@ test.describe('상세 창', () => {
         page.getByRole('button', { name: '간단 모드' }),
       ).toHaveAttribute('aria-pressed', String(mode === 'simple'));
       expect(lookups).toEqual([]);
-      await page.getByRole('button', { name: /^이슈 #199 / }).click();
+      if (fixture.closed) {
+        await page.getByRole('button', { name: /PR #11/ }).click();
+        await page
+          .getByRole('dialog', { name: 'PR #11' })
+          .getByRole('link', { name: '이슈 #199' })
+          .click();
+      } else {
+        await page.getByRole('button', { name: /^이슈 #199 / }).click();
+      }
       const dialog = page.getByRole('dialog', { name: '이슈 #199' });
       await expect(dialog).toBeVisible();
       const section = dialog.getByRole('region', { name: '서브 이슈' });
@@ -1296,8 +1319,11 @@ test.describe('상세 창', () => {
       } else {
         await expect(section).toHaveCount(0);
       }
+      const pageNumber = String(fixture.initial.nextPage);
       expect(lookups).toEqual(
-        fixture.remaining ? [{ repo: alpha, subIssues: '199', page: '2' }] : [],
+        fixture.remaining
+          ? [{ repo: alpha, subIssues: '199', page: pageNumber }]
+          : [],
       );
     });
   }

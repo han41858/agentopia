@@ -50,7 +50,9 @@ function issue(value: unknown) {
   nested(result, 'labels', (labels) =>
     list(labels, (label) => pick(label, ['name'])),
   );
-  nested(result, 'sub_issues_summary', (summary) => pick(summary, ['total']));
+  nested(result, 'sub_issues_summary', (summary) =>
+    pick(summary, ['total', 'completed']),
+  );
   return result;
 }
 

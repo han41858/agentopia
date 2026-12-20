@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { githubResponse } from './github.ts';
 import { measureRefresh } from './github-debug.ts';
+import { getReport } from './github-report.ts';
+import { withRefreshCache } from './refresh-cache.ts';
 
 test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
@@ -239,6 +241,88 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(revoked.status, 403);
   assert.equal(revoked.data.quests, undefined);
   assert.equal(revoked.data.refreshTicket, undefined);
+});
+
+test('refresh tickets retain issue window evidence without extending detail retention', async (t) => {
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const slug = 'example/ticket-issue-window';
+  const token = 'Bearer fixture';
+  const region = { slug, name: slug };
+  const base = `https://github.com/${slug}`;
+  const updatedAt = new Date(now - 60_000).toISOString();
+  const issue = (number: number) => ({
+    number,
+    title: `Issue ${number}`,
+    html_url: `${base}/issues/${number}`,
+    state: 'closed',
+    labels: [],
+    comments: 0,
+    updated_at: updatedAt,
+  });
+  const bodies: Record<string, unknown> = {
+    '/issues': Array.from({ length: 50 }, (_, i) =>
+      i === 0
+        ? { ...issue(1), sub_issues_summary: { total: 1, completed: 1 } }
+        : issue(i + 1),
+    ),
+    '/pulls': [
+      {
+        number: 60,
+        title: 'Linked change',
+        html_url: `${base}/pull/60`,
+        state: 'closed',
+        body: 'Closes #51',
+        head: { ref: 'topic', sha: 'fixture' },
+        updated_at: updatedAt,
+      },
+    ],
+    '/actions/runs': { workflow_runs: [] },
+    '/issues/comments': [],
+    '/issues/51': issue(51),
+  };
+  const paths: string[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init: RequestInit) => {
+      const path = new URL(input).pathname.replace(`/repos/${slug}`, '');
+      paths.push(path);
+      assert.ok(path in bodies, `Unexpected GitHub request: ${input}`);
+      if (new Headers(init.headers).get('if-none-match') === '"1"')
+        return new Response(null, { status: 304 });
+      return Response.json(bodies[path], { headers: { etag: '"1"' } });
+    },
+  );
+  async function refresh(ticket: string, detail: boolean, force = false) {
+    paths.length = 0;
+    const response = await withRefreshCache(slug, token, ticket, () =>
+      getReport(region, token, force, false),
+    );
+    assert.equal(paths.filter((path) => path === '/issues/51').length, +detail);
+    assert.ok(!paths.some((path) => path.endsWith('/sub_issues')));
+    assert.deepEqual(response.result.warnings, []);
+    assert.ok(response.refreshTicket);
+    return { report: response.result, ticket: response.refreshTicket };
+  }
+
+  const cold = await refresh('', true);
+  assert.equal(paths.length, 5);
+  now += 60_000;
+  const warm = await refresh(cold.ticket, false);
+  assert.equal(paths.length, 4);
+  assert.deepEqual(warm.report.quests, cold.report.quests);
+  assert.deepEqual(warm.report.quests[0]?.subIssues, {
+    items: [],
+    nextPage: 1,
+  });
+  await refresh(warm.ticket, true, true);
+  await refresh('', true);
+
+  now += 60 * 60_000;
+  const renewed = await refresh(warm.ticket, false);
+  now += 59 * 60_000;
+  await refresh(renewed.ticket, true);
 });
 
 test('responses of a busy repository still fit in the refresh ticket', async (t) => {

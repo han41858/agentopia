@@ -335,7 +335,9 @@ export async function getReport(
   const commentsTask =
     recentComments ?? (missing.length ? readComments() : Promise.resolve([]));
   const parentCandidates = [...issues.values()].filter(
-    (issue) => issue.sub_issues_summary?.total,
+    ({ state, sub_issues_summary: summary }) =>
+      summary?.total &&
+      (state !== 'closed' || summary.completed !== summary.total),
   );
   if (missing.length > 12) warnings.add('이전 연결 Issue 일부');
   if (parentCandidates.length > 8) warnings.add('하위 Issue 일부');
@@ -373,10 +375,27 @@ export async function getReport(
     }
   });
   for (const number of missing.slice(12)) unverifiedIssues.add(number);
+  const linkedIssueTtl = 60_000;
+  // Use the entire sorted page, including PR rows, to bound unseen updates.
+  const oldestIssueUpdate =
+    issuePage.length === pageSize
+      ? Math.min(
+          ...issuePage.map(({ updated_at }) => Date.parse(updated_at ?? '')),
+        )
+      : Number.NaN;
+  const checkedSince = Number.isFinite(oldestIssueUpdate)
+    ? oldestIssueUpdate + linkedIssueTtl
+    : undefined;
   const issueTasks = missing.slice(0, 12).map(async (number) => {
     const issue = await optional(
       '연결 Issue',
-      get<Issue | null>(`/issues/${number}`, undefined, 60_000),
+      get<Issue | null>(
+        `/issues/${number}`,
+        undefined,
+        linkedIssueTtl,
+        undefined,
+        checkedSince,
+      ),
       null,
     );
     if (issue && !issue.pull_request) issues.set(issue.number, issue);

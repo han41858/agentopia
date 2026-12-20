@@ -211,6 +211,151 @@ test('public lookups merge concurrent callers, honor TTL, and reuse data and pag
   assert.equal(result.checkedAt, now);
 });
 
+test('public linked issues reuse only a full, sufficiently old issue window beyond TTL', async (context) => {
+  let now = 1_800_000_000_000;
+  context.mock.method(Date, 'now', () => now);
+  const slug = 'example/linked-issue-window';
+  const region = { slug, name: slug };
+  const base = `https://github.com/${slug}`;
+  let oldest = now - 60_000;
+  let size = 50;
+  let disabled = false;
+  let detailRequests = 0;
+  const issue = (number: number, updated: number) => ({
+    number,
+    title: `Issue ${number}`,
+    html_url: `${base}/issues/${number}`,
+    state: 'open',
+    labels: [],
+    comments: 0,
+    updated_at: new Date(updated).toISOString(),
+  });
+  context.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname.replace(`/repos/${slug}`, '');
+    switch (path) {
+      case '/issues':
+        if (disabled) return Response.json({}, { status: 410 });
+        return Response.json(
+          Array.from({ length: size }, (_, i) =>
+            i === 49
+              ? { ...issue(50, oldest), pull_request: {} }
+              : issue(i + 1, oldest + 1_000),
+          ),
+        );
+      case '/pulls':
+        return Response.json([
+          {
+            ...partyPull(60),
+            html_url: `${base}/pull/60`,
+            state: 'closed',
+            body: 'Closes #51',
+          },
+        ]);
+      case '/actions/runs':
+        return Response.json({ workflow_runs: [] });
+      case '/issues/comments':
+        return Response.json([]);
+      case '/issues/51':
+        detailRequests++;
+        return Response.json(issue(51, oldest - 1_000));
+      default:
+        assert.fail(`Unexpected GitHub request: ${input}`);
+    }
+  });
+
+  async function refresh(expected: number, force = false) {
+    detailRequests = 0;
+    const report = await getReport(region, undefined, force, false);
+    assert.equal(detailRequests, expected);
+    assert.ok(report.quests.some(({ number }) => number === 51));
+    return report;
+  }
+
+  const cold = await refresh(1);
+  now += 60_000;
+  const warm = await refresh(0);
+  assert.deepEqual(warm.quests, cold.quests);
+  assert.deepEqual(warm.forges, cold.forges);
+  await refresh(1, true);
+
+  now += 60_000;
+  oldest = now - 59_000;
+  await refresh(1);
+  now += 60_000;
+  size = 49;
+  await refresh(1);
+  now += 60_000;
+  disabled = true;
+  const withoutIssues = await refresh(1);
+  assert.deepEqual(withoutIssues.warnings, ['이슈 비활성화']);
+});
+
+test('completed closed parents leave the sub-issue request budget for other parents', async (context) => {
+  const slug = 'example/sub-issue-budget';
+  const issue = (number: number, state = 'closed') => ({
+    number,
+    title: `Issue ${number}`,
+    html_url: `https://github.com/${slug}/issues/${number}`,
+    state,
+    labels: [],
+    comments: 0,
+  });
+  const complete = { total: 1, completed: 1 };
+  const parents = [
+    ...Array.from({ length: 8 }, (_, i) => ({
+      ...issue(i + 1),
+      sub_issues_summary: complete,
+    })),
+    { ...issue(9), sub_issues_summary: { total: 1, completed: 0 } },
+    { ...issue(10, 'open'), sub_issues_summary: complete },
+    { ...issue(11), sub_issues_summary: { total: 1 } },
+  ];
+  const childRequests: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname.replace(`/repos/${slug}`, '');
+    switch (path) {
+      case '/issues':
+        return Response.json(parents);
+      case '/pulls':
+        return Response.json([]);
+      case '/actions/runs':
+        return Response.json({ workflow_runs: [] });
+      case '/issues/9/sub_issues':
+      case '/issues/10/sub_issues':
+      case '/issues/11/sub_issues': {
+        childRequests.push(path);
+        const number = Number(path.split('/')[2]);
+        return Response.json([
+          issue(number + 100, number === 10 ? 'closed' : 'open'),
+        ]);
+      }
+      default:
+        assert.fail(`Unexpected GitHub request: ${input}`);
+    }
+  });
+
+  const report = await getReport({ slug, name: slug }, undefined, false, false);
+  assert.deepEqual(childRequests.sort(), [
+    '/issues/10/sub_issues',
+    '/issues/11/sub_issues',
+    '/issues/9/sub_issues',
+  ]);
+  assert.deepEqual(report.warnings, []);
+  for (const { number } of parents.slice(0, 8)) {
+    const quest = report.quests.find((item) => item.number === number);
+    assert.equal(quest?.subIssueCount, 1);
+    assert.deepEqual(quest?.subIssues, { items: [], nextPage: 1 });
+  }
+  for (const number of [9, 10, 11]) {
+    const quest = report.quests.find((item) => item.number === number);
+    assert.equal(quest?.subIssues?.items[0]?.number, number + 100);
+    assert.equal(
+      report.quests.find((item) => item.number === number + 100)?.parent,
+      number,
+    );
+  }
+});
+
 test('authenticated responses share only in-flight work and remain isolated by token', async (context) => {
   const url = 'https://api.github.com/repos/example/private/pulls/1';
   const fetch = context.mock.method(
