@@ -2,12 +2,13 @@ export function observeLegendClearance(world: HTMLElement) {
   const map = world.querySelector('.map-viewport');
   const kingdoms = map?.querySelector('.kingdoms');
   const footer = world.querySelector('.world-footer');
-  if (!map || !kingdoms || !footer) return;
+  const dock = world.querySelector('.map-dock');
+  if (!map || !kingdoms || !footer || !dock) return;
 
   const update = () => {
-    const legend = footer.getBoundingClientRect();
+    if (map.hasAttribute('data-pinching')) return;
     const mapStyle = getComputedStyle(map);
-    const scale = Number(mapStyle.getPropertyValue('--map-scale')) || 1;
+    const scale = Number.parseFloat(mapStyle.zoom) || 1;
     const viewportHeight = document.documentElement.clientHeight;
     // Project onto the scroll end without the existing clearance. The map grid
     // can stretch to fill the viewport, so use the content row, not the grid box.
@@ -17,32 +18,36 @@ export function observeLegendClearance(world: HTMLElement) {
       window.scrollY;
     const naturalScroll = Math.max(0, naturalEnd - viewportHeight);
     const shift = window.scrollY - naturalScroll;
+    const measure = (node: Element) => node.getBoundingClientRect();
     const targets = Array.from(
       kingdoms.querySelectorAll(
         'button, a[href], [role="button"], img, .adventurer-glyph',
       ),
-      (target) => target.getBoundingClientRect(),
-    ).filter(
-      (rect) =>
-        rect.height > 0 &&
-        rect.width > 0 &&
-        rect.left < legend.right &&
-        rect.right > legend.left,
-    );
+      measure,
+    ).filter((rect) => rect.height > 0 && rect.width > 0);
+    const groups = [footer, ...dock.children].map((control) => ({
+      box: measure(control),
+      targets: control.matches('.app-update')
+        ? Array.from(kingdoms.children, measure)
+        : targets,
+    }));
 
     let clearance = 0;
     let previous: number;
     do {
       previous = clearance;
-      for (const target of targets) {
-        const top = target.top + shift - clearance;
-        const bottom = target.bottom + shift - clearance;
-        if (top < legend.bottom && bottom > legend.top) {
-          // Round up and leave one pixel for scroll position rounding.
-          clearance += Math.ceil(bottom - legend.top) + 1;
+      for (const { box, targets } of groups) {
+        for (const target of targets) {
+          if (target.left >= box.right || target.right <= box.left) continue;
+          const top = target.top + shift - clearance;
+          const bottom = target.bottom + shift - clearance;
+          if (top < box.bottom && bottom > box.top) {
+            // Round up and leave one pixel for scroll position rounding.
+            clearance += Math.ceil(bottom - box.top) + 1;
+          }
         }
       }
-      // Extra scrolling may bring an element below the legend into its way.
+      // Extra scrolling can bring another target behind a fixed control.
     } while (clearance !== previous);
 
     const padding = clearance
@@ -63,6 +68,7 @@ export function observeLegendClearance(world: HTMLElement) {
   };
   const observer = new ResizeObserver(schedule);
   observer.observe(footer, { box: 'border-box' });
+  observer.observe(dock, { box: 'border-box' });
   observer.observe(kingdoms, { box: 'border-box' });
   let regions = new Set<Element>();
   const observeRegions = () => {
@@ -88,6 +94,9 @@ export function observeLegendClearance(world: HTMLElement) {
     // Layout classes and interactive targets can affect overlap. Decorative
     // pose updates use inline CSS variables and should not trigger this scan.
     attributeFilter: ['class', 'hidden', 'href', 'role'],
+  });
+  changes.observe(map, {
+    attributeFilter: ['data-map-zoom', 'data-pinching'],
   });
   window.addEventListener('resize', schedule);
   update();

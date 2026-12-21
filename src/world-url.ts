@@ -10,10 +10,27 @@ import { readHistory } from './repository-history.ts';
 
 export type DisplayMode = 'world' | 'simple';
 
+export const minMapZoom = 60;
+export const maxMapZoom = 150;
+export const defaultMapZoom = 100;
+
+export function clampMapZoom(value: number) {
+  return Number.isNaN(value)
+    ? defaultMapZoom
+    : Math.min(maxMapZoom, Math.max(minMapZoom, value));
+}
+
+function readMapZoom(value: string | null) {
+  return value !== null && /^[+-]?\d+$/.test(value)
+    ? clampMapZoom(Number(value))
+    : defaultMapZoom;
+}
+
 type WorldConfiguration = {
   slugs: string[];
   sleeping?: string[];
   mode: DisplayMode;
+  zoom?: number;
 };
 
 function displayMode(value: string | null): DisplayMode {
@@ -38,6 +55,7 @@ export function readWorldConfiguration(
     if (dormant) sleeping.push(slug);
   }
   const empty = entries.length === 1 && entries[0] === '';
+  const zoom = readMapZoom(params.get('zoom'));
   return {
     slugs:
       slugs.size || empty
@@ -45,12 +63,13 @@ export function readWorldConfiguration(
         : initialRepositories.map(({ slug }) => slug),
     ...(sleeping.length ? { sleeping } : {}),
     mode: displayMode(params.get('mode')),
+    ...(zoom === defaultMapZoom ? {} : { zoom }),
   };
 }
 
 export function worldUrl(
   current: URL,
-  { slugs, sleeping, mode }: WorldConfiguration,
+  { slugs, sleeping, mode, zoom = defaultMapZoom }: WorldConfiguration,
 ) {
   const next = new URL(current);
   next.searchParams.delete('repo');
@@ -61,10 +80,13 @@ export function worldUrl(
     );
   }
   next.searchParams.set('mode', mode);
+  const percent = Math.round(clampMapZoom(zoom));
+  if (percent === defaultMapZoom) next.searchParams.delete('zoom');
+  else next.searchParams.set('zoom', String(percent));
   return next;
 }
 
-/** 왕국 목록·순서·표시 모드만 담은 공유 주소. 다른 매개변수와 해시는 뺍니다. */
+/** 왕국 목록·순서·표시 모드·배율을 공유하고 다른 매개변수와 해시는 뺍니다. */
 export function sharedWorldUrl(
   current: URL,
   configuration: WorldConfiguration,
@@ -97,6 +119,7 @@ export function initializeWorld(): GitHubSettings {
         replaceWorld({
           slugs: legacy.repositories.map(({ slug }) => slug),
           mode: displayMode(legacy.mode),
+          zoom: readMapZoom(params.get('zoom')),
         });
         try {
           clearLegacyWorld();

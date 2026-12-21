@@ -105,17 +105,73 @@ export function HeritageArc({
         });
     }
 
+    const target = element.current;
+    const map = target?.closest<HTMLElement>('.map-viewport');
+    let observedZoom = map?.dataset.mapZoom;
+    let deferred = false;
     const observer =
       typeof IntersectionObserver === 'undefined'
         ? undefined
         : new IntersectionObserver(
             ([entry]) => {
+              if (!entry) return;
+              // Reflow and the pinch preview must not change request eligibility
+              // or reschedule a timer. Resume observing on navigation input.
+              if (
+                map?.hasAttribute('data-pinching') ||
+                observedZoom !== map?.dataset.mapZoom
+              ) {
+                deferred = true;
+                return;
+              }
+              if (nearViewport === entry.isIntersecting) return;
               nearViewport = entry.isIntersecting;
               schedule();
             },
             { rootMargin: '220px' },
           );
-    if (element.current) observer?.observe(element.current);
+    if (target && observer) {
+      observer.observe(target);
+      const followViewport = () => {
+        if (map?.hasAttribute('data-pinching')) return;
+        const zoom = map?.dataset.mapZoom;
+        if (!deferred && observedZoom === zoom) return;
+        deferred = false;
+        observedZoom = zoom;
+        observer.takeRecords();
+        observer.unobserve(target);
+        observer.observe(target);
+      };
+      const options = { passive: true, signal: controller.signal };
+      document.addEventListener(
+        'wheel',
+        (event) => {
+          if (!event.ctrlKey) followViewport();
+        },
+        options,
+      );
+      document.addEventListener(
+        'touchmove',
+        (event) => {
+          if (!event.defaultPrevented && event.touches.length === 1)
+            followViewport();
+        },
+        options,
+      );
+      document.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.target instanceof HTMLSelectElement) return;
+          if (
+            /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Tab| )$/.test(
+              event.key,
+            )
+          )
+            followViewport();
+        },
+        options,
+      );
+    }
     document.addEventListener('visibilitychange', schedule);
     schedule();
     return () => {

@@ -611,15 +611,13 @@
 }
 
 @media (max-width: 640px) {
-  :root,
-  .map-viewport {
-    --map-scale: 0.8;
+  :root {
+    --map-device-scale: 0.8;
   }
 }
 @media (max-width: 380px) {
-  :root,
-  .map-viewport {
-    --map-scale: 0.65;
+  :root {
+    --map-device-scale: 0.65;
   }
 }
 @media (prefers-reduced-motion: reduce) {

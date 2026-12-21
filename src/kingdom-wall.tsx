@@ -11,24 +11,29 @@ export function KingdomWall() {
     const area = wall?.parentElement;
     if (!wall || !area) return;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const viewport = area.closest('.map-viewport');
     let previous:
-      { width: number; height: number; archDepth: number } | undefined;
+      | { width: number; height: number; archDepth: number; scale: string }
+      | undefined;
     let motion: Animation | undefined;
 
     function measure() {
       if (!wall || !area) return;
       const width = area.offsetWidth;
       const height = area.offsetHeight;
+      const style = getComputedStyle(area);
+      const scale = style.getPropertyValue('--map-scale');
       const archDepth =
-        Number.parseFloat(
-          getComputedStyle(area).getPropertyValue('--kingdom-arch-depth'),
-        ) || 104;
+        Number.parseFloat(style.getPropertyValue('--kingdom-arch-depth')) ||
+        104;
+      const scaleChanged = previous?.scale !== scale;
       if (
         !width ||
         !height ||
         (previous?.width === width &&
           previous.height === height &&
-          previous.archDepth === archDepth)
+          previous.archDepth === archDepth &&
+          !scaleChanged)
       )
         return;
       const insideWidth = Math.max(1, width - 16);
@@ -50,6 +55,7 @@ export function KingdomWall() {
       motion?.cancel();
       if (
         previous &&
+        !scaleChanged &&
         !reducedMotion.matches &&
         !wall.closest('[data-display-mode="simple"]') &&
         typeof wall.animate === 'function'
@@ -64,12 +70,15 @@ export function KingdomWall() {
           { duration: 240, easing: 'cubic-bezier(.2,.75,.28,1)' },
         );
       }
-      previous = { width, height, archDepth };
+      previous = { width, height, archDepth, scale };
     }
 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(area);
+    const zoom = new MutationObserver(measure);
+    if (viewport)
+      zoom.observe(viewport, { attributeFilter: ['data-map-zoom'] });
     const stopMotion = () => {
       if (reducedMotion.matches) motion?.cancel();
     };
@@ -77,6 +86,7 @@ export function KingdomWall() {
     return () => {
       motion?.cancel();
       observer.disconnect();
+      zoom.disconnect();
       reducedMotion.removeEventListener('change', stopMotion);
     };
   }, []);

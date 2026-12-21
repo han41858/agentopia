@@ -117,7 +117,7 @@ for (const mode of ['world', 'simple'] as const) {
       await page.setViewportSize({ width, height: 800 });
       await mockGitHub(page);
       await serveVersion(page, { version: second });
-      await open(page, `?repo=${alpha}&mode=${mode}`);
+      await open(page, `?repo=${alpha}&mode=${mode}&zoom=150`);
 
       const banner = notice(page);
       await expect(banner).toBeVisible();
@@ -135,6 +135,9 @@ for (const mode of ['world', 'simple'] as const) {
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
       expect(box!.y + box!.height).toBeLessThanOrEqual(800);
 
+      const zoom = page.getByRole('group', { name: '지도 배율 조절' });
+      const zoomBox = (await zoom.boundingBox())!;
+      expect(box!.y + box!.height).toBeLessThan(zoomBox.y);
       const legend = page.getByRole('button', { name: '범례' });
       expect(await overlaps(banner, page.locator('.world-heading'))).toBe(
         false,
@@ -144,6 +147,18 @@ for (const mode of ['world', 'simple'] as const) {
       await legend.click();
       await expect(legend).toHaveAttribute('aria-expanded', 'true');
       expect(await overlaps(banner, page.locator('.world-footer'))).toBe(false);
+      const last = page.locator('.kingdoms > .kingdom-region').last();
+      await expect
+        .poll(async () => {
+          await page.evaluate(() =>
+            window.scrollTo({
+              top: document.documentElement.scrollHeight,
+              behavior: 'instant',
+            }),
+          );
+          return overlaps(banner, last);
+        })
+        .toBe(false);
       await legend.click();
 
       // 상단 도구를 펼쳐도 안내와 겹치지 않고 그대로 조작할 수 있습니다.

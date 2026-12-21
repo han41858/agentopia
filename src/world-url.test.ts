@@ -97,3 +97,48 @@ test('휴면 접두사를 제거한 식별자로 중복을 판정하고 첫 상�
   assert.deepEqual(shared.searchParams.getAll('repo'), ['~org/b', 'org/a']);
   assert.deepEqual(readWorldConfiguration(shared.searchParams), state);
 });
+
+test('지도 배율은 정수만 읽고 범위를 제한하며 기본값은 생략한다', () => {
+  for (const [raw, zoom] of [
+    ['', undefined],
+    ['100', undefined],
+    ['80', 80],
+    ['0080', 80],
+    ['151', 150],
+    ['-10', 60],
+    ['80.5', undefined],
+    ['8e1', undefined],
+    ['NaN', undefined],
+  ] as const) {
+    const params = new URLSearchParams({ repo: '', zoom: raw });
+    const configuration = readWorldConfiguration(params);
+    assert.equal(configuration.zoom, zoom, raw);
+    assert.deepEqual(configuration.slugs, []);
+    const canonical = worldUrl(
+      new URL(`https://example.test/?${params}`),
+      configuration,
+    );
+    assert.equal(
+      canonical.searchParams.get('zoom'),
+      zoom ? String(zoom) : null,
+    );
+  }
+});
+
+test('배율을 공유하되 이전 주소와 호환되며 관련 없는 매개변수는 제외한다', () => {
+  const url = new URL(
+    'https://example.test/map?repo=~org/a&mode=simple&zoom=80&token=ignored&other=1#map',
+  );
+  const configuration = readWorldConfiguration(url.searchParams);
+  const shared = sharedWorldUrl(url, configuration);
+  assert.equal(
+    shared.href,
+    'https://example.test/map?repo=%7Eorg%2Fa&mode=simple&zoom=80',
+  );
+  assert.deepEqual(readWorldConfiguration(shared.searchParams), configuration);
+  assert.equal(
+    worldUrl(url, { ...configuration, zoom: 100 }).searchParams.has('zoom'),
+    false,
+  );
+  assert.equal(hasWorldConfiguration(new URLSearchParams('zoom=80')), false);
+});

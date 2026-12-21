@@ -1,4 +1,12 @@
+@property --map-scale {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
 :root {
+  --map-device-scale: 1;
+  --map-scale: calc(var(--map-device-scale) * var(--map-user-scale, 1));
   font-family: 'Noto Sans KR', system-ui, sans-serif;
   color: #eee9f7;
   font-synthesis: none;
@@ -82,18 +90,92 @@ svg {
   padding-bottom: calc(var(--legend-clearance, 0px) + var(--safe-bottom));
 }
 
-.world-footer {
+.world-footer,
+.map-dock {
   position: fixed;
   z-index: 1;
-  right: calc(var(--legend-edge) + var(--safe-right));
   bottom: calc(var(--legend-edge) + var(--safe-bottom));
-  padding: 8px;
+}
+.world-footer,
+.map-zoom {
   border: 1px solid var(--rim);
   border-radius: 7px;
   background: var(--panel);
+}
+.world-footer {
+  right: calc(var(--legend-edge) + var(--safe-right));
+  padding: 8px;
   pointer-events: none;
   display: grid;
   gap: 7px;
+}
+.map-dock {
+  left: calc(var(--legend-edge) + var(--safe-left));
+  /* Leave the opposite corner free even with the legend expanded. */
+  max-width: calc(
+    100% - var(--legend-edge) * 2 - 132px - var(--safe-left) - var(--safe-right)
+  );
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.map-dock > * {
+  pointer-events: auto;
+}
+.map-zoom {
+  display: flex;
+}
+.map-zoom button {
+  min-width: 32px;
+  min-height: 30px;
+  padding: 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.map-zoom button:disabled {
+  cursor: default;
+}
+.map-zoom button:not(.map-zoom-step) {
+  width: 50px;
+}
+.map-zoom-select {
+  display: none;
+}
+@media (hover: hover) {
+  .map-zoom button:enabled:hover {
+    background-color: color-mix(in srgb, var(--gold) 18%, transparent);
+  }
+}
+@media (pointer: coarse) {
+  .map-zoom-step {
+    display: none;
+  }
+  .map-zoom-select {
+    position: absolute;
+    inset-block-start: calc(100% + var(--header-usage-space) + 4px);
+    inset-inline-end: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-inline: 8px 2px;
+    border: 1px solid var(--rim);
+    border-radius: 7px;
+    background: var(--panel);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .map-zoom-select select {
+    min-height: 44px;
+    background: var(--panel);
+    font: inherit;
+  }
 }
 .world-header {
   --header-button-size: 38px;

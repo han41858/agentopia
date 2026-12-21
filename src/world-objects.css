@@ -1,12 +1,21 @@
 .map-viewport {
-  --map-scale: 1;
   --map-hit-size: calc(44px / var(--map-scale));
   zoom: var(--map-scale);
+  /* Reserve two-finger scaling only on the map; native panning still works. */
+  touch-action: pan-x pan-y;
+  overflow-x: clip;
   grid-template-columns: minmax(0, 1fr);
   display: grid;
   grid-auto-rows: max-content;
   align-content: start;
   padding: 14px clamp(12px, 4vw, 44px) 18px;
+}
+.map-viewport[data-pinching] {
+  overflow: clip;
+}
+.map-viewport[data-pinching] > .kingdoms {
+  transform: scale(var(--map-preview-scale, 1));
+  transform-origin: var(--map-preview-origin);
 }
 .kingdoms {
   width: 100%;
