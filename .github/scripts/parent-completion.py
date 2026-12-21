@@ -133,7 +133,7 @@ def reconcile_completed_parents():
 
 
 if __name__ == "__main__":
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run":
         reconcile_completed_parents()
         raise SystemExit(0)
     number = int(os.environ["ISSUE"])

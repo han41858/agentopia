@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
@@ -33,7 +34,30 @@ class ParentCompletionTest(unittest.TestCase):
                 self.assertEqual(check.call_count, 2)
                 self.assertEqual(any("PATCH" in call.args for call in api.call_args_list), current)
 
-    def test_schedule_finds_complete_open_parents_without_a_child_event(self):
+    def test_runs_on_development_completion_without_a_schedule(self):
+        workflows = Path(__file__).resolve().parents[1] / "workflows"
+        text = (workflows / "parent-completion.yml").read_text(encoding="utf-8")
+        triggers = text.split("\npermissions:", 1)[0]
+        self.assertNotIn("schedule", text)
+        self.assertIn("  workflow_run:\n    workflows: ['AI 자동 개발']\n    types: [completed]\n", triggers)
+        self.assertIn("  issues:\n    types: [closed, reopened, labeled, unlabeled]\n", triggers)
+        self.assertIn("  workflow_dispatch:\n", triggers)
+        # A completion signal is accepted only from this repository's default-branch development workflow.
+        for condition in [
+            "github.event.workflow_run.path == '.github/workflows/ai-development.yml'",
+            "github.event.workflow_run.head_repository.full_name == github.repository",
+            "github.event.workflow_run.head_branch == 'main'",
+            "github.event.workflow_run.conclusion == 'success'",
+        ]:
+            self.assertIn(condition, text)
+        # The verifier reads the engine the call sites pin, and neither engine workflow polls.
+        pin = re.search(r"ENGINE_SHA: ([0-9a-f]{64})\n", text)[1]
+        for name in ["ai-development.yml", "ai-reconcile.yml", "ai-compatibility.yml"]:
+            call = (workflows / name).read_text(encoding="utf-8")
+            self.assertEqual(set(re.findall(r"han41858/ai-dev-workflows@([0-9a-f]+)", call)), {pin}, name)
+            self.assertNotIn("schedule", call, name)
+
+    def test_completion_signal_finds_complete_open_parents_without_a_child_event(self):
         issues = [
             {"number": 1, "sub_issues_summary": {"total": 2, "completed": 2}},
             {"number": 2, "sub_issues_summary": {"total": 2, "completed": 1}},

@@ -1,8 +1,9 @@
 name: 부모 이슈 검증 및 종료
-run-name: "부모 이슈 검증 및 종료 · ${{ github.event_name == 'schedule' && '주기 대조' || format('이슈 #{0}', inputs.issue || github.event.issue.number) }}"
+run-name: "부모 이슈 검증 및 종료 · ${{ github.event_name == 'workflow_run' && '개발 완료 대조' || format('이슈 #{0}', inputs.issue || github.event.issue.number) }}"
 on:
-  schedule:
-    - cron: '10 * * * *'
+  workflow_run:
+    workflows: ['AI 자동 개발']
+    types: [completed]
   issues:
     types: [closed, reopened, labeled, unlabeled]
   workflow_dispatch:
@@ -23,9 +24,15 @@ jobs:
     name: 부모 이슈 검증 및 상태 반영
     if: >-
       github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
-        github.event.action == 'reopened' ||
-        contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.path == '.github/workflows/ai-development.yml' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'success') ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issues' &&
+        (github.event.action == 'closed' || github.event.action == 'reopened' ||
+         contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))))
     runs-on: ubuntu-latest
     environment: ai-development
     timeout-minutes: 15
@@ -39,7 +46,20 @@ jobs:
       pull-requests: read
       actions: read
     steps:
-      - if: github.event_name != 'schedule'
+      # 개발 완료 신호의 실행 번호와 결과는 쓰지 않고, 자식이 모두 완료된 열린 부모를 현재 상태에서 다시 찾습니다.
+      - if: github.event_name == 'workflow_run'
+        name: 자식이 모두 완료된 부모 이슈 찾기
+        id: completed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          parents=$(gh api 'repos/han41858/agentopia/issues?state=open&per_page=100' --paginate --jq '
+            .[] | select(has("pull_request") | not) | .sub_issues_summary // {} |
+            select((.total // 0) > 0 and .total == .completed) | 1' | wc -l)
+          printf '이벤트 `workflow_run` · 자식이 모두 완료된 열린 부모 %s건 (조회 시점)\n' "$parents" >> "$GITHUB_STEP_SUMMARY"
+          echo "found=$([[ "$parents" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: github.event_name != 'workflow_run'
         name: 검증 대상 부모 이슈 확인
         id: target
         env:
@@ -63,15 +83,15 @@ jobs:
           printf '이벤트 `%s` · 자식 `%s` · 부모 `%s` · 자식 종료 시각 `%s` (조회 시점)\n' \
             "$GITHUB_EVENT_NAME" "$child" "${ISSUE:-—}" "$closed_at" >> "$GITHUB_STEP_SUMMARY"
           echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"
-      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
+      - if: steps.completed.outputs.found == 'true' || steps.target.outputs.issue != ''
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
+      - if: steps.completed.outputs.found == 'true' || steps.target.outputs.issue != ''
         name: 고정된 공통 엔진 가져오기
         env:
-          ENGINE_SHA: 5b9c2efb7b2384e36e582f171d3c87df4284d3d1f6e8af96886731c8f7743586
+          ENGINE_SHA: 1918d900375408570177fa164419dc3a62db80381c58831c57b29d40803b3e0e
         run: |
           set -euo pipefail
           pins=$(grep -oE 'han41858/ai-dev-workflows@[[:xdigit:]]+' .github/workflows/ai-development.yml | sort -u)
@@ -80,11 +100,11 @@ jobs:
           git -C .common-engine fetch --no-tags --depth=1 https://github.com/han41858/ai-dev-workflows.git "$ENGINE_SHA"
           git -C .common-engine checkout --quiet --detach FETCH_HEAD
           test "$(git -C .common-engine rev-parse HEAD)" = "$ENGINE_SHA"
-      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
+      - if: steps.completed.outputs.found == 'true' || steps.target.outputs.issue != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-      - if: github.event_name == 'schedule' || steps.target.outputs.issue != ''
+      - if: steps.completed.outputs.found == 'true' || steps.target.outputs.issue != ''
         run: python3 .github/scripts/parent-completion.py
         env:
           GH_TOKEN: ${{ github.token }}
