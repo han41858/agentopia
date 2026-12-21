@@ -116,25 +116,24 @@ def reconcile_chain(number, evidence):
         evidence = ""
 
 
-def reconcile_completed_parents():
-    pages = api("issues?state=open&per_page=100", "--paginate", "--slurp")
+def reconcile_parents(numbers):
+    """Candidates come from the workflow's listing; each one is verified again from its current state."""
     failures = []
-    for page in pages:
-        for issue in page:
-            summary = issue.get("sub_issues_summary") or {}
-            if issue.get("pull_request") or not summary.get("total") or summary["total"] != summary.get("completed"):
-                continue
-            try:
-                reconcile_chain(issue["number"], "")
-            except (RuntimeError, subprocess.CalledProcessError):
-                failures.append(issue["number"])
+    for number in numbers:
+        try:
+            reconcile_chain(number, "")
+        except (RuntimeError, subprocess.CalledProcessError):
+            failures.append(number)
     if failures:
         raise RuntimeError(f"부모 이슈 검증 실패: {failures}")
 
 
 if __name__ == "__main__":
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        reconcile_completed_parents()
+    if os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_run", "repository_dispatch"):
+        candidates = os.environ.get("PARENTS", "").split()
+        if not all(re.fullmatch(r"[1-9]\d*", item) for item in candidates):
+            raise ValueError("양의 이슈 번호가 필요합니다.")
+        reconcile_parents([int(item) for item in candidates])
         raise SystemExit(0)
     number = int(os.environ["ISSUE"])
     if number < 1:
