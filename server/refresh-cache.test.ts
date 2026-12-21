@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import { githubResponse } from './github.ts';
 import { measureRefresh } from './github-debug.ts';
 import { getReport } from './github-report.ts';
-import { withRefreshCache } from './refresh-cache.ts';
+import { maxCacheBytes, withRefreshCache } from './refresh-cache.ts';
 
 test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
@@ -323,6 +325,125 @@ test('refresh tickets retain issue window evidence without extending detail rete
   const renewed = await refresh(warm.ticket, false);
   now += 59 * 60_000;
   await refresh(renewed.ticket, true);
+});
+
+test('branch tickets keep bounded projections scoped to the repository and token', async (t) => {
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const sha = 'a'.repeat(40);
+  let branchSha = sha;
+  let failure: { path: string; status: number } | undefined;
+  const calls = new Map<string, string | null>();
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init: RequestInit) => {
+      const path = new URL(input).pathname.replace(
+        /^\/repos\/[^/]+\/[^/]+/,
+        '',
+      );
+      if (path === '' || path === '/branches') {
+        calls.set(path, new Headers(init.headers).get('if-none-match'));
+        if (failure?.path === path)
+          return Response.json(
+            { message: 'unavailable' },
+            { status: failure.status },
+          );
+        const body =
+          path === ''
+            ? { default_branch: 'main', private: true, description: 'omit' }
+            : [
+                {
+                  name: 'main',
+                  protected: true,
+                  commit: { sha: branchSha, url: 'omit' },
+                },
+              ];
+        return Response.json(body, { headers: { etag: '"fixture"' } });
+      }
+      if (path === '/actions/runs') return Response.json({ workflow_runs: [] });
+      if (path === '/issues' || path === '/pulls') return Response.json([]);
+      throw new Error(`Unexpected fetch: ${path}`);
+    },
+  );
+
+  async function load(
+    ticket = '',
+    token = 'Bearer fixture',
+    repo = 'example/branch-cache',
+  ) {
+    calls.clear();
+    const url = new URL(
+      `https://app.test/api/github?repo=${repo}&measure=refresh&history=cached&branches=1`,
+    );
+    const response = await githubResponse(
+      url,
+      ticket ? 'POST' : 'GET',
+      token,
+      ticket,
+    );
+    return { status: response.status, data: JSON.parse(response.body) };
+  }
+
+  const cold = await load();
+  assert.equal(cold.status, 200);
+  const ticket = cold.data.refreshTicket;
+  assert.ok(ticket);
+  const [, payload] = ticket.split('.');
+  const { entries } = JSON.parse(
+    gunzipSync(Buffer.from(payload, 'base64url')).toString(),
+  );
+  assert.deepEqual(entries['/'].body, {
+    default_branch: 'main',
+    private: true,
+  });
+  assert.deepEqual(entries['/branches?per_page=100'].body, [
+    { name: 'main', commit: { sha } },
+  ]);
+
+  const warm = await load(ticket);
+  assert.equal(warm.status, 200);
+  assert.deepEqual(warm.data.branchInventory, cold.data.branchInventory);
+  assert.equal(calls.size, 0);
+  for (const [token, repo] of [
+    ['Bearer different', 'example/branch-cache'],
+    ['Bearer fixture', 'example/another-repo'],
+  ]) {
+    const isolated = await load(ticket, token, repo);
+    assert.equal(isolated.status, 200);
+    assert.deepEqual(
+      [...calls],
+      [
+        ['', null],
+        ['/branches', null],
+      ],
+    );
+  }
+
+  now += 10 * 60_000;
+  for (const path of ['', '/branches']) {
+    failure = { path, status: 500 };
+    const failed = await load(ticket);
+    assert.equal(calls.get(path), '"fixture"');
+    assert.equal(failed.status, 200);
+    assert.ok(failed.data.warnings.includes('브랜치 목록'));
+    assert.equal(failed.data.branchInventory, undefined);
+    for (const status of [401, 403, 404]) {
+      failure = { path, status };
+      const denied = await load(ticket);
+      assert.equal(denied.status, status);
+      assert.equal(denied.data.refreshTicket, undefined);
+      assert.equal(denied.data.quests, undefined);
+    }
+  }
+
+  failure = undefined;
+  // A retained field that cannot compress below the transport limit.
+  branchSha = randomBytes(maxCacheBytes).toString('base64');
+  const oversized = await load();
+  assert.equal(oversized.status, 200);
+  assert.deepEqual(oversized.data.branchInventory, cold.data.branchInventory);
+  assert.equal(oversized.data.refreshTicket, undefined);
 });
 
 test('responses of a busy repository still fit in the refresh ticket', async (t) => {

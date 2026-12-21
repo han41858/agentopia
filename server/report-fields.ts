@@ -1,6 +1,8 @@
+import { branchListCachePath, repositoryCachePath } from './refresh-cache.ts';
+
 // The refresh ticket carries GitHub responses through the browser tab, so it
-// keeps only the fields the report reads (the model's Issue, Pull, Run and
-// Comment types). Whole responses exceed the ticket size limits.
+// keeps only the fields the report reads. Whole responses exceed the ticket
+// size limits.
 type Row = Record<string, unknown>;
 
 function row(value: unknown): Row | undefined {
@@ -130,6 +132,14 @@ function comment(value: unknown) {
 }
 
 export function compactReportBody(path: string, body: unknown) {
+  if (path === repositoryCachePath)
+    return pick(body, ['default_branch', 'private']);
+  if (path === branchListCachePath)
+    return list(body, (value) => {
+      const result = pick(value, ['name', 'commit']);
+      nested(result, 'commit', (commit) => pick(commit, ['sha']));
+      return result;
+    });
   if (path.startsWith('/issues/comments?')) return list(body, comment);
   if (path.startsWith('/pulls?')) return list(body, pull);
   if (path.startsWith('/actions/runs?')) {
