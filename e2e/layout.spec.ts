@@ -4826,3 +4826,220 @@ test.describe('월드 모드의 초원 배경', () => {
     await expect(root).toHaveCSS('background-image', 'none');
   });
 });
+
+for (const [width, deviceScale] of [
+  [1280, 1],
+  [411, 0.8],
+  [320, 0.65],
+] as const) {
+  for (const mode of ['world', 'simple'] as const) {
+    const touch = width < 640;
+    test.describe(`지도 배율 · ${width}px · ${mode}`, () => {
+      test.use({
+        viewport: { width, height: 640 },
+        hasTouch: touch,
+        reducedMotion: 'reduce',
+      });
+
+      test('왕국 순서를 유지하며 배율에 맞춰 줄을 바꾸고 원복한다', async ({
+        page,
+      }) => {
+        const github = await mockGitHub(page);
+        const params = new URLSearchParams({ repo: alpha, mode });
+        for (let i = 0; i < 36; i++)
+          params.append('repo', `~sample/kingdom-${i}`);
+        await page.goto(`/?${params}`);
+        await settled(page);
+        const kingdom = page.getByRole('region', {
+          name: 'alpha',
+          exact: true,
+        });
+        await expect(kingdom.locator('.heritage-slot').first()).toBeVisible();
+        await expect(
+          kingdom.locator('.branch-road-lines path').first(),
+        ).toBeAttached();
+        const calls = github.calls.length;
+        const map = page.locator('.map-viewport');
+        const zoom = page.getByRole('group', { name: '지도 배율 조절' });
+        const reset = zoom.getByRole('button', { name: /되돌리기/ });
+        const minus = zoom.getByRole('button', { name: '지도 축소' });
+        const plus = zoom.getByRole('button', { name: '지도 확대' });
+        const controls = page.locator(
+          '.map-zoom, .world-footer, .world-heading',
+        );
+        const chrome = await boxes(controls);
+        const regions = map.locator('.kingdoms > .kingdom-region');
+        const rows = async () =>
+          new Set((await boxes(regions)).map(({ y }) => Math.round(y))).size;
+        const order = () =>
+          regions.evaluateAll((nodes) =>
+            nodes.map((node) => node.getAttribute('aria-label')),
+          );
+        const originalOrder = await order();
+        const baseRows = await rows();
+        if (touch) {
+          await expect(minus).toBeHidden();
+          await expect(plus).toBeHidden();
+        }
+        const select = page.getByRole('combobox', { name: '지도 배율 선택' });
+        async function setExtreme(value: 60 | 150) {
+          if (touch) {
+            await page.getByRole('button', { name: '상단 도구 열기' }).tap();
+            await select.selectOption(String(value));
+          } else {
+            const adjust = value === 60 ? minus : plus;
+            const count = value === 60 ? 4 : 5;
+            for (let i = 0; i < count; i++) await adjust.press('Enter');
+            await expect(adjust).toBeDisabled();
+          }
+          await expect(reset).toHaveText(`${value}%`);
+          await expect(page).toHaveURL(new RegExp(`zoom=${value}(?:&|$)`));
+          const scale = (deviceScale * value) / 100;
+          expect(
+            await map.evaluate((node) =>
+              Number(getComputedStyle(node).getPropertyValue('--map-scale')),
+            ),
+          ).toBeCloseTo(scale, 4);
+          expect(
+            await page.evaluate(() => {
+              const root = document.documentElement;
+              return root.scrollWidth - root.clientWidth;
+            }),
+          ).toBe(0);
+          await expect
+            .poll(() =>
+              kingdom.evaluate((node) => {
+                const wall = node.querySelector<SVGSVGElement>('.kingdom-wall');
+                const area = wall?.closest<HTMLElement>('.kingdom-area');
+                const road =
+                  node.querySelector<SVGSVGElement>('.branch-road-lines');
+                if (!wall || !area || !road) return false;
+                const rect = node.getBoundingClientRect();
+                return (
+                  wall.viewBox.baseVal.width === area.offsetWidth &&
+                  wall.viewBox.baseVal.height === area.offsetHeight &&
+                  Math.abs(road.viewBox.baseVal.width - rect.width) < 1 &&
+                  Math.abs(road.viewBox.baseVal.height - rect.height) < 1
+                );
+              }),
+            )
+            .toBe(true);
+          const root = page.locator('html');
+          if (mode === 'world') {
+            expect(
+              await root.evaluate((node) =>
+                parseFloat(getComputedStyle(node).backgroundSize),
+              ),
+            ).toBeCloseTo(420 * scale, 1);
+          } else {
+            await expect(root).toHaveCSS('background-image', 'none');
+          }
+          const targets = kingdom.locator(
+            touch
+              ? '.facility-marker, .heritage-slot, [data-road-role="road"]'
+              : '.facility-marker, .heritage-slot',
+          );
+          for (const box of await boxes(targets)) {
+            expect(Math.round(box.width)).toBeGreaterThanOrEqual(touchTarget);
+            expect(Math.round(box.height)).toBeGreaterThanOrEqual(touchTarget);
+          }
+          expect(overlappingPairs(await boxes(regions))).toEqual([]);
+        }
+        await setExtreme(150);
+        const largerRows = await rows();
+        await reset.click();
+        await expect(reset).toHaveText('100%');
+        await setExtreme(60);
+        expect(await rows()).toBeLessThan(largerRows);
+        await reset.click();
+        await expect(reset).toHaveText('100%');
+        expect(new URL(page.url()).searchParams.has('zoom')).toBe(false);
+        expect(await rows()).toBe(baseRows);
+        expect(await boxes(controls)).toEqual(chrome);
+        expect(await order()).toEqual(originalOrder);
+        expect(github.calls).toHaveLength(calls);
+      });
+
+      if (!touch) return;
+      test('핀치는 종료 때만 확정하고 취소 뒤 한 손가락을 다시 쓴다', async ({
+        page,
+        browserName,
+      }) => {
+        test.skip(browserName !== 'chromium', 'CDP 터치 입력을 사용합니다.');
+        const github = await mockGitHub(page);
+        const params = new URLSearchParams({ repo: alpha, mode });
+        for (let i = 0; i < 36; i++) params.append('repo', `~sample/room-${i}`);
+        await page.goto(`/?${params}`);
+        await settled(page);
+        const map = page.locator('.map-viewport');
+        const palace = map.locator('.kingdom').first();
+        const flow = map.locator('.kingdoms');
+        await expect(map.locator('.heritage-slot').first()).toBeVisible();
+        const calls = github.calls.length;
+        const reset = page.locator('.map-zoom').getByRole('button');
+        const session = await page.context().newCDPSession(page);
+        const dispatch = (
+          type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+          touchPoints: { x: number; y: number; id: number }[] = [],
+        ) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+        const box = (await palace.boundingBox())!;
+        const center = Math.round(box.x + box.width / 2);
+        const baseline = Math.round(box.y + box.height / 2);
+        const pair = (radius: number) => [
+          { x: center - radius, y: baseline, id: 0 },
+          { x: center + radius, y: baseline, id: 1 },
+        ];
+        const address = page.url();
+        async function preview() {
+          await dispatch('touchStart', pair(35));
+          await dispatch('touchMove', pair(48));
+          await expect(map).toHaveAttribute('data-pinching', '');
+          await expect(flow).not.toHaveCSS('transform', 'none');
+          await expect(reset).toHaveText('100%');
+          expect(page.url()).toBe(address);
+        }
+        await preview();
+        await dispatch('touchCancel');
+        await expect(map).not.toHaveAttribute('data-pinching', '');
+        await expect(flow).toHaveCSS('transform', 'none');
+        expect(page.url()).toBe(address);
+
+        await preview();
+        await dispatch('touchStart', [
+          ...pair(48),
+          { x: center, y: baseline + 40, id: 2 },
+        ]);
+        await expect(map).not.toHaveAttribute('data-pinching', '');
+        await dispatch('touchEnd');
+        expect(page.url()).toBe(address);
+
+        await preview();
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await expect(flow).toHaveCSS('transform', 'none');
+        await dispatch('touchEnd');
+        expect(page.url()).toBe(address);
+
+        await preview();
+        await dispatch('touchEnd');
+        await expect(reset).toHaveText('137%');
+        await expect(page).toHaveURL(/zoom=137/);
+        await expect(flow).toHaveCSS('transform', 'none');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        expect(github.calls).toHaveLength(calls);
+
+        await page.evaluate(() =>
+          window.scrollTo({ top: 0, behavior: 'instant' }),
+        );
+        await dispatch('touchStart', [{ x: center, y: 475, id: 0 }]);
+        await dispatch('touchMove', [{ x: center, y: 425, id: 0 }]);
+        await dispatch('touchMove', [{ x: center, y: 300, id: 0 }]);
+        await dispatch('touchEnd');
+        await expect
+          .poll(() => page.evaluate(() => window.scrollY))
+          .toBeGreaterThan(0);
+        await palace.tap();
+        await expect(page.getByRole('dialog')).toBeVisible();
+      });
+    });
+  }
+}

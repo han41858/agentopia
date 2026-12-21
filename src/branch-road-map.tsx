@@ -169,8 +169,11 @@ export function BranchRoadMap({
     const area = row.current?.closest<HTMLElement>('.kingdom-region');
     if (!area) return;
     setRegion(area);
+    const viewport = area.closest('.map-viewport');
     function measure() {
-      if (!area) return;
+      // The roads share the preview transform. Read layout coordinates only
+      // once the preview is gone, including when data arrived mid-gesture.
+      if (!area || viewport?.hasAttribute('data-pinching')) return;
       const next = measureRoadLayout(area, {
         palace,
         plaza,
@@ -223,6 +226,10 @@ export function BranchRoadMap({
       attributes: true,
       attributeFilter: ['data-road-issues'],
     });
+    if (viewport)
+      changes.observe(viewport, {
+        attributeFilter: ['data-map-zoom', 'data-pinching'],
+      });
     return () => {
       observer.disconnect();
       changes.disconnect();

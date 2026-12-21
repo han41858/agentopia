@@ -304,3 +304,81 @@ for (const mode of ['world', 'simple'] as const) {
     await expect(footer).toBeInViewport({ ratio: 1 });
   });
 }
+
+test.describe('지도 배율 주소 복원과 Safe Area', () => {
+  test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
+
+  test('왕국과 모드를 바꿔도 배율을 공유하고 주소에서 복원한다', async ({
+    page,
+    baseURL,
+  }) => {
+    await stubClipboard(page, 'records');
+    const params = new URLSearchParams([
+      ['repo', alpha],
+      ['repo', empty],
+      ['mode', 'world'],
+      ['zoom', '80'],
+    ]);
+    await openTokenWorld(page, `/?${params}&other=1#map`);
+    const zoom = page.getByRole('group', { name: '지도 배율 조절' });
+    const percent = zoom.getByRole('button');
+    await expect(percent).toHaveText('80%');
+    const plain = (await zoom.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    await session.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { top: 47, right: 20, bottom: 34, left: 10 },
+    });
+    await expect
+      .poll(async () => (await zoom.boundingBox())?.x)
+      .toBe(plain.x + 10);
+    const safe = (await zoom.boundingBox())!;
+    const legend = (await page.locator('.world-footer').boundingBox())!;
+    expect(safe.y).toBe(plain.y - 34);
+    expect(safe.y + safe.height).toBeCloseTo(legend.y + legend.height, 1);
+
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    await tools.tap();
+    await page.getByRole('button', { name: '간단 모드' }).tap();
+    await page.getByRole('button', { name: '저장소 관리' }).tap();
+    const settings = page.getByRole('dialog', { name: '저장소 관리' });
+    await settings.getByRole('button', { name: `${alpha} 왕국 잠들기` }).tap();
+    await settings.getByRole('button', { name: '저장', exact: true }).tap();
+    await expect(settings).toBeHidden();
+    await expect(percent).toHaveText('80%');
+    expect(new URL(page.url()).searchParams.get('zoom')).toBe('80');
+
+    if (await tools.isVisible()) await tools.tap();
+    await page.getByRole('button', { name: '월드 주소 복사' }).tap();
+    const shared = new URLSearchParams([
+      ['repo', `~${alpha}`],
+      ['repo', empty],
+      ['mode', 'simple'],
+      ['zoom', '80'],
+    ]);
+    await expect
+      .poll(() => copiedTexts(page))
+      .toEqual([`${baseURL}/?${shared}`]);
+    await page.goto(`/?${shared}`);
+    await settled(page);
+    await expect(percent).toHaveText('80%');
+    await page.getByRole('button', { name: 'alpha · 잠든 왕국' }).tap();
+    const kingdom = page.getByRole('dialog');
+    await kingdom.getByRole('button', { name: '왕국 깨우기' }).tap();
+    expect(new URL(page.url()).searchParams.get('zoom')).toBe('80');
+    await kingdom.getByRole('button', { name: '닫기' }).tap();
+
+    await page.evaluate(() => {
+      const next = new URL(location.href);
+      next.searchParams.set('zoom', '135');
+      history.pushState(history.state, '', next);
+      history.back();
+    });
+    await expect(page).toHaveURL(/zoom=80/);
+    await page.evaluate(() => history.forward());
+    await expect(percent).toHaveText('135%');
+    await page.evaluate(() => history.back());
+    await expect(percent).toHaveText('80%');
+    await page.reload();
+    await expect(percent).toHaveText('80%');
+  });
+});

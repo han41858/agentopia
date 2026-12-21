@@ -774,7 +774,7 @@
   border-color: #8ea6b5;
   color: white;
 }
-[data-display-mode='world'] .world-footer {
+[data-display-mode='world'] :is(.world-footer, .map-zoom) {
   background-color: rgb(255 255 255 / 20%);
 }
 [data-display-mode='world'] .world-footer .legend-toggle,

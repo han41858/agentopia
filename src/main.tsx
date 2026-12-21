@@ -77,6 +77,7 @@ import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { AppUpdate } from './app-update.tsx';
+import { MapZoomControls, MapZoomSelect, useMapZoom } from './map-zoom.tsx';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -91,17 +92,18 @@ const refreshMessages = {
 
 function writeRepositoryWorld(repositories: Repository[]) {
   replaceWorld({
+    ...currentWorld(),
     slugs: repositories.map(({ slug }) => slug),
     sleeping: repositories
       .filter((repo) => repo.sleeping)
       .map(({ slug }) => slug),
-    mode: currentWorld().mode,
   });
 }
 
 function App() {
   const mode = useDisplayMode();
   const isSimple = mode === 'simple';
+  const { map, zoom, commitZoom } = useMapZoom();
   const [settings, setSettings] = useState(initialSettings);
   const configuration = useRef({ settings: initialSettings, epoch: 0 });
   const repositoryEpoch = configuration.current.epoch;
@@ -716,11 +718,17 @@ function App() {
                   }
                 />
               </div>
+              <MapZoomSelect zoom={zoom} commitZoom={commitZoom} />
             </div>
           </div>
         </header>
 
-        <section className="map-viewport" aria-label="저장소 왕국">
+        <section
+          ref={map}
+          className="map-viewport"
+          data-map-zoom={zoom}
+          aria-label="저장소 왕국"
+        >
           <div className="kingdoms" ref={kingdoms}>
             {worldRegions.map((region) => {
               if (sleeping.has(region.slug))
@@ -789,7 +797,10 @@ function App() {
             {showLegend ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>
         </footer>
-        <AppUpdate />
+        <div className="map-dock">
+          <MapZoomControls zoom={zoom} commitZoom={commitZoom} />
+          <AppUpdate />
+        </div>
       </main>
       <ErrorBoundary
         resetKey={[
