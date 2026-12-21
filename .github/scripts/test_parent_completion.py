@@ -57,15 +57,28 @@ class ParentCompletionTest(unittest.TestCase):
             self.assertEqual(set(re.findall(r"han41858/ai-dev-workflows@([0-9a-f]+)", call)), {pin}, name)
             self.assertNotIn("schedule", call, name)
 
-    def test_completion_signal_finds_complete_open_parents_without_a_child_event(self):
-        issues = [
-            {"number": 1, "sub_issues_summary": {"total": 2, "completed": 2}},
-            {"number": 2, "sub_issues_summary": {"total": 2, "completed": 1}},
-            {"number": 3},
-        ]
-        with patch.object(parents, "api", return_value=[issues]), patch.object(parents, "reconcile_chain") as reconcile:
-            parents.reconcile_completed_parents()
-        reconcile.assert_called_once_with(1, "")
+    def test_relation_change_signal_starts_the_same_scan(self):
+        text = (Path(__file__).resolve().parents[1] / "workflows/parent-completion.yml").read_text(encoding="utf-8")
+        self.assertIn("  repository_dispatch:\n    types: [ai-dependencies-changed-v1]\n", text)
+        self.assertIn("- if: github.event_name == 'workflow_run' || github.event_name == 'repository_dispatch'\n", text)
+        # The signal carries no target: neither its payload nor the triggering run is read.
+        self.assertNotIn("client_payload", text)
+        self.assertNotIn("workflow_run.id", text)
+
+    def test_signal_candidates_are_verified_from_their_current_state(self):
+        # A listed candidate whose relations changed since the listing is not closed.
+        parent = {"title": "Tracker", "state": "open", "labels": [{"name": "ai:tracking-only"}],
+                  "sub_issues_summary": {"total": 2}}
+        children = [[{"id": 1, "state": "closed", "state_reason": "completed", "updated_at": "now"},
+                     {"id": 2, "state": "open", "state_reason": None, "updated_at": "now"}]]
+        with patch.object(parents, "api", side_effect=
+                lambda path, *args, **kwargs: children if "sub_issues" in path else parent) as api:
+            parents.reconcile_parents([1])
+        self.assertFalse(any("PATCH" in call.args for call in api.call_args_list))
+        with patch.object(parents, "reconcile_chain", side_effect=[RuntimeError("x"), None]) as chain:
+            with self.assertRaises(RuntimeError):
+                parents.reconcile_parents([1, 2])
+        self.assertEqual([call.args for call in chain.call_args_list], [(1, ""), (2, "")])
 
     def test_tracking_requires_complete_consistent_children(self):
         for total, states, close in [
