@@ -2,7 +2,7 @@ name: 부모 이슈 검증 및 종료
 run-name: "부모 이슈 검증 및 종료 · ${{ github.event_name == 'schedule' && '주기 대조' || format('이슈 #{0}', inputs.issue || github.event.issue.number) }}"
 on:
   schedule:
-    - cron: '27,57 * * * *'
+    - cron: '10 * * * *'
   issues:
     types: [closed, reopened, labeled, unlabeled]
   workflow_dispatch:
