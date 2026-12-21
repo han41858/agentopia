@@ -1,0 +1,21 @@
+name: AI 후속 작업 대조 예약
+run-name: AI 후속 작업 대조 예약 실행
+# 공통 엔진의 대조 호출부에는 예약이 없고 엔진도 예약 이벤트를 처리하지 않습니다.
+# 이벤트가 없는 변경(GitHub 화면의 하위 이슈 관계 편집 등)을 위해 기존 주기로 수동 대조를 요청합니다.
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+permissions: {}
+jobs:
+  request:
+    name: 후속 작업 대조 요청
+    if: github.repository == 'han41858/agentopia' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: 기본 브랜치에서 대조 실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ai-reconcile.yml --repo "$GITHUB_REPOSITORY" --ref main

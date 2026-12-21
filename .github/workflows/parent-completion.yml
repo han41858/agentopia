@@ -1,6 +1,8 @@
 name: 부모 이슈 검증 및 종료
-run-name: "부모 이슈 검증 및 종료 · ${{ github.event_name == 'workflow_run' && '개발 완료 대조' || github.event_name == 'repository_dispatch' && '관계 변경 대조' || format('이슈 #{0}', inputs.issue || github.event.issue.number) }}"
+run-name: "부모 이슈 검증 및 종료 · ${{ github.event_name == 'schedule' && '주기 대조' || github.event_name == 'workflow_run' && '개발 완료 대조' || github.event_name == 'repository_dispatch' && '관계 변경 대조' || format('이슈 #{0}', inputs.issue || github.event.issue.number) }}"
 on:
+  schedule:
+    - cron: '10 * * * *'
   workflow_run:
     workflows: ['AI 자동 개발']
     types: [completed]
@@ -31,7 +33,8 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.conclusion == 'success') ||
-       github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch' ||
+       github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
+       github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'issues' &&
         (github.event.action == 'closed' || github.event.action == 'reopened' ||
          contains(fromJSON('["ai:sequential","ai:develop","ai:develop:claude","ai:stop"]'), github.event.label.name))))
@@ -48,8 +51,8 @@ jobs:
       pull-requests: read
       actions: read
     steps:
-      # 개발 완료·관계 변경 신호의 내용은 쓰지 않고, 자식이 모두 완료된 열린 부모를 현재 상태에서 다시 찾습니다.
-      - if: github.event_name == 'workflow_run' || github.event_name == 'repository_dispatch'
+      # 예약과 개발 완료·관계 변경 신호는 내용을 쓰지 않고, 자식이 모두 완료된 열린 부모를 현재 상태에서 다시 찾습니다.
+      - if: github.event_name != 'issues' && github.event_name != 'workflow_dispatch'
         name: 자식이 모두 완료된 부모 이슈 찾기
         id: completed
         env:
@@ -63,7 +66,7 @@ jobs:
           printf '이벤트 `%s` · 자식이 모두 완료된 열린 부모 `%s` (조회 시점)\n' \
             "$GITHUB_EVENT_NAME" "${parents:-—}" >> "$GITHUB_STEP_SUMMARY"
           echo "parents=$parents" >> "$GITHUB_OUTPUT"
-      - if: github.event_name != 'workflow_run' && github.event_name != 'repository_dispatch'
+      - if: github.event_name == 'issues' || github.event_name == 'workflow_dispatch'
         name: 검증 대상 부모 이슈 확인
         id: target
         env:
