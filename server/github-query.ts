@@ -86,6 +86,7 @@ export async function githubGet(
   ttl: number,
   check: (response: Response) => Promise<void>,
   branchProbe = false,
+  checkedSince?: number,
 ) {
   const requestUrl = new URL(url);
   const endpoint =
@@ -114,7 +115,11 @@ export async function githubGet(
       : cached.get(key);
   const previous =
     entry && now - entry.checkedAt < retention ? entry : undefined;
-  if (previous && now - previous.checkedAt < ttl) {
+  if (
+    previous &&
+    (now - previous.checkedAt < ttl ||
+      (checkedSince !== undefined && previous.checkedAt >= checkedSince))
+  ) {
     if (session && resource) session.next[resource] = previous;
     observeGitHub(repo, endpoint, 'hit');
     return previous;
