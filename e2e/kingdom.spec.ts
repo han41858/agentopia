@@ -166,8 +166,13 @@ test.describe('왕국 기본 표시', () => {
           'stroke-width',
           mode === 'world' ? '6px' : '1.5px',
         );
+        const moonPath = moon.locator('path');
+        const ivory = 'rgb(255, 240, 188)';
         await expect(moon).toBeVisible();
-        await expect(moon).toHaveCSS('stroke', 'rgb(255, 240, 188)');
+        await expect(moon).toHaveCSS('stroke', ivory);
+        await expect(moonPath).toHaveCSS('fill', ivory);
+        await expect(moon).toHaveAttribute('width', '14');
+        await expect(moon).toHaveAttribute('height', '14');
         await expect(moon).toHaveAttribute('aria-hidden', 'true');
         await expect(name).toBeVisible();
         await expect(name).toHaveText('alpha');
@@ -257,6 +262,15 @@ test.describe('왕국 기본 표시', () => {
         ).toBeLessThanOrEqual(1);
         expect(Math.abs(layout.blockSpace - 54)).toBeLessThanOrEqual(1);
         await expect(wall).toHaveAttribute('viewBox', layout.viewBox);
+
+        url.set('zoom', '60');
+        await page.goto(`/?${url}`);
+        await expect(page.locator('.map-viewport')).toHaveAttribute(
+          'data-map-zoom',
+          '60',
+        );
+        await expect(moon).toBeVisible();
+        await expect(moonPath).toHaveCSS('fill', ivory);
         expect(github.calls).toHaveLength(0);
       }
     });

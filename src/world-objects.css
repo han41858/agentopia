@@ -658,6 +658,7 @@
   inset-block-start: 10px;
   inset-inline-end: 10px;
   color: #fff0bc;
+  fill: currentColor;
   filter: drop-shadow(0 1px 1px #10171c);
   pointer-events: none;
 }
