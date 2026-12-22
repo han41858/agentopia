@@ -68,7 +68,7 @@ function scatter(
 }
 
 // Offsets that repeat a shape on the opposite side of every edge it crosses.
-function wraps(
+export function wraps(
   [left, top, right, bottom]: [number, number, number, number],
   width: number,
   height: number,
