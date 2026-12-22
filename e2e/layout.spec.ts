@@ -4658,11 +4658,6 @@ for (const width of [1280, 411, 390, 320]) {
             expect(button.x + button.width).toBeLessThanOrEqual(width);
           }
 
-          await controls.evaluate(async (node) => {
-            await Promise.all(
-              node.getAnimations().map((animation) => animation.finished),
-            );
-          });
           const expandedPaint = await page.screenshot({ clip, scale: 'css' });
           for (const [state, body] of [
             ['collapsed', collapsedPaint],
@@ -4928,6 +4923,80 @@ for (const width of [1280, 411, 390, 320]) {
           'simple',
         );
       });
+    }
+  });
+}
+
+for (const width of [320, 360, 640, 1280]) {
+  test.describe(`${width}px · 즉시 반영`, () => {
+    test.use({ viewport: { width, height: 800 }, hasTouch: width <= 640 });
+
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      for (const mode of ['world', 'simple'] as const) {
+        const label = `${mode} · ${reducedMotion}`;
+        test(`도구와 스크롤이 즉시 반영된다 (${label})`, async ({ page }) => {
+          await page.emulateMedia({ reducedMotion });
+          await openWorld(page, [alpha], mode);
+          await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+            'data-display-mode',
+            mode,
+          );
+          await afterKingdomLayout(page);
+
+          const bookmark = page.locator('.header-bookmark');
+          const controls = page.locator('.world-controls');
+          const refresh = controls.getByRole('button', { name: '새로 고침' });
+          const map = page.locator('.map-viewport');
+          const mapBefore = await boxes(map);
+          const toolState = () =>
+            controls.evaluate((node) => {
+              const { visibility, transitionDuration } = getComputedStyle(node);
+              return { visibility, transitionDuration };
+            });
+          const visible = { visibility: 'visible', transitionDuration: '0s' };
+          const hidden = { ...visible, visibility: 'hidden' };
+
+          if (width <= 640) {
+            expect(await toolState()).toEqual(hidden);
+            await bookmark.focus();
+            await page.keyboard.press('Enter');
+            expect(await toolState()).toEqual(visible);
+            await expect(bookmark).toHaveAttribute('aria-expanded', 'true');
+            await page.keyboard.press('Tab');
+            await expect(refresh).toBeFocused();
+            await page.keyboard.press('Escape');
+            expect(await toolState()).toEqual(hidden);
+            await expect(bookmark).toHaveAttribute('aria-expanded', 'false');
+            await expect(bookmark).toBeFocused();
+          } else {
+            await expect(bookmark).toBeHidden();
+            expect(await toolState()).toEqual(visible);
+            await refresh.focus();
+            await expect(refresh).toBeFocused();
+          }
+          expect(await boxes(map)).toEqual(mapBefore);
+
+          // 지도가 짧은 경우에도 문서 스크롤을 같은 거리에서 검사합니다.
+          await page.addStyleTag({
+            content: '.world { margin-bottom: 100vh; }',
+          });
+          const positions = await page.evaluate(() => {
+            window.scrollTo(0, 120);
+            const down = window.scrollY;
+            window.scrollTo(0, 0);
+            return [down, window.scrollY];
+          });
+          expect(positions).toEqual([120, 0]);
+
+          if (width === 1280) {
+            await page.mouse.move(2, 400);
+            await page.mouse.wheel(0, 120);
+            await expect
+              .poll(() => page.evaluate(() => window.scrollY))
+              .toBeGreaterThan(0);
+          }
+        });
+      }
     }
   });
 }
