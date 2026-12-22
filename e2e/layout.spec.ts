@@ -951,6 +951,96 @@ test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
   }
 });
 
+test.describe('크기 변경 시 성벽', () => {
+  test.use({ hasTouch: false, reducedMotion: 'no-preference' });
+
+  for (const width of [360, 1280]) {
+    for (const mode of ['world', 'simple'] as const) {
+      test(`${mode} ${width}px: 성벽이 보간 없이 맞춰진다`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.addInitScript(() => {
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function (keyframes, options) {
+            // 갱신 완료 전에 취소되거나 끝난 애니메이션도 놓치지 않습니다.
+            if (this.matches('.kingdom-wall'))
+              document.documentElement.setAttribute('data-wall-animated', '');
+            return animate.call(this, keyframes, options);
+          };
+        });
+        await mockGitHub(page);
+        let expanded = false;
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            params.get('repo') !== alpha ||
+            ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+              (key) => params.has(key),
+            )
+          ) {
+            await route.fallback();
+            return;
+          }
+          await route.fulfill({ json: expanded ? alphaReport : emptyReport });
+        });
+        await seedSettings(page, [alpha], mode);
+        await page.goto('/');
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        const area = page.locator('.kingdom-area');
+        const wall = area.locator('.kingdom-wall');
+        const facilities = area.locator('.facility-marker');
+        const expectWallFit = () =>
+          expect
+            .poll(() =>
+              wall.evaluate((node) => {
+                if (!(node instanceof SVGSVGElement) || !node.parentElement)
+                  return false;
+                const { offsetWidth, offsetHeight } = node.parentElement;
+                const masonry = node.querySelector('.kingdom-wall-masonry');
+                if (!(masonry instanceof SVGUseElement)) return false;
+                const bounds = masonry.getBBox();
+                return (
+                  node.getAttribute('viewBox') ===
+                    `0 0 ${offsetWidth} ${offsetHeight}` &&
+                  Math.abs(bounds.width - (offsetWidth - 16)) < 0.01 &&
+                  Math.abs(bounds.height - (offsetHeight - 16)) < 0.01 &&
+                  node.getAnimations().length === 0
+                );
+              }),
+            )
+            .toBe(true);
+
+        await expect(facilities).toHaveCount(0);
+        await expectWallFit();
+        const before = await wall.getAttribute('viewBox');
+        expanded = true;
+        if (width === 360)
+          await page.getByRole('button', { name: '상단 도구 열기' }).click();
+        await page.getByRole('button', { name: '새로 고침' }).click();
+        await expect(facilities).toHaveCount(3);
+        await expectWallFit();
+        expect(await wall.getAttribute('viewBox')).not.toBe(before);
+
+        const map = page.locator('.map-viewport');
+        await page.getByRole('button', { name: '지도 확대' }).click();
+        await expect(map).toHaveAttribute('data-map-zoom', '110');
+        await expectWallFit();
+        await page.getByRole('button', { name: '지도 축소' }).click();
+        await expect(map).toHaveAttribute('data-map-zoom', '100');
+        await expectWallFit();
+        expect(
+          await page.locator('html').getAttribute('data-wall-animated'),
+        ).toBeNull();
+      });
+    }
+  }
+});
+
 for (const width of [320, 390, 1280]) {
   const touch = width <= 640;
   test.describe(`${width}px의 넓은 왕국 배치`, () => {

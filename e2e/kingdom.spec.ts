@@ -276,10 +276,16 @@ test.describe('왕국 기본 표시', () => {
     });
   }
 
-  for (const mode of ['world', 'simple'] as const) {
-    test(`${mode} 모드의 혼합 월드에서 잠들고 깨우면 활성 표현이 돌아온다`, async ({
+  for (const [mode, width] of [
+    ['world', 1280],
+    ['simple', 1280],
+    ['world', 360],
+    ['simple', 360],
+  ] as const) {
+    test(`${mode} ${width}px: 잠들고 깨우면 활성 표현이 돌아온다`, async ({
       page,
     }) => {
+      await page.setViewportSize({ width, height: 800 });
       const github = await mockGitHub(page);
       const url = new URLSearchParams([
         ['repo', alpha],
@@ -299,10 +305,25 @@ test.describe('왕국 기본 표시', () => {
       const dialog = page.getByRole('dialog', { name: alpha });
       const night = 'saturate(0.55) brightness(0.62)';
       const activeArt = /^(none|drop-shadow\(.+\))$/;
+      const expectWallFit = () =>
+        expect
+          .poll(() =>
+            wall.evaluate((node) => {
+              const area = node.parentElement;
+              return (
+                area !== null &&
+                node.getAttribute('viewBox') ===
+                  `0 0 ${area.offsetWidth} ${area.offsetHeight}` &&
+                node.getAnimations().length === 0
+              );
+            }),
+          )
+          .toBe(true);
 
       await expect(issue).toBeVisible();
       await expect(art).toHaveCSS('filter', activeArt);
       await expect(wall).toHaveCSS('filter', 'none');
+      await expectWallFit();
       const activeNameColor = await name.evaluate(
         (element) => getComputedStyle(element).color,
       );
@@ -311,6 +332,7 @@ test.describe('왕국 기본 표시', () => {
       await dialog.getByRole('button', { name: '닫기' }).click();
       await expect(art).toHaveCSS('filter', night);
       await expect(wall).toHaveCSS('filter', night);
+      await expectWallFit();
       await expect(name).toHaveCSS('color', activeNameColor);
       await expect(issue).toHaveCount(0);
       await expect(neighbor.locator('[data-sprite="palace"]')).toHaveCSS(
@@ -337,6 +359,7 @@ test.describe('왕국 기본 표시', () => {
       await expect(moon).toHaveCount(0);
       await expect(art).toHaveCSS('filter', activeArt);
       await expect(wall).toHaveCSS('filter', 'none');
+      await expectWallFit();
       await expect(name).toHaveCSS('color', activeNameColor);
     });
   }
