@@ -129,7 +129,7 @@ def reconcile_parents(numbers):
 
 
 if __name__ == "__main__":
-    if os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_run", "repository_dispatch"):
+    if os.environ.get("GITHUB_EVENT_NAME") in ("workflow_run", "repository_dispatch"):
         candidates = os.environ.get("PARENTS", "").split()
         if not all(re.fullmatch(r"[1-9]\d*", item) for item in candidates):
             raise ValueError("양의 이슈 번호가 필요합니다.")

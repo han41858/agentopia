@@ -34,11 +34,11 @@ class ParentCompletionTest(unittest.TestCase):
                 self.assertEqual(check.call_count, 2)
                 self.assertEqual(any("PATCH" in call.args for call in api.call_args_list), current)
 
-    def test_runs_on_development_completion_and_keeps_the_schedule(self):
+    def test_runs_on_events_without_any_schedule(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"
         text = (workflows / "parent-completion.yml").read_text(encoding="utf-8")
         triggers = text.split("\npermissions:", 1)[0]
-        self.assertIn("  schedule:\n    - cron: '10 * * * *'\n", triggers)
+        self.assertNotIn("schedule", text)
         self.assertIn("  workflow_run:\n    workflows: ['AI 자동 개발']\n    types: [completed]\n", triggers)
         self.assertIn("  issues:\n    types: [closed, reopened, labeled, unlabeled]\n", triggers)
         self.assertIn("  workflow_dispatch:\n", triggers)
@@ -50,16 +50,17 @@ class ParentCompletionTest(unittest.TestCase):
             "github.event.workflow_run.conclusion == 'success'",
         ]:
             self.assertIn(condition, text)
-        # The verifier reads the engine the call sites pin. The engine ignores schedule events,
-        # so the kept reconcile schedule requests a manual run from its own workflow.
+        # The verifier reads the engine the call sites pin.
         pin = re.search(r"ENGINE_SHA: ([0-9a-f]{64})\n", text)[1]
         for name in ["ai-development.yml", "ai-reconcile.yml", "ai-compatibility.yml"]:
             call = (workflows / name).read_text(encoding="utf-8")
             self.assertEqual(set(re.findall(r"han41858/ai-dev-workflows@([0-9a-f]+)", call)), {pin}, name)
             self.assertNotIn("schedule", call, name)
-        schedule = (workflows / "ai-reconcile-schedule.yml").read_text(encoding="utf-8")
-        self.assertIn("    - cron: '17,47 * * * *'\n", schedule)
-        self.assertIn("gh workflow run ai-reconcile.yml --repo \"$GITHUB_REPOSITORY\" --ref main", schedule)
+        # No workflow polls: exceptions are reconciled by hand, and an engine sync
+        # that brought a schedule back would fail here.
+        for file in sorted(workflows.glob("*.yml")):
+            self.assertIsNone(re.search(r"^\s*(schedule:|- cron:)", file.read_text(encoding="utf-8"), re.M), file.name)
+        self.assertFalse((workflows / "ai-reconcile-schedule.yml").exists())
         self.assertIn("  workflow_dispatch:\n", (workflows / "ai-reconcile.yml").read_text(encoding="utf-8"))
 
     def test_relation_change_signal_starts_the_same_scan(self):
