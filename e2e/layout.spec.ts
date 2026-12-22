@@ -54,6 +54,36 @@ function boxes(locator: Locator) {
   );
 }
 
+function afterKingdomLayout(page: Page) {
+  return page.evaluate(async () => {
+    // ResizeObserver reports after layout; the packing write is batched into
+    // the following frame.
+    for (let frame = 0; frame < 3; frame++)
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+  });
+}
+
+function relativeKingdomBoxes(flow: Locator) {
+  return flow.evaluate((node) => {
+    const origin = node.getBoundingClientRect();
+    return Array.from(node.children, (child) => {
+      const { x, y, width, height } = child.getBoundingClientRect();
+      return { x: x - origin.x, y: y - origin.y, width, height };
+    });
+  });
+}
+
+function expectMasonryOrder(bounds: Box[]) {
+  for (const [index, next] of bounds.entries()) {
+    if (index === 0) continue;
+    const previous = bounds[index - 1];
+    expect(next.y).toBeGreaterThanOrEqual(previous.y);
+    if (next.y === previous.y) expect(next.x).toBeGreaterThan(previous.x);
+  }
+}
+
 function readScreenshotPixels(
   page: Page,
   png: string,
@@ -808,6 +838,7 @@ test.describe('작은 왕국의 성벽과 지도 배치 폭', () => {
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
     const measure = async () => {
+      await afterKingdomLayout(page);
       const bounds = await boxes(regions);
       return {
         regions: bounds,
@@ -1008,7 +1039,9 @@ for (const width of [320, 390, 1280]) {
             mode,
           );
           await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          await afterKingdomLayout(page);
           const regionBoxes = await boxes(regions);
+          expectMasonryOrder(regionBoxes);
           const areaBoxes = await boxes(areas);
           const wallBoxes = await boxes(walls);
           const viewport = await page.evaluate(() => ({
@@ -1701,10 +1734,123 @@ for (const width of [1280, 360]) {
   });
 }
 
-test.describe('창 너비에 따른 왕국 줄바꿈', () => {
+test.describe('창 너비에 따른 왕국 배치', () => {
   test.use({ reducedMotion: 'reduce' });
 
   for (const mode of ['world', 'simple'] as const) {
+    test(`${mode}: 순서를 지키면서 잠든 왕국 아래의 틈을 사용한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const github = await mockGitHub(page);
+      const params = new URLSearchParams({ repo: alpha, mode });
+      for (const name of ['short', 'under', 'tail'])
+        params.append('repo', `~sample/${name}`);
+      await page.goto(`/?${params}`);
+      await settled(page);
+      const flow = page.locator('.kingdoms');
+      const regions = flow.locator(':scope > .kingdom-region');
+      await expect(regions).toHaveCount(4);
+      await expect(regions.locator('.sleeping-kingdom')).toHaveCount(3);
+      await expect(regions.first().locator('.kingdom-fields')).toBeVisible();
+      await page.addStyleTag({
+        content: `
+          .kingdoms > [aria-label='alpha'] { width: 520px; min-height: 600px; }
+          .kingdoms > [aria-label='short'] { width: 400px; min-height: 130px; }
+          .kingdoms > [aria-label='under'] { width: 410px; min-height: 330px; }
+          .kingdoms > [aria-label='tail'] { width: 210px; min-height: 180px; }
+        `,
+      });
+      await afterKingdomLayout(page);
+      const packed = await relativeKingdomBoxes(flow);
+      const [wide, short, under, tail] = packed;
+      const [container] = await boxes(flow);
+      const { xGap, yGap } = await flow.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return {
+          xGap: parseFloat(style.columnGap),
+          yGap: parseFloat(style.rowGap),
+        };
+      });
+      expect(wide.width + short.width + under.width + 2 * xGap).toBeGreaterThan(
+        container.width,
+      );
+      expect(under.width + tail.width + xGap).toBeLessThan(container.width);
+      const rowHeight =
+        Math.max(wide.height, short.height) +
+        yGap +
+        Math.max(under.height, tail.height);
+      expect(container.height).toBeLessThan(rowHeight);
+      expect(short.y).toBe(wide.y);
+      expect(under.y).toBeCloseTo(short.y + short.height + yGap, 1);
+      expect(under.y).toBeLessThan(wide.y + wide.height);
+      expect(under.x).toBeCloseTo(short.x, 1);
+      expect(tail.y).toBe(under.y);
+      expect(wide.x).toBeCloseTo(container.width - tail.x - tail.width, 1);
+      expectMasonryOrder(packed);
+      expect(overlappingPairs(packed)).toEqual([]);
+      for (const [index, a] of packed.entries()) {
+        expect(a.x).toBeGreaterThanOrEqual(0);
+        expect(a.x + a.width).toBeLessThanOrEqual(container.width);
+        for (const b of packed.slice(index + 1)) {
+          const horizontal = Math.max(b.x - a.x - a.width, a.x - b.x - b.width);
+          const vertical = b.y - a.y - a.height;
+          expect(
+            Math.max(horizontal - xGap, vertical - yGap),
+          ).toBeGreaterThanOrEqual(-0.05);
+        }
+      }
+      expect(
+        await page.evaluate(() => {
+          const root = document.documentElement;
+          return root.scrollWidth - root.clientWidth;
+        }),
+      ).toBe(0);
+
+      const order = () =>
+        regions.evaluateAll((nodes) =>
+          nodes.map((node) => node.getAttribute('aria-label')),
+        );
+      expect(await order()).toEqual(['alpha', 'short', 'under', 'tail']);
+      await regions.nth(1).locator('.kingdom').focus();
+      for (const index of [2, 3]) {
+        await page.keyboard.press('Tab');
+        await expect(regions.nth(index).locator('.kingdom')).toBeFocused();
+      }
+
+      const reports = github.count('report', alpha);
+      await page.getByRole('button', { name: '새로 고침' }).click();
+      await expect.poll(() => github.count('report', alpha)).toBe(reports + 1);
+      await settled(page);
+      await afterKingdomLayout(page);
+      expect(await relativeKingdomBoxes(flow)).toEqual(packed);
+
+      await page.addStyleTag({
+        content: `.kingdoms > [aria-label='short'] { min-height: 200px; }`,
+      });
+      await afterKingdomLayout(page);
+      const resized = await relativeKingdomBoxes(flow);
+      expect(resized[0]).toEqual(wide);
+      expect(resized[1].x).toBe(short.x);
+      expect(resized[1].y).toBe(short.y);
+      expect(resized[2].y).toBeGreaterThan(under.y);
+      expectMasonryOrder(resized);
+
+      await page.evaluate(() => {
+        const url = new URL(location.href);
+        const repositories = url.searchParams.getAll('repo').reverse();
+        url.searchParams.delete('repo');
+        for (const repo of repositories) url.searchParams.append('repo', repo);
+        history.replaceState(history.state, '', url);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await expect.poll(order).toEqual(['tail', 'under', 'short', 'alpha']);
+      await afterKingdomLayout(page);
+      const reordered = await relativeKingdomBoxes(flow);
+      expectMasonryOrder(reordered);
+      expect(overlappingPairs(reordered)).toEqual([]);
+    });
+
     test(`${mode}: 넓은 창에서는 왕국 네 개가 한 줄에 놓인다`, async ({
       page,
     }) => {
@@ -1740,6 +1886,7 @@ test.describe('창 너비에 따른 왕국 줄바꿈', () => {
         await document.fonts.ready;
       });
 
+      await afterKingdomLayout(page);
       const wide = await boxes(areas);
       const columnGap = await page.locator('.kingdoms').evaluate((node) => {
         return Number.parseFloat(getComputedStyle(node).columnGap);
@@ -1756,16 +1903,23 @@ test.describe('창 너비에 따른 왕국 줄바꿈', () => {
         if (index > 0) expect(box.x).toBeGreaterThan(wide[index - 1].x);
       }
       expect(overlappingPairs(wide)).toEqual([]);
+      const packed = await relativeKingdomBoxes(page.locator('.kingdoms'));
+      const last = packed[packed.length - 1];
+      expect(packed[0].x).toBeCloseTo(wideMap.width - last.x - last.width, 1);
 
       await page.setViewportSize({ width: 1200, height: 800 });
+      await afterKingdomLayout(page);
       const [narrowMap] = await boxes(page.locator('.kingdoms'));
       expect(requiredWidth).toBeGreaterThan(narrowMap.width);
       const narrow = await boxes(areas);
       expect(narrow[3].y).toBeGreaterThan(narrow[0].y);
       expect(overlappingPairs(narrow)).toEqual([]);
+      expectMasonryOrder(await boxes(regions));
 
       await page.setViewportSize({ width: 320, height: 800 });
+      await afterKingdomLayout(page);
       const mobile = await boxes(areas);
+      expectMasonryOrder(await boxes(regions));
       expect(overlappingPairs(mobile)).toEqual([]);
       for (const box of mobile) {
         expect(box.x).toBeGreaterThanOrEqual(0);
@@ -2079,6 +2233,7 @@ test.describe('320px에서 작은 왕국 두 개의 배치', () => {
     await expect(regions).toHaveCount(2);
     await expect(regions.locator('.kingdom')).toHaveCount(2);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await afterKingdomLayout(page);
     const [left, right] = await boxes(regions);
     expect(right.y).toBeCloseTo(left.y, 1);
     expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
@@ -2787,6 +2942,7 @@ for (const width of [1280, 411, 390, 320]) {
         });
 
         const measure = async () => {
+          await afterKingdomLayout(page);
           const [wall] = await boxes(heritageWall);
           const [leftWall, rightWall] = await boxes(walls);
           const [left, right] = await boxes(regions);
@@ -4841,7 +4997,7 @@ for (const [width, deviceScale] of [
         reducedMotion: 'reduce',
       });
 
-      test('왕국 순서를 유지하며 배율에 맞춰 줄을 바꾸고 원복한다', async ({
+      test('배율에 맞춰 왕국을 순서대로 배치하고 원래 좌표로 돌아간다', async ({
         page,
       }) => {
         const github = await mockGitHub(page);
@@ -4875,7 +5031,11 @@ for (const [width, deviceScale] of [
           regions.evaluateAll((nodes) =>
             nodes.map((node) => node.getAttribute('aria-label')),
           );
+        await afterKingdomLayout(page);
         const originalOrder = await order();
+        const flow = map.locator('.kingdoms');
+        const originalLayout = await relativeKingdomBoxes(flow);
+        expectMasonryOrder(originalLayout);
         const baseRows = await rows();
         if (touch) {
           await expect(minus).toBeHidden();
@@ -4943,7 +5103,9 @@ for (const [width, deviceScale] of [
             expect(Math.round(box.width)).toBeGreaterThanOrEqual(touchTarget);
             expect(Math.round(box.height)).toBeGreaterThanOrEqual(touchTarget);
           }
-          expect(overlappingPairs(await boxes(regions))).toEqual([]);
+          const bounds = await relativeKingdomBoxes(flow);
+          expectMasonryOrder(bounds);
+          expect(overlappingPairs(bounds)).toEqual([]);
         }
         await setExtreme(150);
         const largerRows = await rows();
@@ -4954,7 +5116,9 @@ for (const [width, deviceScale] of [
         await reset.click();
         await expect(reset).toHaveText('100%');
         expect(new URL(page.url()).searchParams.has('zoom')).toBe(false);
+        await afterKingdomLayout(page);
         expect(await rows()).toBe(baseRows);
+        expect(await relativeKingdomBoxes(flow)).toEqual(originalLayout);
         expect(await boxes(controls)).toEqual(chrome);
         expect(await order()).toEqual(originalOrder);
         expect(github.calls).toHaveLength(calls);

@@ -70,7 +70,7 @@
 }
 /* Decorative loops are paused CSS animations whose pose follows the shared
    motion clock (kingdom-motion.ts). Hold the first pose until the kingdom has
-   an intersection result. Keep its intrinsic flex size, focusability and
+   an intersection result. Keep its intrinsic size, focusability and
    accessibility tree unchanged. */
 .kingdom-region:not([data-kingdom-visible]) {
   --motion-pose: 0s;

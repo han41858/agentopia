@@ -56,6 +56,7 @@ import {
 } from './detail-dialogs.tsx';
 import type { HeritageSelection } from './detail-dialogs.tsx';
 import { TokenDialog, RepositoryDialog } from './settings-dialogs.tsx';
+import { observeKingdomLayout } from './kingdom-layout.ts';
 import { observeKingdomMotion } from './kingdom-motion.ts';
 import {
   remainingRefreshSeconds,
@@ -140,9 +141,24 @@ function App() {
     );
   }, [worldRegions]);
   const kingdoms = useRef<HTMLDivElement>(null);
+  const kingdomLayout =
+    useRef<ReturnType<typeof observeKingdomLayout>>(undefined);
   useLayoutEffect(() => {
-    if (kingdoms.current) return observeKingdomMotion(kingdoms.current);
-  }, []);
+    if (!map.current || !kingdoms.current) return;
+    const layout = observeKingdomLayout(map.current, kingdoms.current);
+    kingdomLayout.current = layout;
+    const stopMotion = observeKingdomMotion(kingdoms.current);
+    return () => {
+      kingdomLayout.current = undefined;
+      layout.disconnect();
+      stopMotion();
+    };
+  }, [map]);
+  useLayoutEffect(() => {
+    // The zoom hook applies the new scale before this layout effect and
+    // restores the pinch anchor on the next frame.
+    kingdomLayout.current?.update();
+  }, [isSimple, repositories, zoom]);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
   const world = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
