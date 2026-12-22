@@ -73,7 +73,6 @@
   width: calc(100% - 2 * var(--kingdom-wall-inset, 0px));
   height: 100%;
   pointer-events: none;
-  transform-origin: center top;
 }
 .kingdom-wall-masonry {
   fill: var(--courtyard);
