@@ -202,7 +202,7 @@ export function useMapZoom() {
     root.style.setProperty('--map-user-scale', String(zoom / 100));
     const keep = anchor.current;
     anchor.current = undefined;
-    // Restore the point's vertical position after the flex rows reflow.
+    // Restore the point's vertical position after the kingdom layout updates.
     const frame =
       keep &&
       requestAnimationFrame(() => {
