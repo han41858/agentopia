@@ -56,11 +56,14 @@ class ParentCompletionTest(unittest.TestCase):
             call = (workflows / name).read_text(encoding="utf-8")
             self.assertEqual(set(re.findall(r"han41858/ai-dev-workflows@([0-9a-f]+)", call)), {pin}, name)
             self.assertNotIn("schedule", call, name)
-        # No workflow polls: exceptions are reconciled by hand, and an engine sync
-        # that brought a schedule back would fail here.
-        for file in sorted(workflows.glob("*.yml")):
-            self.assertIsNone(re.search(r"^\s*(schedule:|- cron:)", file.read_text(encoding="utf-8"), re.M), file.name)
+        # Neither reconciliation is polled. Schedules with another purpose stay allowed,
+        # as long as they do not start these two workflows in a roundabout way.
         self.assertFalse((workflows / "ai-reconcile-schedule.yml").exists())
+        for file in sorted(workflows.glob("*.yml")):
+            other = file.read_text(encoding="utf-8")
+            if re.search(r"^  schedule:", other, re.M):
+                for target in ["ai-reconcile.yml", "parent-completion.yml"]:
+                    self.assertNotIn(target, other, file.name)
         self.assertIn("  workflow_dispatch:\n", (workflows / "ai-reconcile.yml").read_text(encoding="utf-8"))
 
     def test_relation_change_signal_starts_the_same_scan(self):
