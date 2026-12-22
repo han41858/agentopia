@@ -4805,8 +4805,8 @@ test.describe('월드 모드의 초원 배경', () => {
       );
       expect(sizes).toHaveLength(2);
       for (const [index, [tileWidth, tileHeight]] of [
-        [420, 360],
-        [520, 440],
+        [1260, 1080],
+        [1560, 1320],
       ].entries()) {
         expect(sizes[index][0]).toBeCloseTo(tileWidth * scale, 1);
         expect(sizes[index][1]).toBeCloseTo(tileHeight * scale, 1);
