@@ -2576,8 +2576,13 @@ test.describe('왕국 테마', () => {
   test('간단 모드는 기존 등급별 유산 아이콘을 유지한다', async ({ page }) => {
     await openWorld(page, [alpha], 'simple');
     const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
-    await expect(kingdom.locator('.heritage-slot img')).toHaveCount(3);
+    const icons = kingdom.locator('.heritage-slot img');
+    await expect(icons).toHaveCount(3);
     await expect(kingdom.locator('.heritage-slot svg')).toHaveCount(0);
+    for (const icon of await icons.all()) {
+      await expect(icon).toHaveAttribute('srcset', /^data:image\/svg\+xml,/);
+      await expect(icon).toHaveCSS('transition-duration', '0s');
+    }
   });
 });
 
