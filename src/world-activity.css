@@ -68,13 +68,6 @@
   min-width: 0;
   max-width: min(100%, 720px);
 }
-/* Decorative loops are paused CSS animations whose pose follows the shared
-   motion clock (kingdom-motion.ts). Hold the first pose until the kingdom has
-   an intersection result. Keep its intrinsic size, focusability and
-   accessibility tree unchanged. */
-.kingdom-region:not([data-kingdom-visible]) {
-  --motion-pose: 0s;
-}
 /* Kingdom art follows the land hue: roofs stay lighter than the courtyard,
    and accents stay darker or more saturated than the light stone and
    plaques they sit on. */
