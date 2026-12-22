@@ -633,6 +633,45 @@ function App() {
       setRemaining(remainingRefreshSeconds(progress.until));
   };
 
+  const refreshIcon = useRef<SVGSVGElement>(null);
+  const refreshSpinning =
+    loading && documentVisible && (!narrowHeader || toolsOpen);
+  useLayoutEffect(() => {
+    const icon = refreshIcon.current;
+    if (!icon || !refreshSpinning) return;
+
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let timer: number | undefined;
+    function stop() {
+      window.clearInterval(timer);
+      timer = undefined;
+      icon?.style.removeProperty('--refresh-pose');
+    }
+    function sync() {
+      if (motion.matches) {
+        stop();
+        return;
+      }
+      if (timer !== undefined || !icon) return;
+
+      // Update only this icon, once per pose boundary.
+      let pose = 0;
+      const showPose = () =>
+        icon.style.setProperty('--refresh-pose', `${pose}deg`);
+      showPose();
+      timer = window.setInterval(() => {
+        pose = (pose + 90) % 360;
+        showPose();
+      }, 500);
+    }
+    motion.addEventListener('change', sync);
+    sync();
+    return () => {
+      motion.removeEventListener('change', sync);
+      stop();
+    };
+  }, [narrowHeader, refreshSpinning]);
+
   const refreshButton = (
     <button
       key="refresh"
@@ -641,7 +680,6 @@ function App() {
       aria-description={refreshDescription}
       aria-busy={loading}
       data-status={refreshStatus}
-      data-spinning={loading && documentVisible && (!narrowHeader || toolsOpen)}
       title={
         refreshStatus === 'success' && waitMessage
           ? waitMessage
@@ -653,7 +691,7 @@ function App() {
       onClick={() => refresh.current?.()}
     >
       {refreshFill}
-      <RefreshCw size={16} aria-hidden="true" />
+      <RefreshCw ref={refreshIcon} size={16} aria-hidden="true" />
     </button>
   );
 

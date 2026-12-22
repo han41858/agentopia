@@ -73,7 +73,6 @@
   width: calc(100% - 2 * var(--kingdom-wall-inset, 0px));
   height: 100%;
   pointer-events: none;
-  transform-origin: center top;
 }
 .kingdom-wall-masonry {
   fill: var(--courtyard);
@@ -466,13 +465,8 @@
   color: #ffb6ad;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .refresh-button[data-spinning='true'] > svg {
-    animation: refresh-spin 2s linear infinite;
-  }
-}
-@keyframes refresh-spin {
-  to {
-    transform: rotate(1turn);
+  .refresh-button > svg {
+    rotate: var(--refresh-pose, none);
   }
 }
 .refresh-fill {
