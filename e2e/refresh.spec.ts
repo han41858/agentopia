@@ -289,6 +289,141 @@ for (const mode of ['world', 'simple'] as const) {
   });
 }
 
+for (const width of [360, 1280]) {
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${width}px ${mode}: 부활 점선은 900ms 후 만료되고 복귀해도 재생되지 않는다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const time = new Date('2026-11-22T03:00:00Z');
+      await page.clock.install({ time });
+      await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+      await page.addInitScript(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+      });
+      await openWorld(page, [alpha], mode);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      if (width === 360)
+        await page.getByRole('button', { name: '상단 도구 열기' }).click();
+
+      const original = alphaReport.quests.find(({ number }) => number === 5)!;
+      let state: 'open' | 'closed' = 'closed';
+      let title = original.title;
+      let requests = 0;
+      await page.route('**/api/github?**', (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          params.get('measure') !== 'refresh' ||
+          params.get('refresh') !== '1'
+        )
+          return route.fallback();
+        requests++;
+        return route.fulfill({
+          json: {
+            ...alphaReport,
+            quests: alphaReport.quests.map((quest) =>
+              quest.number === original.number
+                ? {
+                    ...quest,
+                    title,
+                    state,
+                    stage: state === 'open' ? 'idle' : 'complete',
+                  }
+                : quest,
+            ),
+          },
+        });
+      });
+      const marker = page.getByRole('button', { name: /^이슈 #5 · / });
+      const glyph = marker.locator('.monster-glyph');
+      const ring = marker.locator('.monster-revival');
+      const refresh = async () => {
+        const expected = requests + 1;
+        await page.getByRole('button', { name: '새로 고침' }).click();
+        await expect.poll(() => requests).toBe(expected);
+        await settled(page);
+      };
+      const reopen = async () => {
+        state = 'open';
+        await refresh();
+        await expect(marker).toHaveAccessibleName(/이슈 다시 열림/);
+      };
+      const close = async () => {
+        state = 'closed';
+        await refresh();
+        await expect(marker).toHaveCount(0);
+      };
+      const visibility = (value: 'visible' | 'hidden') =>
+        page.evaluate((value) => {
+          Object.defineProperty(document, 'visibilityState', { value });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, value);
+      const staticRing = async () => {
+        await expect(ring).toBeVisible();
+        await expect(ring).toHaveCSS('transform', 'none');
+        await expect(ring).toHaveCSS('opacity', '1');
+        expect(await ring.evaluate((node) => node.getAnimations().length)).toBe(
+          0,
+        );
+      };
+
+      // The snapshot infers reopening from the prior closed report.
+      await expect(marker).toHaveCount(0);
+      await reopen();
+      await expect(marker.locator('.party-pulse')).toBeAttached();
+      await staticRing();
+      await page.clock.runFor(450);
+      title = '갱신된 재오픈 과제';
+      await refresh();
+      await expect(marker).toHaveAttribute('title', `이슈 #5 · ${title}`);
+      await staticRing();
+      await page.clock.runFor(449);
+      await staticRing();
+      await page.clock.runFor(1);
+      await expect(ring).toBeHidden();
+      await refresh();
+      await expect(ring).toBeHidden();
+
+      await close();
+      const outside = await page.addStyleTag({
+        content:
+          '.monster-marker[data-road-issue="5"] { transform: translateY(-200vh); }',
+      });
+      await reopen();
+      await expect(glyph).not.toBeInViewport();
+      await expect(ring).toBeHidden();
+      await outside.evaluate((node) => node.parentNode?.removeChild(node));
+      await expect(glyph).toBeInViewport();
+      await expect(ring).toBeHidden();
+
+      await close();
+      await reopen();
+      await staticRing();
+      await visibility('hidden');
+      await expect(ring).toBeHidden();
+      await visibility('visible');
+      await expect(glyph).toBeInViewport();
+      await expect(ring).toBeHidden();
+
+      await close();
+      await visibility('hidden');
+      await reopen();
+      await expect(ring).toBeHidden();
+      await visibility('visible');
+      await expect(glyph).toBeInViewport();
+      await expect(ring).toBeHidden();
+    });
+  }
+}
+
 for (const { mode, reducedMotion } of [
   { mode: 'world', reducedMotion: 'no-preference' },
   { mode: 'simple', reducedMotion: 'no-preference' },

@@ -390,6 +390,78 @@ test.describe('왕국 기본 표시', () => {
     ).toHaveText(['#2', '#3']);
   });
 
+  for (const [mode, width] of [
+    ['world', 1280],
+    ['simple', 360],
+  ] as const) {
+    test(`${mode} ${width}px: 모션 감소에서도 부활 점선은 배치와 클릭을 바꾸지 않는다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const time = new Date('2026-11-22T03:00:00Z');
+      await page.clock.install({ time });
+      await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+      const quest: Quest = {
+        number: 5,
+        title: '다시 열린 과제',
+        url: `https://github.com/${alpha}/issues/5`,
+        state: 'open',
+        reopened: true,
+        stage: 'idle',
+        issueRecoveryBadge: { kind: 'pending' },
+        adventurers: [{ agent: 'codex', roles: ['develop'] }],
+        pulls: [],
+        runs: [],
+      };
+      await mockGitHub(page);
+      await page.route('**/api/github?**', (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        return params.get('repo') === alpha &&
+          params.get('measure') === 'refresh'
+          ? route.fulfill({ json: { ...emptyReport, quests: [quest] } })
+          : route.fallback();
+      });
+      await seedSettings(page, [alpha], mode);
+      await page.goto('/');
+      await settled(page);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+
+      const marker = page.getByRole('button', { name: /^이슈 #5 · / });
+      const ring = marker.locator('.monster-revival');
+      await expect(marker).toHaveAccessibleName(/이슈 다시 열림/);
+      await expect(ring).toBeVisible();
+      await expect(ring).toHaveCSS('border-top-style', 'dashed');
+      await expect(ring).toHaveCSS('animation-name', 'none');
+      await expect(ring).toHaveCSS('pointer-events', 'none');
+      const geometry = () =>
+        marker.evaluate((node) => {
+          const origin = node.getBoundingClientRect();
+          return [
+            node,
+            ...node.querySelectorAll(
+              '.monster-glyph, .monster-recovery, .adventurer-party',
+            ),
+          ].map((part) => {
+            const { x, y, width, height } = part.getBoundingClientRect();
+            return [x - origin.x, y - origin.y, width, height];
+          });
+        });
+      const withRing = await geometry();
+      expect(withRing).toHaveLength(4);
+      await marker.locator('.monster-glyph').click();
+      const dialog = page.getByRole('dialog', { name: '이슈 #5', exact: true });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: '닫기' }).click();
+      await page.clock.runFor(900);
+      await expect(ring).toBeHidden();
+      expect(await geometry()).toEqual(withRing);
+    });
+  }
+
   for (const mode of ['world', 'simple'] as const) {
     test(`${mode} 모드의 광장 짐은 광장 조작을 가로채지 않는다`, async ({
       page,
