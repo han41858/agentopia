@@ -4930,7 +4930,7 @@ for (const [width, deviceScale] of [
               await root.evaluate((node) =>
                 parseFloat(getComputedStyle(node).backgroundSize),
               ),
-            ).toBeCloseTo(420 * scale, 1);
+            ).toBeCloseTo(1260 * scale, 1);
           } else {
             await expect(root).toHaveCSS('background-image', 'none');
           }
