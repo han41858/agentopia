@@ -18,13 +18,20 @@
   transform-origin: var(--map-preview-origin);
 }
 .kingdoms {
+  position: relative;
   width: 100%;
+  height: var(--kingdoms-height, 0px);
   margin-inline: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: center;
   gap: clamp(12px, 2vw, 24px) clamp(12px, 2vw, 18px);
+}
+.map-viewport > .kingdoms > * {
+  position: absolute;
+  top: var(--kingdom-top, 0px);
+  left: var(--kingdom-left, 0px);
+  width: max-content;
+}
+.kingdoms > .error-boundary-fallback {
+  max-width: 100%;
 }
 .kingdom-area {
   --courtyard: color-mix(in oklch, var(--land) 20%, transparent);

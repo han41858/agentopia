@@ -98,8 +98,11 @@ for (const mode of ['world', 'simple'] as const) {
     await page.addStyleTag({
       content: `
         .map-viewport { height: 160px !important; overflow: auto !important; }
-        .kingdoms { flex-direction: column; flex-wrap: nowrap; }
-        .kingdom-region { min-block-size: 260px; }
+        .kingdoms > .kingdom-region {
+          width: 100%;
+          max-width: 100%;
+          min-block-size: 260px;
+        }
       `,
     });
     const viewport = page.locator('.map-viewport');

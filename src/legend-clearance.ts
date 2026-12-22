@@ -1,3 +1,5 @@
+import { kingdomLayoutChange } from './kingdom-layout.ts';
+
 export function observeLegendClearance(world: HTMLElement) {
   const map = world.querySelector('.map-viewport');
   const kingdoms = map?.querySelector('.kingdoms');
@@ -98,11 +100,14 @@ export function observeLegendClearance(world: HTMLElement) {
   changes.observe(map, {
     attributeFilter: ['data-map-zoom', 'data-pinching'],
   });
+  // Repacking can move targets even when the container's height is unchanged.
+  kingdoms.addEventListener(kingdomLayoutChange, schedule);
   window.addEventListener('resize', schedule);
   update();
   return () => {
     changes.disconnect();
     observer.disconnect();
+    kingdoms.removeEventListener(kingdomLayoutChange, schedule);
     window.removeEventListener('resize', schedule);
     if (frame !== undefined) window.cancelAnimationFrame(frame);
   };
