@@ -67,11 +67,31 @@ export function readWorldConfiguration(
   };
 }
 
+function removeCredentialParams(url: URL) {
+  for (const key of [...url.searchParams.keys()]) {
+    if (
+      ['token', 'access_token', 'pat', 'github_token'].includes(
+        key.toLowerCase(),
+      )
+    ) {
+      url.searchParams.delete(key);
+    }
+  }
+}
+
+function readWorldAddress() {
+  const url = new URL(location.href);
+  removeCredentialParams(url);
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+  return url.searchParams;
+}
+
 export function worldUrl(
   current: URL,
   { slugs, sleeping, mode, zoom = defaultMapZoom }: WorldConfiguration,
 ) {
   const next = new URL(current);
+  removeCredentialParams(next);
   next.searchParams.delete('repo');
   for (const slug of slugs.length ? slugs : ['']) {
     next.searchParams.append(
@@ -87,7 +107,7 @@ export function worldUrl(
 }
 
 export function currentWorld() {
-  return readWorldConfiguration(new URLSearchParams(location.search));
+  return readWorldConfiguration(readWorldAddress());
 }
 
 export function replaceWorld(configuration: WorldConfiguration) {
@@ -98,7 +118,7 @@ export function replaceWorld(configuration: WorldConfiguration) {
 
 export function initializeWorld(): GitHubSettings {
   const token = readToken();
-  const params = new URLSearchParams(location.search);
+  const params = readWorldAddress();
   if (!hasWorldConfiguration(params)) {
     try {
       const legacy = readLegacyWorld(token);

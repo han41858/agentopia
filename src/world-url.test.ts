@@ -46,6 +46,23 @@ test('월드 URL은 기존 경로·해시·다른 매개변수를 유지한다',
   );
 });
 
+test('월드 URL에서 인증 매개변수는 읽지 않고 주소에서 제거한다', () => {
+  const url = new URL(
+    'https://example.test/map?token=example&token=another&ACCESS_TOKEN=example&pat=example&github_token=example&other=1&repo=~org/a&mode=simple&zoom=80#map',
+  );
+  const configuration = readWorldConfiguration(url.searchParams);
+  assert.deepEqual(configuration, {
+    slugs: ['org/a'],
+    sleeping: ['org/a'],
+    mode: 'simple',
+    zoom: 80,
+  });
+  assert.equal(
+    worldUrl(url, configuration).href,
+    'https://example.test/map?other=1&mode=simple&zoom=80&repo=%7Eorg%2Fa#map',
+  );
+});
+
 test('휴면 접두사를 제거한 식별자로 중복을 판정하고 첫 상태를 유지한다', () => {
   const state = readWorldConfiguration(
     new URLSearchParams(
@@ -97,7 +114,7 @@ test('배율을 주소에 기록하되 이전 주소와 호환된다', () => {
   const next = worldUrl(url, configuration);
   assert.equal(
     next.href,
-    'https://example.test/map?repo=%7Eorg%2Fa&mode=simple&zoom=80',
+    'https://example.test/map?mode=simple&zoom=80&repo=%7Eorg%2Fa',
   );
   assert.deepEqual(readWorldConfiguration(next.searchParams), configuration);
   assert.equal(

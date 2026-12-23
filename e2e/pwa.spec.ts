@@ -85,7 +85,19 @@ for (const width of [1280, 390]) {
         ['repo', empty],
         ['repo', `~${alpha}`],
       ]);
-      await openTokenWorld(page, `/?other=1&${repositories}&mode=world#map`);
+      const report = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          url.pathname === '/api/github' &&
+          url.searchParams.get('repo') === empty
+        );
+      });
+      await openTokenWorld(
+        page,
+        `/?token=url-token-placeholder&other=1&${repositories}&mode=world#map`,
+      );
+      expect((await report).headers().authorization).toBe(`Bearer ${token}`);
+      expect(new URL(page.url()).searchParams.has('token')).toBe(false);
       await expect(page.locator('.kingdom-wall')).toHaveCount(2);
       const palace = page.getByRole('button', { name: 'alpha · 잠든 왕국' });
       await expect(palace.locator('svg[data-sprite="palace"]')).toBeVisible();
