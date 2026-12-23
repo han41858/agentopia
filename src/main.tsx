@@ -141,13 +141,15 @@ function App() {
     );
   }, [worldRegions]);
   const kingdoms = useRef<HTMLDivElement>(null);
+  const world = useRef<HTMLElement>(null);
   const kingdomLayout =
     useRef<ReturnType<typeof observeKingdomLayout>>(undefined);
   useLayoutEffect(() => {
-    if (!map.current || !kingdoms.current) return;
+    const app = world.current?.parentElement;
+    if (!map.current || !kingdoms.current || !app) return;
     const layout = observeKingdomLayout(map.current, kingdoms.current);
     kingdomLayout.current = layout;
-    const stopMotion = observeKingdomMotion(kingdoms.current);
+    const stopMotion = observeKingdomMotion(kingdoms.current, app);
     return () => {
       kingdomLayout.current = undefined;
       layout.disconnect();
@@ -160,7 +162,6 @@ function App() {
     kingdomLayout.current?.update();
   }, [isSimple, repositories, zoom]);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
-  const world = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (world.current) return observeLegendClearance(world.current);
   }, [isSimple]);

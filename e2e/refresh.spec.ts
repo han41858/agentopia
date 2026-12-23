@@ -15,6 +15,69 @@ import { expect, test } from './test.ts';
 const summary = (calls: Call[]) =>
   calls.map((call) => `${call.kind} ${call.repo}`).sort();
 
+type PoseWork = { documentReads: number; scopeReads: number; writes: string[] };
+
+function installPoseProbe() {
+  let documentReads = 0;
+  let scopeReads = 0;
+  const writes: string[] = [];
+  const documentAnimations = document.getAnimations;
+  const elementAnimations = Element.prototype.getAnimations;
+  document.getAnimations = function () {
+    documentReads++;
+    return documentAnimations.call(this);
+  };
+  Element.prototype.getAnimations = function (options) {
+    if (options?.subtree) scopeReads++;
+    return elementAnimations.call(this, options);
+  };
+
+  const poseIn = (style: string | null) =>
+    /(?:^|;)\s*--motion-pose:\s*([^;]+)/.exec(style ?? '')?.[1];
+  const recordWrites = (records: MutationRecord[]) => {
+    const next = new Map<Element, string | undefined>();
+    for (const { target, oldValue } of records.reverse()) {
+      if (!(target instanceof Element)) continue;
+      const prior = poseIn(oldValue);
+      const after = next.has(target)
+        ? next.get(target)
+        : poseIn(target.getAttribute('style'));
+      next.set(target, prior);
+      if (prior === after) continue;
+      writes.push(
+        target.matches('.kingdom-region') ? 'kingdom' : target.localName,
+      );
+    }
+  };
+  const observer = new MutationObserver(recordWrites);
+  observer.observe(document, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style'],
+    attributeOldValue: true,
+  });
+  Object.assign(window, {
+    takePoseWork(): PoseWork {
+      recordWrites(observer.takeRecords());
+      const result = { documentReads, scopeReads, writes: writes.splice(0) };
+      documentReads = 0;
+      scopeReads = 0;
+      return result;
+    },
+  });
+}
+
+function takePoseWork(): PoseWork {
+  const read: (() => PoseWork) | undefined = Reflect.get(
+    window,
+    'takePoseWork',
+  );
+  if (!read) throw new Error('자세 계측기가 설치되지 않았습니다.');
+  return read();
+}
+
+const noPoseWork = { documentReads: 0, scopeReads: 0, writes: [] };
+
 for (const mode of ['world', 'simple'] as const) {
   test(`왕국 반복 애니메이션과 관찰 대상의 수명을 관리한다 (${mode})`, async ({
     page,
@@ -284,9 +347,44 @@ for (const mode of ['world', 'simple'] as const) {
     }
 
     await active.locator('.kingdom').click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const glyph = '[data-road-issue="1"] .adventurer-glyph.develop';
+    await dialog.evaluate((node, selector) => {
+      // 왕궁 팝업에는 작업 캐릭터가 없으므로 합성 지도 데이터의 그림을 복제합니다.
+      const source = document.querySelector(selector);
+      if (!source) throw new Error('팝업 자세 확인 대상 없음');
+      node.appendChild(source.cloneNode(true));
+    }, glyph);
+    await expect
+      .poll(
+        () =>
+          dialog.evaluate((node, selector) => {
+            const delay = (root: ParentNode, query: string) => {
+              const target = root.querySelector(query);
+              return target && getComputedStyle(target).animationDelay;
+            };
+            return [
+              delay(node, '.adventurer-avatar'),
+              delay(document, `${selector} .adventurer-avatar`),
+            ];
+          }, glyph),
+        { intervals: [100] },
+      )
+      .toEqual(['-0.5s', '-0.5s']);
+
+    await scroll(true);
+    await motion('paused');
+    const popupPose = () =>
+      dialog
+        .locator('.adventurer-avatar')
+        .evaluate((node) => getComputedStyle(node).animationDelay);
+    const previous = await popupPose();
+    await expect.poll(popupPose, { intervals: [100] }).not.toBe(previous);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await scroll(false);
+    await motion('running');
   });
 }
 
@@ -1205,6 +1303,7 @@ for (const width of [360, 1280]) {
           value: 'visible',
         });
       });
+      await page.addInitScript(installPoseProbe);
 
       const report = structuredClone(alphaReport);
       const review = report.quests.find(({ number }) => number === 3)!;
@@ -1309,17 +1408,25 @@ for (const width of [360, 1280]) {
         expect(await poses(), `${phase}단계 전환`).toEqual(next);
       }
 
+      const measured = await page.evaluate(takePoseWork);
+      expect(measured.documentReads).toBe(0);
+      expect(measured.writes.length).toBeGreaterThanOrEqual(20);
+      expect([...new Set(measured.writes)]).toEqual(['kingdom']);
       await page.clock.runFor(500);
       expect(await poses()).toEqual(work);
+      expect(await page.evaluate(takePoseWork)).toEqual({
+        ...noPoseWork,
+        writes: ['kingdom'],
+      });
       const expectClockStopped = async () => {
-        for (let tick = 0; tick < 2; tick++) {
-          await page.clock.runFor(500);
-          expect(
-            await page.evaluate(() =>
-              document.documentElement.style.getPropertyValue('--motion-pose'),
-            ),
-          ).toBe('-500ms');
-        }
+        await page.evaluate(takePoseWork);
+        await page.clock.runFor(1_000);
+        expect(await page.evaluate(takePoseWork)).toEqual(noPoseWork);
+        expect(
+          await region.evaluate((node) =>
+            getComputedStyle(node).getPropertyValue('--motion-pose'),
+          ),
+        ).toBe('');
       };
       const outside = await page.addStyleTag({
         content: '.kingdom-region { transform: translateY(200vh); }',
@@ -1353,6 +1460,16 @@ for (const width of [360, 1280]) {
       await expect(region).not.toHaveAttribute('data-kingdom-visible', '');
       expect(await poses()).toEqual(rest);
       await expectClockStopped();
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          value: 'visible',
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(region).toHaveAttribute('data-kingdom-visible', '');
+      expect(await poses()).toEqual(work);
+      await page.clock.runFor(500);
+      expect(await poses()).toEqual(rest);
     });
   }
 }
@@ -1367,25 +1484,22 @@ test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면
   await page.addInitScript(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
   });
+  await page.addInitScript(installPoseProbe);
   await openWorld(page, [empty]);
+  const region = page.locator('.kingdom-region');
+  await expect(region).toHaveAttribute('data-kingdom-visible', '');
   const pose = () =>
-    page.evaluate(() =>
-      document.documentElement.style.getPropertyValue('--motion-pose'),
+    region.evaluate((node) =>
+      getComputedStyle(node).getPropertyValue('--motion-pose'),
     );
-  const loops = () =>
-    page.evaluate(
-      () =>
-        document
-          .getAnimations()
-          .filter((item) => item.effect?.getTiming().iterations === Infinity)
-          .length,
-    );
-  expect(await loops()).toBe(0);
-  const idle = await pose();
-  for (let tick = 0; tick < 3; tick++) {
-    await page.clock.runFor(500);
-    expect(await pose()).toBe(idle);
-  }
+  const expectIdle = async () => {
+    expect(await pose()).toBe('');
+    await page.evaluate(takePoseWork);
+    await page.clock.runFor(1_500);
+    expect(await page.evaluate(takePoseWork)).toEqual(noPoseWork);
+    expect(await pose()).toBe('');
+  };
+  await expectIdle();
 
   const report = structuredClone(emptyReport);
   report.quests = [
@@ -1405,17 +1519,25 @@ test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면
       ? route.fulfill({ json: report })
       : route.fallback(),
   );
-  await page.getByRole('button', { name: '새로 고침' }).click();
-  await expect(
-    page.locator('[data-road-issue="3"] .codex .adventurer-avatar'),
-  ).toBeVisible();
-  expect(await loops()).toBeGreaterThan(0);
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  const actor = region.locator(
+    '[data-road-issue="3"] .codex .adventurer-avatar',
+  );
+  await refresh.click();
+  await expect(actor).toBeVisible();
   await expect
     .poll(async () => {
       await page.clock.runFor(500);
       return pose();
     })
     .toBe('-500ms');
+
+  report.quests = [];
+  report.updatedAt = '2026-11-22T03:00:02Z';
+  await refresh.click();
+  await expect(actor).toHaveCount(0);
+  await settled(page);
+  await expectIdle();
 });
 
 test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차오른다', async ({
@@ -2054,6 +2176,7 @@ test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 �
 test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정하지 않는다', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.addInitScript(() => {
     let reads = 0;
     const original = Element.prototype.getBoundingClientRect;
@@ -2112,10 +2235,15 @@ test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정
   report = { ...alphaReport, updatedAt: '2026-12-01T00:00:00Z' };
   expect(await refresh()).toBe(0);
 
-  await page.locator('.kingdom-region').evaluate((region) => {
-    if (!(region instanceof HTMLElement)) throw new Error('왕국 영역 없음');
-    region.style.setProperty('--motion-pose', '-500ms');
-  });
+  const pose = () =>
+    page
+      .locator('.kingdom-region')
+      .evaluate((region) =>
+        getComputedStyle(region).getPropertyValue('--motion-pose'),
+      );
+  await expect.poll(pose).toMatch(/^(0ms|-500ms)$/);
+  const previous = await pose();
+  await expect.poll(pose, { intervals: [100] }).not.toBe(previous);
   expect(await takeReads()).toBe(0);
 
   report = {
