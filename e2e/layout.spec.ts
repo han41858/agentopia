@@ -2513,7 +2513,14 @@ for (const width of [1280, 411, 390, 320]) {
       });
       await testInfo.attach(`heritage-spacing-${slotCount}-${mode}`, {
         body: JSON.stringify(
-          { width, baselineGap, gap, before, after, clearance },
+          {
+            width: page.viewportSize()?.width,
+            baselineGap,
+            gap,
+            before,
+            after,
+            clearance,
+          },
           null,
           2,
         ),
@@ -2655,15 +2662,13 @@ for (const width of [1280, 411, 390, 320]) {
       test(`${mode} 모드에서 유산의 성장 단계와 최대 크기 배치를 확인한다`, async ({
         page,
       }, testInfo) => {
+        const viewportWidth = width === 390 ? 360 : width;
+        if (viewportWidth !== width)
+          await page.setViewportSize({ width: viewportWidth, height: 800 });
+        await page.clock.install();
         const isAlphaHeritage = (url: URL) =>
           url.searchParams.get('repo') === alpha &&
           url.searchParams.has('heritage');
-        const loading = page.waitForResponse((response) =>
-          isAlphaHeritage(new URL(response.url())),
-        );
-        await page.reload();
-        const payload = await (await loading).json();
-        const records = payload.heritage ?? payload;
         const metrics = [
           'mergedPulls',
           'resolvedIssues',
@@ -2671,18 +2676,19 @@ for (const width of [1280, 411, 390, 320]) {
           'reviews',
         ] as const;
         let counts = [13, 235, 101, 45_001];
-        await page.route(isAlphaHeritage, (route) => {
-          const heritage = Object.fromEntries(
-            metrics.map((metric, index) => [
-              metric,
-              {
-                ...(records[metric] ?? records.mergedPulls),
-                count: counts[index],
-              },
-            ]),
-          );
+        let releaseInitial!: () => void;
+        const initial = new Promise<void>((resolve) => {
+          releaseInitial = resolve;
+        });
+        await page.route(isAlphaHeritage, async (route) => {
+          await initial;
           return route.fulfill({
-            json: payload.heritage ? { ...payload, heritage } : heritage,
+            json: Object.fromEntries(
+              metrics.map((metric, index) => [
+                metric,
+                { ...alphaHeritage[metric], count: counts[index] },
+              ]),
+            ),
           });
         });
 
@@ -2693,7 +2699,7 @@ for (const width of [1280, 411, 390, 320]) {
         const area = kingdom.locator('.kingdom-area');
         const arc = kingdom.getByRole('group', { name: 'alpha의 유산' });
         const slots = arc.getByRole('button');
-        const load = async (tiers: number[]) => {
+        try {
           await page.reload();
           const display = page.locator('[data-display-mode]');
           if (
@@ -2703,6 +2709,16 @@ for (const width of [1280, 411, 390, 320]) {
             await switchToSimple(page, touch);
           }
           await expect(display).toHaveAttribute('data-display-mode', mode);
+          await settled(page);
+          await expect(area.locator('.kingdom')).toBeVisible();
+          await expect(area.locator('.heritage-slot')).toHaveCount(0);
+          // 동작 줄이기가 전환 회귀를 가리지 않게 합니다.
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+        } finally {
+          releaseInitial();
+        }
+
+        const expectTiers = async (tiers: number[]) => {
           await expect(slots).toHaveCount(4);
           for (const [index, tier] of tiers.entries()) {
             const slot = slots.nth(index);
@@ -2711,24 +2727,12 @@ for (const width of [1280, 411, 390, 320]) {
           }
         };
         const measure = () =>
-          arc.evaluate(async (node) => {
+          arc.evaluate((node) => {
             const buttons = [...node.querySelectorAll('button')];
-            // 월드 모드의 유산은 인라인 SVG, 간단 모드의 막대는 이미지입니다.
+            // 그림 크기는 이미지 로딩이나 애니메이션 종료를 기다리지 않고 읽습니다.
             const images = [
-              ...node.querySelectorAll<HTMLImageElement | SVGSVGElement>(
-                '.heritage-building > :is(img, svg)',
-              ),
+              ...node.querySelectorAll('.heritage-building > :is(img, svg)'),
             ];
-            await Promise.all(
-              images.map((image) =>
-                image instanceof HTMLImageElement ? image.decode() : undefined,
-              ),
-            );
-            await Promise.all(
-              images.flatMap((image) =>
-                image.getAnimations().map((animation) => animation.finished),
-              ),
-            );
             const origin = node.getBoundingClientRect();
             const scale = Number(
               getComputedStyle(node).getPropertyValue('--map-scale'),
@@ -2740,6 +2744,7 @@ for (const width of [1280, 411, 390, 320]) {
               return {
                 src: image.getAttribute('src'),
                 sprite: image.getAttribute('data-sprite'),
+                transitionDuration: getComputedStyle(image).transitionDuration,
                 scale,
                 width: rect.width / scale,
                 height: rect.height / scale,
@@ -2759,8 +2764,9 @@ for (const width of [1280, 411, 390, 320]) {
             });
           });
 
-        await load([1, 3, 2, 5]);
+        await expectTiers([1, 3, 2, 5]);
         const mixed = await measure();
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         const [small, medium, , large] = mixed;
         expect(medium.height - small.height).toBeGreaterThan(10);
         expect(large.height - medium.height).toBeGreaterThan(10);
@@ -2786,12 +2792,25 @@ for (const width of [1280, 411, 390, 320]) {
         await dialog.getByRole('button', { name: '닫기' }).click();
 
         counts = [20_001, 20_001, 100_001, 45_001];
-        await load([5, 5, 5, 5]);
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        // 같은 건물에 다음 유산 조회 결과를 반영합니다.
+        await page.clock.fastForward(30 * 60_000);
+        await expectTiers([5, 5, 5, 5]);
         const maximum = await measure();
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await expect(area).toHaveCSS('padding-top', '28px');
+        await afterKingdomLayout(page);
         const gaps = await heritageArtGaps(area);
         expect(gaps.aboveScreen).toBeGreaterThanOrEqual(1);
         expect(gaps.below).toBeGreaterThan(0);
+        const roadPaths = kingdom.locator('.branch-road-lines path');
+        await expect(roadPaths.first()).toBeAttached();
+        const roads = await boxes(
+          kingdom.locator('.branch-roads button, .branch-road-lines path'),
+        );
+        for (const art of await boxes(slots.locator('.facility-sprite'))) {
+          expect(roads.some((road) => overlaps(art, road))).toBe(false);
+        }
         await compareHeritageSpacing(area, 4, mode, testInfo);
         const layouts = [
           { buildings: mixed, artSizes: [36, 62, 49, 88] },
@@ -2799,6 +2818,7 @@ for (const width of [1280, 411, 390, 320]) {
         ];
         for (const { buildings, artSizes } of layouts) {
           for (const [index, building] of buildings.entries()) {
+            expect(building.transitionDuration).toBe('0s');
             const artSize = artSizes[index];
             const minHitSize = touchTarget / building.scale;
             expect(building.hitWidth).toBeCloseTo(
@@ -2876,7 +2896,7 @@ for (const width of [1280, 411, 390, 320]) {
         }
         await testInfo.attach(`heritage-growth-${mode}`, {
           body: JSON.stringify(
-            { viewportWidth: width, mixed, mixedGaps, maximum, gaps },
+            { viewportWidth, mixed, mixedGaps, maximum, gaps },
             null,
             2,
           ),

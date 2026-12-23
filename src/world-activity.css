@@ -362,11 +362,6 @@
   flex-direction: column;
   max-width: 100%;
 }
-.heritage-building .facility-sprite {
-  transition:
-    width 250ms ease,
-    height 250ms ease;
-}
 .heritage-arc:not(.heritage-arc--simple) .facility-sprite {
   width: var(--heritage-art-size);
   height: auto;
