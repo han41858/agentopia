@@ -130,7 +130,7 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 저장소 쓰기 권한이 있는 사용자가 열린 이슈에 `ai:develop` 라벨을 붙이면 Codex가 개발하고 Claude가 리뷰합니다. `ai:develop:claude`를 단독으로 붙이면 Claude가 개발하고 Codex가 리뷰합니다. 둘 다 있으면 Codex가 개발합니다. 이슈별 작업 브랜치 `ai/issue-<번호>`에서 `main` 대상 초안 PR을 준비합니다.
 
 - [프로젝트 설정](../.github/ai-development.json)은 편집 범위를 `src/`, `server/`, `docs/`의 Markdown·TypeScript·CSS와 `README.md`로 제한합니다. `api/`와 바로 아래 `e2e/*.spec.ts`는 이미 있는 파일의 내용만 수정합니다.
-- 공통 엔진은 모델 요청 한 건의 JSON 본문을 900,000바이트로, 응답 한 건의 출력을 24,000토큰으로 제한합니다. 요청당 제한 시간은 600초입니다. 각각 `input_limit`, `output_limit`으로 중단되면 해당 요청의 크기와 작업 범위를 확인합니다.
+- 공통 엔진은 모델 요청 한 건의 JSON 본문을 900,000바이트로, 응답 한 건의 출력을 32,000토큰으로 제한합니다. 요청당 제한 시간은 900초입니다. 각각 `input_limit`, `output_limit`으로 중단되면 해당 요청의 크기와 작업 범위를 확인합니다.
 - 게시 전 고정 GHCR 이미지에서 포맷·Node 테스트·빌드·UI 테스트를 실행합니다. 공통 엔진이 같은 HEAD의 독립 리뷰, PR CI의 **테스트 및 빌드**와 **UI 테스트**, 최신 기준을 대조한 뒤 머지하고 이슈를 완료로 닫습니다. `preview`와 `ai:manual-merge`가 요청된 작업은 공통 엔진의 확인 절차를 따릅니다.
 - `ai-development` 환경의 허용 브랜치는 `main`으로 제한합니다. 환경 시크릿에 `AI_STATE_KEY`, `AI_GITHUB_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`를, 환경 변수에 `AI_CODEX_MODEL`, `AI_CLAUDE_MODEL`을 설정합니다. 게시 PAT에는 Agentopia의 Contents와 Pull requests 쓰기 권한이 필요합니다.
 
