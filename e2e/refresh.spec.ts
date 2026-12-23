@@ -1389,9 +1389,9 @@ test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차�
   expect(new Set(values).size).toBeLessThanOrEqual(4);
 });
 
-for (const width of [1280, 320, 390, 411]) {
+for (const width of [1280, 320, 360, 390, 411]) {
   for (const mode of ['world', 'simple'] as const) {
-    test(`${width}px ${mode}: 노출된 조회 화살표만 회전하고 완료 후 진행률을 재개한다`, async ({
+    test(`${width}px ${mode}: 노출된 조회 화살표만 네 자세를 순환하고 완료 후 진행률을 재개한다`, async ({
       page,
     }) => {
       const mobile = width !== 1280;
@@ -1452,6 +1452,21 @@ for (const width of [1280, 320, 390, 411]) {
           Object.defineProperty(document, 'visibilityState', { value });
           document.dispatchEvent(new Event('visibilitychange'));
         }, value);
+      const poses = ['0deg', '90deg', '180deg', '270deg'];
+      const rotation = () =>
+        icon.evaluate((node) => getComputedStyle(node).rotate);
+      const expectSpinning = async () => {
+        await expect(icon).toHaveCSS('rotate', poses[0]);
+        expect(await icon.evaluate((node) => node.getAnimations().length)).toBe(
+          0,
+        );
+      };
+      const expectStopped = async () => {
+        await expect(icon).toHaveCSS('--refresh-pose', '');
+        await page.clock.runFor(500);
+        await expect(icon).toHaveCSS('rotate', 'none');
+        await expect(icon).toHaveCSS('--refresh-pose', '');
+      };
       const checkLoading = async (round: number, forced: boolean) => {
         await expect.poll(() => github.count('report', empty)).toBe(round);
         const requests = github.calls.filter(
@@ -1467,35 +1482,44 @@ for (const width of [1280, 320, 390, 411]) {
         await expect(refresh).toHaveAccessibleDescription(/조회하고 있습니다/);
         await expect(refresh).toHaveCSS('background-color', 'rgb(21, 33, 47)');
         await expect(icon).toHaveCSS('color', 'rgb(188, 226, 255)');
-        await expect(icon).toHaveCSS('animation-duration', '2s');
-        await expect(icon).toHaveCSS('animation-timing-function', 'linear');
-        await expect.poll(runningLoops).toEqual(['refresh-spin']);
+        await expectSpinning();
         if (round === 1) {
+          for (let phase = 0; phase < poses.length; phase++) {
+            await page.clock.runFor(250);
+            expect(await rotation()).toBe(poses[phase]);
+            await page.clock.runFor(249);
+            expect(await rotation()).toBe(poses[phase]);
+            await page.clock.runFor(1);
+            expect(await rotation()).toBe(poses[(phase + 1) % poses.length]);
+          }
           await page.emulateMedia({ reducedMotion: 'reduce' });
-          await expect(icon).toHaveCSS('animation-name', 'none');
+          await expectStopped();
           await expect(icon).toHaveCSS('color', 'rgb(188, 226, 255)');
-          await expect.poll(runningLoops).toEqual([]);
           await page.emulateMedia({ reducedMotion: 'no-preference' });
-          await expect.poll(runningLoops).toEqual(['refresh-spin']);
+          await expectSpinning();
+          await page.clock.runFor(500);
+          expect(await rotation()).toBe(poses[1]);
           await visibility('hidden');
-          await expect.poll(runningLoops).toEqual([]);
+          await expectStopped();
           await visibility('visible');
-          await expect.poll(runningLoops).toEqual(['refresh-spin']);
+          await expectSpinning();
         }
         await setTools(false);
         if (mobile) {
           await expect(refresh).toBeHidden();
-          await expect.poll(runningLoops).toEqual([]);
+          await expectStopped();
           const chevron = bookmark.locator('svg');
           await expect(chevron).toHaveCSS('color', 'rgb(156, 163, 175)');
           await expect(chevron).toHaveCSS('animation-name', 'none');
           await setTools(true);
-          await expect.poll(runningLoops).toEqual(['refresh-spin']);
+          await expectSpinning();
+          await page.clock.runFor(500);
+          expect(await rotation()).toBe(poses[1]);
           await setTools(false);
         }
         await page.clock.runFor(1_000);
         await expect(refresh).toHaveAttribute('aria-busy', 'true');
-        await expect.poll(runningLoops).toEqual(mobile ? [] : ['refresh-spin']);
+        expect(await rotation()).toBe(mobile ? 'none' : poses[2]);
       };
       const completeRound = async () => {
         release();
@@ -1523,6 +1547,7 @@ for (const width of [1280, 320, 390, 411]) {
         expect(await scale()).toBe(0);
         await page.clock.fastForward(1);
         expect(await scale()).toBeCloseTo(0.1, 6);
+        expect(await rotation()).toBe('none');
         expect(await runningLoops()).toEqual([]);
         return duration - step;
       };
@@ -1530,6 +1555,10 @@ for (const width of [1280, 320, 390, 411]) {
       try {
         holdRound();
         await page.goto('/');
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
         await checkLoading(1, false);
         const untilAuto = await completeRound();
 
