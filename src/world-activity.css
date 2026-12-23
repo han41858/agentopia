@@ -47,13 +47,7 @@
   inset: 1px;
   border: 1px dashed currentColor;
   border-radius: 40%;
-  animation: revive-monster 900ms ease-out;
-}
-@keyframes revive-monster {
-  from {
-    transform: scale(0.65);
-    opacity: 0.35;
-  }
+  pointer-events: none;
 }
 .kingdom-region {
   position: relative;
@@ -67,13 +61,6 @@
   /* Size the map item from its contents without imposing a fixed floor. */
   min-width: 0;
   max-width: min(100%, 720px);
-}
-/* Decorative loops are paused CSS animations whose pose follows the shared
-   motion clock (kingdom-motion.ts). Hold the first pose until the kingdom has
-   an intersection result. Keep its intrinsic size, focusability and
-   accessibility tree unchanged. */
-.kingdom-region:not([data-kingdom-visible]) {
-  --motion-pose: 0s;
 }
 /* Kingdom art follows the land hue: roofs stay lighter than the courtyard,
    and accents stay darker or more saturated than the light stone and

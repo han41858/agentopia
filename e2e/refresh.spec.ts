@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import type { Report } from '../server/model.ts';
 import {
   added,
@@ -13,6 +14,69 @@ import { expect, test } from './test.ts';
 
 const summary = (calls: Call[]) =>
   calls.map((call) => `${call.kind} ${call.repo}`).sort();
+
+type PoseWork = { documentReads: number; scopeReads: number; writes: string[] };
+
+function installPoseProbe() {
+  let documentReads = 0;
+  let scopeReads = 0;
+  const writes: string[] = [];
+  const documentAnimations = document.getAnimations;
+  const elementAnimations = Element.prototype.getAnimations;
+  document.getAnimations = function () {
+    documentReads++;
+    return documentAnimations.call(this);
+  };
+  Element.prototype.getAnimations = function (options) {
+    if (options?.subtree) scopeReads++;
+    return elementAnimations.call(this, options);
+  };
+
+  const poseIn = (style: string | null) =>
+    /(?:^|;)\s*--motion-pose:\s*([^;]+)/.exec(style ?? '')?.[1];
+  const recordWrites = (records: MutationRecord[]) => {
+    const next = new Map<Element, string | undefined>();
+    for (const { target, oldValue } of records.reverse()) {
+      if (!(target instanceof Element)) continue;
+      const prior = poseIn(oldValue);
+      const after = next.has(target)
+        ? next.get(target)
+        : poseIn(target.getAttribute('style'));
+      next.set(target, prior);
+      if (prior === after) continue;
+      writes.push(
+        target.matches('.kingdom-region') ? 'kingdom' : target.localName,
+      );
+    }
+  };
+  const observer = new MutationObserver(recordWrites);
+  observer.observe(document, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style'],
+    attributeOldValue: true,
+  });
+  Object.assign(window, {
+    takePoseWork(): PoseWork {
+      recordWrites(observer.takeRecords());
+      const result = { documentReads, scopeReads, writes: writes.splice(0) };
+      documentReads = 0;
+      scopeReads = 0;
+      return result;
+    },
+  });
+}
+
+function takePoseWork(): PoseWork {
+  const read: (() => PoseWork) | undefined = Reflect.get(
+    window,
+    'takePoseWork',
+  );
+  if (!read) throw new Error('자세 계측기가 설치되지 않았습니다.');
+  return read();
+}
+
+const noPoseWork = { documentReads: 0, scopeReads: 0, writes: [] };
 
 for (const mode of ['world', 'simple'] as const) {
   test(`왕국 반복 애니메이션과 관찰 대상의 수명을 관리한다 (${mode})`, async ({
@@ -283,23 +347,199 @@ for (const mode of ['world', 'simple'] as const) {
     }
 
     await active.locator('.kingdom').click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const glyph = '[data-road-issue="1"] .adventurer-glyph.develop';
+    await dialog.evaluate((node, selector) => {
+      // 왕궁 팝업에는 작업 캐릭터가 없으므로 합성 지도 데이터의 그림을 복제합니다.
+      const source = document.querySelector(selector);
+      if (!source) throw new Error('팝업 자세 확인 대상 없음');
+      node.appendChild(source.cloneNode(true));
+    }, glyph);
+    await expect
+      .poll(
+        () =>
+          dialog.evaluate((node, selector) => {
+            const delay = (root: ParentNode, query: string) => {
+              const target = root.querySelector(query);
+              return target && getComputedStyle(target).animationDelay;
+            };
+            return [
+              delay(node, '.adventurer-avatar'),
+              delay(document, `${selector} .adventurer-avatar`),
+            ];
+          }, glyph),
+        { intervals: [100] },
+      )
+      .toEqual(['-0.5s', '-0.5s']);
+
+    await scroll(true);
+    await motion('paused');
+    const popupPose = () =>
+      dialog
+        .locator('.adventurer-avatar')
+        .evaluate((node) => getComputedStyle(node).animationDelay);
+    const previous = await popupPose();
+    await expect.poll(popupPose, { intervals: [100] }).not.toBe(previous);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await scroll(false);
+    await motion('running');
   });
 }
 
-for (const { mode, reducedMotion } of [
-  { mode: 'world', reducedMotion: 'no-preference' },
-  { mode: 'simple', reducedMotion: 'no-preference' },
-  { mode: 'world', reducedMotion: 'reduce' },
-  { mode: 'simple', reducedMotion: 'reduce' },
+for (const width of [360, 1280]) {
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${width}px ${mode}: 부활 점선은 900ms 후 만료되고 복귀해도 재생되지 않는다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const time = new Date('2026-11-22T03:00:00Z');
+      await page.clock.install({ time });
+      await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+      await page.addInitScript(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+      });
+      await openWorld(page, [alpha], mode);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      if (width === 360)
+        await page.getByRole('button', { name: '상단 도구 열기' }).click();
+
+      const original = alphaReport.quests.find(({ number }) => number === 5)!;
+      let state: 'open' | 'closed' = 'closed';
+      let title = original.title;
+      let requests = 0;
+      await page.route('**/api/github?**', (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          params.get('measure') !== 'refresh' ||
+          params.get('refresh') !== '1'
+        )
+          return route.fallback();
+        requests++;
+        return route.fulfill({
+          json: {
+            ...alphaReport,
+            quests: alphaReport.quests.map((quest) =>
+              quest.number === original.number
+                ? {
+                    ...quest,
+                    title,
+                    state,
+                    stage: state === 'open' ? 'idle' : 'complete',
+                  }
+                : quest,
+            ),
+          },
+        });
+      });
+      const marker = page.getByRole('button', { name: /^이슈 #5 · / });
+      const glyph = marker.locator('.monster-glyph');
+      const ring = marker.locator('.monster-revival');
+      const refresh = async () => {
+        const expected = requests + 1;
+        await page.getByRole('button', { name: '새로 고침' }).click();
+        await expect.poll(() => requests).toBe(expected);
+        await settled(page);
+      };
+      const reopen = async () => {
+        state = 'open';
+        await refresh();
+        await expect(marker).toHaveAccessibleName(/이슈 다시 열림/);
+      };
+      const close = async () => {
+        state = 'closed';
+        await refresh();
+        await expect(marker).toHaveCount(0);
+      };
+      const visibility = (value: 'visible' | 'hidden') =>
+        page.evaluate((value) => {
+          Object.defineProperty(document, 'visibilityState', { value });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, value);
+      const staticRing = async () => {
+        await expect(ring).toBeVisible();
+        await expect(ring).toHaveCSS('transform', 'none');
+        await expect(ring).toHaveCSS('opacity', '1');
+        expect(await ring.evaluate((node) => node.getAnimations().length)).toBe(
+          0,
+        );
+      };
+
+      // The snapshot infers reopening from the prior closed report.
+      await expect(marker).toHaveCount(0);
+      await reopen();
+      await expect(marker.locator('.party-pulse')).toBeAttached();
+      await staticRing();
+      await page.clock.runFor(450);
+      title = '갱신된 재오픈 과제';
+      await refresh();
+      await expect(marker).toHaveAttribute('title', `이슈 #5 · ${title}`);
+      await staticRing();
+      await page.clock.runFor(449);
+      await staticRing();
+      await page.clock.runFor(1);
+      await expect(ring).toBeHidden();
+      await refresh();
+      await expect(ring).toBeHidden();
+
+      await close();
+      const outside = await page.addStyleTag({
+        content:
+          '.monster-marker[data-road-issue="5"] { transform: translateY(-200vh); }',
+      });
+      await reopen();
+      await expect(glyph).not.toBeInViewport();
+      await expect(ring).toBeHidden();
+      await outside.evaluate((node) => node.parentNode?.removeChild(node));
+      await expect(glyph).toBeInViewport();
+      await expect(ring).toBeHidden();
+
+      await close();
+      await reopen();
+      await staticRing();
+      await visibility('hidden');
+      await expect(ring).toBeHidden();
+      await visibility('visible');
+      await expect(glyph).toBeInViewport();
+      await expect(ring).toBeHidden();
+
+      await close();
+      await visibility('hidden');
+      await reopen();
+      await expect(ring).toBeHidden();
+      await visibility('visible');
+      await expect(glyph).toBeInViewport();
+      await expect(ring).toBeHidden();
+    });
+  }
+}
+
+for (const { mode, reducedMotion, width } of [
+  { mode: 'world', reducedMotion: 'no-preference', width: 1280 },
+  { mode: 'world', reducedMotion: 'no-preference', width: 360 },
+  { mode: 'simple', reducedMotion: 'no-preference', width: 1280 },
+  { mode: 'simple', reducedMotion: 'no-preference', width: 360 },
+  { mode: 'world', reducedMotion: 'reduce', width: 1280 },
+  { mode: 'simple', reducedMotion: 'reduce', width: 1280 },
 ] as const) {
-  test(`PR·이슈 변경 강조의 표시와 만료를 유지한다 (${mode}, ${reducedMotion})`, async ({
+  test(`PR·이슈 변경 강조의 표시와 만료를 유지한다 (${mode}, ${reducedMotion}, ${width}px)`, async ({
     page,
   }) => {
+    await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ reducedMotion });
     await openWorld(page, [alpha], mode);
+    // Narrow screens collapse the header tools.
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    if (await tools.isVisible()) await tools.click();
     const refresh = page.getByRole('button', { name: '새로 고침' });
     const switchMode = page.getByRole('button', { name: '간단 모드' });
     const responsePromise = page.waitForResponse((response) => {
@@ -364,36 +604,33 @@ for (const { mode, reducedMotion } of [
       )
       .toBe(true);
 
-    // Freeze the CSS timelines on render so overlap and expiry can be checked
-    // without racing the decorative flash or the visibility window.
+    // Freeze the highlight timers on render so overlap, flash phases and
+    // expiry can be checked without racing them.
     const paused = page.evaluate((selector) => {
       return new Promise<number>((resolve) => {
         const observer = new MutationObserver(() => {
           const nodes = [...document.querySelectorAll(selector)];
-          const animations = nodes.flatMap((node) =>
-            node
-              .getAnimations({ subtree: true })
-              .filter(
-                (animation): animation is CSSAnimation =>
-                  animation instanceof CSSAnimation &&
-                  animation.playState !== 'finished',
-              ),
-          );
-          const timers = animations.filter(
-            (animation) => animation.animationName === 'party-highlight-window',
-          );
-          if (!timers.length) return;
+          if (!nodes.length) return;
           observer.disconnect();
-          for (const timer of timers) {
-            timer.pause();
-            timer.currentTime = 700;
+          for (const node of nodes) {
+            const timers = node.getAnimations({ subtree: true });
+            // Each timer only waits out its delay: an interpolated or
+            // per-frame animation would have a duration.
+            if (
+              timers.length !== 5 ||
+              timers.some(
+                (timer) =>
+                  !(timer instanceof CSSAnimation) ||
+                  timer.effect?.getComputedTiming().duration !== 0,
+              )
+            )
+              throw new Error('강조 타이머가 길이 없는 다섯 단계가 아닙니다.');
+            for (const timer of timers) {
+              timer.pause();
+              timer.currentTime = 100;
+            }
           }
-          for (const animation of animations) {
-            if (animation.animationName !== 'party-pulse') continue;
-            animation.pause();
-            animation.currentTime = 262.5;
-          }
-          resolve(timers.length);
+          resolve(nodes.length);
         });
         observer.observe(document.querySelector('.map-viewport')!, {
           childList: true,
@@ -414,21 +651,62 @@ for (const { mode, reducedMotion } of [
     const seek = async (time: number) => {
       for (const pulse of changedPulses) {
         await pulse.evaluate((node, time) => {
-          const timer = node
-            .getAnimations()
-            .find(
-              (animation) =>
-                animation instanceof CSSAnimation &&
-                animation.animationName === 'party-highlight-window',
-            );
-          if (timer?.playState !== 'paused') {
+          const timers = node.getAnimations();
+          if (
+            timers.length !== 5 ||
+            timers.some((timer) => timer.playState !== 'paused')
+          ) {
             throw new Error(
               '모드 전환 또는 동일 갱신이 강조 타이머를 바꿨습니다.',
             );
           }
-          timer.currentTime = time;
+          for (const timer of timers) timer.currentTime = time;
         }, time);
       }
+    };
+
+    // The flash box exists only in world mode with motion allowed; its
+    // opacity is null when the pseudo-element is not generated.
+    const flashBox = (pulse: Locator) =>
+      pulse.evaluate((node) => {
+        const style = getComputedStyle(node, '::before');
+        return style.content === 'none' ? null : style.opacity;
+      });
+    const expectFlashPhases = async () => {
+      // Two 375ms flashes, each followed by a 375ms gap, switch only at the
+      // boundaries: no intermediate opacity exists on either side.
+      for (const [time, opacity] of [
+        [0, '1'],
+        [374, '1'],
+        [375, '0'],
+        [749, '0'],
+        [750, '1'],
+        [1124, '1'],
+        [1125, '0'],
+        [1499, '0'],
+      ] as const) {
+        await seek(time);
+        for (const pulse of changedPulses) {
+          expect(await flashBox(pulse)).toBe(opacity);
+          await expect(pulse).toHaveCSS('opacity', '1');
+        }
+      }
+      await seek(100);
+
+      // Hidden documents and off-screen kingdoms lose the visibility mark,
+      // which removes the flash box while the timer keeps its position.
+      const region = page.locator('.kingdom-region').first();
+      await expect(region).toHaveAttribute('data-kingdom-visible', '');
+      await region.evaluate((node) =>
+        node.removeAttribute('data-kingdom-visible'),
+      );
+      for (const pulse of changedPulses) {
+        expect(await flashBox(pulse)).toBeNull();
+      }
+      await region.evaluate((node) =>
+        node.setAttribute('data-kingdom-visible', ''),
+      );
+      await seek(100);
     };
 
     const expectInteraction = async () => {
@@ -440,7 +718,9 @@ for (const { mode, reducedMotion } of [
         await expect(marker).toHaveAttribute('data-highlight', state);
         await expect(marker).toHaveCSS('outline-style', style);
         await expect(marker).toHaveCSS('outline-color', 'rgb(250, 233, 167)');
-        await expect(marker).toHaveCSS('outline-offset', '1px');
+        // Pixel sizes follow the map scale on narrow screens.
+        if (width === 1280)
+          await expect(marker).toHaveCSS('outline-offset', '1px');
       }
       await expect(failed).not.toHaveClass(/\bblocked\b/);
       await expect(failed.locator('.monster-recovery')).toHaveCount(0);
@@ -459,7 +739,7 @@ for (const { mode, reducedMotion } of [
       for (const pulse of changedPulses) {
         await expect(pulse).toHaveCSS('opacity', '1');
         await expect(pulse).toHaveCSS('pointer-events', 'none');
-        await expect(pulse).toHaveCSS('top', '3px');
+        if (width === 1280) await expect(pulse).toHaveCSS('top', '3px');
         if (displayMode === 'simple' || reducedMotion === 'reduce') {
           await expect(pulse).toHaveCSS('border-top-style', 'dotted');
           await expect(pulse).toHaveCSS(
@@ -471,16 +751,21 @@ for (const { mode, reducedMotion } of [
           const flash = await pulse.evaluate((node) => {
             const style = getComputedStyle(node, '::before');
             return {
-              opacity: Number(style.opacity),
+              opacity: style.opacity,
               visibility: style.visibility,
               background: style.backgroundColor,
             };
           });
-          expect(flash.opacity).toBeGreaterThan(0.9);
+          expect(flash.opacity).toBe('1');
           expect(flash.visibility).toBe('visible');
           expect(flash.background).not.toBe('rgba(0, 0, 0, 0)');
         }
+        if (displayMode === 'simple' || reducedMotion === 'reduce') {
+          expect(await flashBox(pulse)).toBeNull();
+        }
       }
+      if (displayMode === 'world' && reducedMotion === 'no-preference')
+        await expectFlashPhases();
     };
 
     await expectOverlap(mode);
@@ -1018,6 +1303,7 @@ for (const width of [360, 1280]) {
           value: 'visible',
         });
       });
+      await page.addInitScript(installPoseProbe);
 
       const report = structuredClone(alphaReport);
       const review = report.quests.find(({ number }) => number === 3)!;
@@ -1122,17 +1408,25 @@ for (const width of [360, 1280]) {
         expect(await poses(), `${phase}단계 전환`).toEqual(next);
       }
 
+      const measured = await page.evaluate(takePoseWork);
+      expect(measured.documentReads).toBe(0);
+      expect(measured.writes.length).toBeGreaterThanOrEqual(20);
+      expect([...new Set(measured.writes)]).toEqual(['kingdom']);
       await page.clock.runFor(500);
       expect(await poses()).toEqual(work);
+      expect(await page.evaluate(takePoseWork)).toEqual({
+        ...noPoseWork,
+        writes: ['kingdom'],
+      });
       const expectClockStopped = async () => {
-        for (let tick = 0; tick < 2; tick++) {
-          await page.clock.runFor(500);
-          expect(
-            await page.evaluate(() =>
-              document.documentElement.style.getPropertyValue('--motion-pose'),
-            ),
-          ).toBe('-500ms');
-        }
+        await page.evaluate(takePoseWork);
+        await page.clock.runFor(1_000);
+        expect(await page.evaluate(takePoseWork)).toEqual(noPoseWork);
+        expect(
+          await region.evaluate((node) =>
+            getComputedStyle(node).getPropertyValue('--motion-pose'),
+          ),
+        ).toBe('');
       };
       const outside = await page.addStyleTag({
         content: '.kingdom-region { transform: translateY(200vh); }',
@@ -1166,6 +1460,16 @@ for (const width of [360, 1280]) {
       await expect(region).not.toHaveAttribute('data-kingdom-visible', '');
       expect(await poses()).toEqual(rest);
       await expectClockStopped();
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          value: 'visible',
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(region).toHaveAttribute('data-kingdom-visible', '');
+      expect(await poses()).toEqual(work);
+      await page.clock.runFor(500);
+      expect(await poses()).toEqual(rest);
     });
   }
 }
@@ -1180,25 +1484,22 @@ test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면
   await page.addInitScript(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
   });
+  await page.addInitScript(installPoseProbe);
   await openWorld(page, [empty]);
+  const region = page.locator('.kingdom-region');
+  await expect(region).toHaveAttribute('data-kingdom-visible', '');
   const pose = () =>
-    page.evaluate(() =>
-      document.documentElement.style.getPropertyValue('--motion-pose'),
+    region.evaluate((node) =>
+      getComputedStyle(node).getPropertyValue('--motion-pose'),
     );
-  const loops = () =>
-    page.evaluate(
-      () =>
-        document
-          .getAnimations()
-          .filter((item) => item.effect?.getTiming().iterations === Infinity)
-          .length,
-    );
-  expect(await loops()).toBe(0);
-  const idle = await pose();
-  for (let tick = 0; tick < 3; tick++) {
-    await page.clock.runFor(500);
-    expect(await pose()).toBe(idle);
-  }
+  const expectIdle = async () => {
+    expect(await pose()).toBe('');
+    await page.evaluate(takePoseWork);
+    await page.clock.runFor(1_500);
+    expect(await page.evaluate(takePoseWork)).toEqual(noPoseWork);
+    expect(await pose()).toBe('');
+  };
+  await expectIdle();
 
   const report = structuredClone(emptyReport);
   report.quests = [
@@ -1218,17 +1519,25 @@ test('반복 동작이 없으면 자세 시계가 쉬고 새 동작이 생기면
       ? route.fulfill({ json: report })
       : route.fallback(),
   );
-  await page.getByRole('button', { name: '새로 고침' }).click();
-  await expect(
-    page.locator('[data-road-issue="3"] .codex .adventurer-avatar'),
-  ).toBeVisible();
-  expect(await loops()).toBeGreaterThan(0);
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  const actor = region.locator(
+    '[data-road-issue="3"] .codex .adventurer-avatar',
+  );
+  await refresh.click();
+  await expect(actor).toBeVisible();
   await expect
     .poll(async () => {
       await page.clock.runFor(500);
       return pose();
     })
     .toBe('-500ms');
+
+  report.quests = [];
+  report.updatedAt = '2026-11-22T03:00:02Z';
+  await refresh.click();
+  await expect(actor).toHaveCount(0);
+  await settled(page);
+  await expectIdle();
 });
 
 test('새로 고침 진행 표시는 매 프레임이 아니라 10단계로 차오른다', async ({
@@ -1876,6 +2185,7 @@ test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 �
 test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정하지 않는다', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.addInitScript(() => {
     let reads = 0;
     const original = Element.prototype.getBoundingClientRect;
@@ -1934,10 +2244,15 @@ test('확인 시각과 장식 동작만 바뀌면 왕국 배치를 다시 측정
   report = { ...alphaReport, updatedAt: '2026-12-01T00:00:00Z' };
   expect(await refresh()).toBe(0);
 
-  await page.locator('.kingdom-region').evaluate((region) => {
-    if (!(region instanceof HTMLElement)) throw new Error('왕국 영역 없음');
-    region.style.setProperty('--motion-pose', '-500ms');
-  });
+  const pose = () =>
+    page
+      .locator('.kingdom-region')
+      .evaluate((region) =>
+        getComputedStyle(region).getPropertyValue('--motion-pose'),
+      );
+  await expect.poll(pose).toMatch(/^(0ms|-500ms)$/);
+  const previous = await pose();
+  await expect.poll(pose, { intervals: [100] }).not.toBe(previous);
   expect(await takeReads()).toBe(0);
 
   report = {
