@@ -10,12 +10,10 @@ export function KingdomWall() {
     const wall = ref.current;
     const area = wall?.parentElement;
     if (!wall || !area) return;
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     const viewport = area.closest('.map-viewport');
     let previous:
       | { width: number; height: number; archDepth: number; scale: string }
       | undefined;
-    let motion: Animation | undefined;
 
     function measure() {
       if (!wall || !area) return;
@@ -26,14 +24,13 @@ export function KingdomWall() {
       const archDepth =
         Number.parseFloat(style.getPropertyValue('--kingdom-arch-depth')) ||
         104;
-      const scaleChanged = previous?.scale !== scale;
       if (
         !width ||
         !height ||
         (previous?.width === width &&
           previous.height === height &&
           previous.archDepth === archDepth &&
-          !scaleChanged)
+          previous.scale === scale)
       )
         return;
       const insideWidth = Math.max(1, width - 16);
@@ -52,24 +49,6 @@ export function KingdomWall() {
           `V${bottom} H8 Z`,
         ].join(' '),
       );
-      motion?.cancel();
-      if (
-        previous &&
-        !scaleChanged &&
-        !reducedMotion.matches &&
-        !wall.closest('[data-display-mode="simple"]') &&
-        typeof wall.animate === 'function'
-      ) {
-        motion = wall.animate(
-          [
-            {
-              transform: `scale(${previous.width / width}, ${previous.height / height})`,
-            },
-            { transform: 'scale(1)' },
-          ],
-          { duration: 240, easing: 'cubic-bezier(.2,.75,.28,1)' },
-        );
-      }
       previous = { width, height, archDepth, scale };
     }
 
@@ -79,15 +58,9 @@ export function KingdomWall() {
     const zoom = new MutationObserver(measure);
     if (viewport)
       zoom.observe(viewport, { attributeFilter: ['data-map-zoom'] });
-    const stopMotion = () => {
-      if (reducedMotion.matches) motion?.cancel();
-    };
-    reducedMotion.addEventListener('change', stopMotion);
     return () => {
-      motion?.cancel();
       observer.disconnect();
       zoom.disconnect();
-      reducedMotion.removeEventListener('change', stopMotion);
     };
   }, []);
 
