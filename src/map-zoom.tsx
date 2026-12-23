@@ -282,7 +282,6 @@ export function MapZoomSelect({ zoom, commitZoom }: Controls) {
     : [...choices, zoom].sort((a, b) => a - b);
   return (
     <label className="map-zoom-select">
-      지도 배율
       <select
         aria-label="지도 배율 선택"
         value={zoom}

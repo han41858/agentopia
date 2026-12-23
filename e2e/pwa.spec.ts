@@ -5,34 +5,6 @@ import { expect, test } from './test.ts';
 
 const token = 'github_pat_ui_test';
 
-type Clipboard = 'records' | 'rejects' | 'missing';
-
-/** 클립보드를 대신해 복사한 글을 기록하거나, 거부·미지원 환경을 만듭니다. */
-async function stubClipboard(page: Page, kind: Clipboard) {
-  await page.addInitScript((kind) => {
-    const copied: string[] = [];
-    Object.defineProperty(window, 'copiedTexts', { value: copied });
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value:
-        kind === 'missing'
-          ? undefined
-          : {
-              writeText: async (text: string) => {
-                if (kind === 'rejects') throw new Error('거부');
-                copied.push(text);
-              },
-            },
-    });
-  }, kind);
-}
-
-function copiedTexts(page: Page) {
-  return page.evaluate(
-    () => (window as unknown as { copiedTexts: string[] }).copiedTexts,
-  );
-}
-
 async function openTokenWorld(page: Page, path: string) {
   await mockGitHub(page);
   await page.addInitScript((token) => {
@@ -103,21 +75,12 @@ test.describe('앱 설치 구성', () => {
 for (const width of [1280, 390]) {
   const narrow = width <= 640;
 
-  test.describe(`${width}px에서 월드 주소 복사`, () => {
+  test.describe(`${width}px에서 주소로 월드 구성 복원`, () => {
     test.use({ viewport: { width, height: 800 }, hasTouch: narrow });
 
-    async function copyButton(page: Page) {
-      if (narrow) {
-        await page.getByRole('button', { name: '상단 도구 열기' }).tap();
-      }
-      return page.getByRole('button', { name: '월드 주소 복사' });
-    }
-
-    test('복사한 주소에서 왕국 순서·휴면 상태·표시 모드를 복원한다', async ({
+    test('주소 복사 버튼 없이 주소만으로 왕국 순서·휴면 상태·표시 모드를 복원한다', async ({
       page,
-      baseURL,
     }) => {
-      await stubClipboard(page, 'records');
       const repositories = new URLSearchParams([
         ['repo', empty],
         ['repo', `~${alpha}`],
@@ -127,35 +90,26 @@ for (const width of [1280, 390]) {
       const palace = page.getByRole('button', { name: 'alpha · 잠든 왕국' });
       await expect(palace.locator('svg[data-sprite="palace"]')).toBeVisible();
 
-      const copy = await copyButton(page);
-      await copy.click();
-      await expect(copy).toHaveAttribute('data-result', 'copied');
-      await expect(copy.getByRole('status')).toHaveText(
-        '월드 주소를 복사했습니다.',
+      if (narrow)
+        await page.getByRole('button', { name: '상단 도구 열기' }).tap();
+      await expect(page.locator('.world-controls')).toBeVisible();
+      await expect(page.getByRole('button', { name: /주소 복사/ })).toHaveCount(
+        0,
       );
-      await expect(copy).toHaveAttribute('title', '월드 주소를 복사했습니다.');
+      await expect(page.locator('.share-world-button')).toHaveCount(0);
 
-      // 모드를 바꾼 뒤에는 바뀐 주소를 복사합니다.
+      // 모드를 바꾸면 현재 주소가 그 구성을 담고, 토큰은 담지 않습니다.
       await page.locator('.mode-switch').click();
       await expect(page.locator('[data-display-mode]')).toHaveAttribute(
         'data-display-mode',
         'simple',
       );
-      await copy.click();
+      const address = new URL(page.url());
+      expect(address.searchParams.getAll('repo')).toEqual([empty, `~${alpha}`]);
+      expect(address.searchParams.get('mode')).toBe('simple');
+      expect(address.href).not.toContain(token);
 
-      const texts = await copiedTexts(page);
-      expect(texts).toEqual([
-        `${baseURL}/?${repositories}&mode=world`,
-        `${baseURL}/?${repositories}&mode=simple`,
-      ]);
-      for (const text of texts) expect(text).not.toContain(token);
-      // 복사는 현재 주소를 바꾸지 않습니다.
-      expect(new URL(page.url()).searchParams.get('other')).toBe('1');
-
-      await expect(copy).not.toHaveAttribute('data-result');
-      await expect(copy).toHaveAttribute('title', '월드 주소 복사');
-
-      await page.goto(texts[1]);
+      await page.goto(`/?${repositories}&mode=simple`);
       await settled(page);
       await expect(page.locator('[data-display-mode]')).toHaveAttribute(
         'data-display-mode',
@@ -168,26 +122,6 @@ for (const width of [1280, 390]) {
         `~${alpha}`,
       ]);
     });
-
-    for (const kind of ['rejects', 'missing'] as const) {
-      test(`클립보드를 쓸 수 없으면(${kind}) 실패를 알리고 화면은 그대로 둔다`, async ({
-        page,
-      }) => {
-        await stubClipboard(page, kind);
-        await openWorld(page, [alpha], 'simple');
-        const address = page.url();
-
-        const copy = await copyButton(page);
-        await copy.click();
-        await expect(copy).toHaveAttribute('data-result', 'failed');
-        await expect(copy.getByRole('status')).toHaveText(
-          '월드 주소를 복사하지 못했습니다.',
-        );
-        expect(await copiedTexts(page)).toEqual([]);
-        expect(page.url()).toBe(address);
-        await expect(page.locator('.kingdom-wall')).toHaveCount(1);
-      });
-    }
   });
 }
 
@@ -251,10 +185,16 @@ for (const mode of ['world', 'simple'] as const) {
 
       // 펼친 도구도 Safe Area 안에서 동작합니다.
       await page.getByRole('button', { name: '상단 도구 열기' }).tap();
-      const copy = page.getByRole('button', { name: '월드 주소 복사' });
-      await expect(copy).toBeVisible();
-      const box = await copy.boundingBox();
-      expect(box?.x).toBeGreaterThanOrEqual(insets.left);
+      const width = await page.evaluate(
+        () => document.documentElement.clientWidth,
+      );
+      for (const tool of await page.locator('.world-controls > *').all()) {
+        if (!(await tool.isVisible())) continue;
+        const box = (await tool.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(insets.left);
+        expect(box.x + box.width).toBeLessThanOrEqual(width - insets.right);
+        expect(box.y).toBeGreaterThanOrEqual(insets.top);
+      }
     });
   });
 }
@@ -308,11 +248,9 @@ for (const mode of ['world', 'simple'] as const) {
 test.describe('지도 배율 주소 복원과 Safe Area', () => {
   test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
 
-  test('왕국과 모드를 바꿔도 배율을 공유하고 주소에서 복원한다', async ({
+  test('왕국과 모드를 바꿔도 배율을 주소에 유지하고 주소에서 복원한다', async ({
     page,
-    baseURL,
   }) => {
-    await stubClipboard(page, 'records');
     const params = new URLSearchParams([
       ['repo', alpha],
       ['repo', empty],
@@ -347,17 +285,15 @@ test.describe('지도 배율 주소 복원과 Safe Area', () => {
     await expect(percent).toHaveText('80%');
     expect(new URL(page.url()).searchParams.get('zoom')).toBe('80');
 
-    if (await tools.isVisible()) await tools.tap();
-    await page.getByRole('button', { name: '월드 주소 복사' }).tap();
     const shared = new URLSearchParams([
       ['repo', `~${alpha}`],
       ['repo', empty],
       ['mode', 'simple'],
       ['zoom', '80'],
     ]);
-    await expect
-      .poll(() => copiedTexts(page))
-      .toEqual([`${baseURL}/?${shared}`]);
+    const address = new URL(page.url()).searchParams;
+    for (const key of ['repo', 'mode', 'zoom'])
+      expect(address.getAll(key)).toEqual(shared.getAll(key));
     await page.goto(`/?${shared}`);
     await settled(page);
     await expect(percent).toHaveText('80%');

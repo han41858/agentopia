@@ -160,19 +160,21 @@ svg {
     inset-block-start: calc(100% + var(--header-usage-space) + 4px);
     inset-inline-end: 0;
     display: flex;
-    align-items: center;
-    gap: 6px;
-    padding-inline: 8px 2px;
-    border: 1px solid var(--rim);
-    border-radius: 7px;
-    background: var(--panel);
-    font-size: 13px;
-    white-space: nowrap;
   }
+  /* Show only the current percentage, at the size of the other tools. */
   .map-zoom-select select {
+    appearance: none;
+    min-width: 44px;
     min-height: 44px;
-    background: var(--panel);
-    font: inherit;
+    padding: 0;
+    border: 1px solid #536372;
+    border-radius: 7px;
+    color: inherit;
+    background: #15212f;
+    font: 12px/1 var(--mono, monospace);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    text-align-last: center;
   }
 }
 .world-header {
@@ -205,14 +207,11 @@ svg {
 .world-controls {
   position: relative;
   display: grid;
-  grid-template-areas: 'mode share add token refresh';
+  grid-template-areas: 'mode add token refresh';
   align-items: center;
 }
 .world-controls > .mode-switch {
   grid-area: mode;
-}
-.world-controls > .share-world-button {
-  grid-area: share;
 }
 .world-controls > .add-repository-button {
   grid-area: add;
@@ -269,7 +268,7 @@ svg {
 .connect:hover {
   border-color: var(--gold);
 }
-.share-world-button,
+.mode-switch,
 .add-repository-button,
 .ticket-button,
 .refresh-button,
@@ -278,16 +277,10 @@ svg {
   height: var(--header-button-size);
   padding: 0;
 }
-.share-world-button,
+.mode-switch,
 .add-repository-button,
 .ticket-button {
   justify-content: center;
-}
-.share-world-button[data-result='copied'] {
-  color: #a5e1bc;
-}
-.share-world-button[data-result='failed'] {
-  color: #ffb6ad;
 }
 .ticket-button[data-tone='neutral'] {
   color: #9ca3af;

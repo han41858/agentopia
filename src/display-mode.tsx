@@ -16,10 +16,10 @@ const ModeContext = createContext<{
   mode: 'world',
   select: () => {},
 });
-const options = [
-  { value: 'world', Icon: MapIcon },
-  { value: 'simple', Icon: Workflow },
-] as const;
+const modes = {
+  world: { name: '월드 모드', Icon: MapIcon },
+  simple: { name: '간단 모드', Icon: Workflow },
+} as const;
 
 export function useDisplayMode() {
   return useContext(ModeContext).mode;
@@ -48,34 +48,30 @@ export function DisplayModeProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** 현재 모드의 글리프 하나를 보여 주고, 누르면 반대 모드로 전환합니다. */
 export function ModeSwitch() {
   const { mode, select } = useContext(ModeContext);
   const descriptionId = useId();
   const isSimple = mode === 'simple';
-  const currentMode = isSimple ? '현재: 간단 모드' : '현재: 월드 모드';
+  const target = isSimple ? 'world' : 'simple';
+  const action = `${modes[target].name}로 전환`;
+  const { Icon } = modes[mode];
 
   return (
     <button
-      className="mode-switch"
+      className="connect mode-switch"
       type="button"
       aria-label="간단 모드"
       aria-pressed={isSimple}
       aria-describedby={descriptionId}
-      title={currentMode}
-      onClick={() => select(isSimple ? 'world' : 'simple')}
+      data-mode={mode}
+      title={action}
+      onClick={() => select(target)}
     >
       <span id={descriptionId} hidden>
-        {currentMode}
+        현재: {modes[mode].name} · {action}
       </span>
-      {options.map(({ value, Icon }) => (
-        <span
-          key={value}
-          className="mode-switch-option"
-          data-active={mode === value}
-        >
-          <Icon size={17} aria-hidden="true" />
-        </span>
-      ))}
+      <Icon size={19} aria-hidden="true" />
     </button>
   );
 }

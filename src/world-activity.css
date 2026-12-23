@@ -734,28 +734,6 @@
   }
 }
 
-.mode-switch {
-  display: inline-flex;
-  height: var(--header-button-size);
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid #536372;
-  border-radius: 7px;
-  background: #15212f;
-}
-.mode-switch-option {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  color: #b2bec6;
-}
-.mode-switch-option[data-active='true'] {
-  background: #354653;
-  border-color: #8ea6b5;
-  color: white;
-}
 [data-display-mode='world'] :is(.world-footer, .map-zoom) {
   background-color: rgb(255 255 255 / 20%);
 }
@@ -823,9 +801,6 @@
   .world-header {
     --header-button-size: 44px;
   }
-  .mode-switch-option {
-    width: var(--header-button-size);
-  }
 }
 
 @media (max-width: 640px) {
@@ -837,48 +812,46 @@
   .header-tools {
     --header-tool-gap: 4px;
     right: var(--safe-right);
-    /* Keep the bookmark first in tab order and at the right edge in both states. */
-    flex-direction: row-reverse;
     pointer-events: none;
   }
-  .header-tools,
+  /* A column that drops from the bookmark as an overlay: it never takes part
+     in the header's layout, so the map keeps its place in both states. */
   .world-controls {
-    gap: var(--header-tool-gap);
-  }
-  .world-controls {
-    --tools-backdrop-overhang: calc(
-      var(--header-tool-gap) + var(--header-button-size)
-    );
-    --tools-reveal-right: calc(100% + var(--tools-backdrop-overhang));
-    --tools-reveal-edge: var(--tools-reveal-right);
-    grid-template-areas: 'refresh mode share add token';
-    isolation: isolate;
-    visibility: hidden;
-    /* Extend the reveal behind the bookmark without clipping usage below. */
-    clip-path: polygon(
-      var(--tools-reveal-edge) 0,
-      var(--tools-reveal-right) 0,
-      var(--tools-reveal-right) 100%,
-      100% 100%,
-      100% calc(100% + 100vh),
-      -100vw calc(100% + 100vh),
-      -100vw 100%,
-      var(--tools-reveal-edge) 100%
-    );
-  }
-  .world-controls::before {
-    content: '';
     position: absolute;
-    z-index: -1;
-    /* Start at refresh and continue across the gap behind the bookmark face. */
-    inset: 0 calc(-1 * var(--tools-backdrop-overhang)) 0 0;
-    border-radius: 7px;
-    background: #15212f;
-    pointer-events: none;
+    top: calc(100% + var(--header-tool-gap));
+    right: var(--header-tool-gap);
+    grid-template-areas: 'refresh' 'mode' 'add' 'token' 'zoom';
+    gap: var(--header-tool-gap);
+    /* On short screens only this column scrolls. */
+    max-height: calc(
+      100dvh - var(--header-top) - var(--header-row-size) -
+        var(--header-tool-gap) * 2 - var(--safe-bottom)
+    );
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    visibility: hidden;
   }
-  .refresh-usage .github-usage-tooltip {
-    /* Let the tooltip extend under the five tools to the right of refresh. */
-    right: calc(-5 * (var(--header-button-size) + var(--header-tool-gap)));
+  .world-controls > .map-zoom-select {
+    position: static;
+    grid-area: zoom;
+  }
+  .refresh-usage {
+    /* Sit beside the refresh cell, outside the scrolling column. The header
+       tools are transformed, so they anchor this fixed box. */
+    position: fixed;
+    top: calc(100% + var(--header-tool-gap));
+    right: calc(var(--header-button-size) + var(--header-tool-gap) * 2);
+    left: auto;
+    height: var(--header-button-size);
+    display: flex;
+    align-items: center;
+  }
+  .refresh-usage .github-usage {
+    position: static;
+  }
+  .refresh-usage .github-usage-value {
+    padding: 0;
   }
   .header-bookmark {
     position: relative;
@@ -894,7 +867,7 @@
     pointer-events: none;
   }
   .header-bookmark-face > svg,
-  .world-controls > button:not(.mode-switch) > svg {
+  .world-controls > button > svg {
     width: 20px;
     height: 20px;
   }
@@ -909,7 +882,6 @@
     outline-offset: -4px;
   }
   .header-tools[data-open='true'] .world-controls {
-    --tools-reveal-edge: 0px;
     visibility: visible;
     pointer-events: auto;
   }
@@ -959,12 +931,6 @@
 }
 .issue-dialog .activity-entry {
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 340px) {
-  .header-tools {
-    --header-tool-gap: 0.5px;
-  }
 }
 
 :is(.monster-recovery, .facility-recovery)[data-glyph='preview'] {
