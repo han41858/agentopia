@@ -836,7 +836,6 @@
   }
   .header-tools {
     --header-tool-gap: 4px;
-    --header-tool-duration: 160ms;
     right: var(--safe-right);
     /* Keep the bookmark first in tab order and at the right edge in both states. */
     flex-direction: row-reverse;
@@ -916,14 +915,6 @@
   }
   .header-tools[data-open='true'] .header-bookmark .refresh-fill {
     visibility: hidden;
-  }
-}
-
-@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  .world-controls {
-    transition:
-      clip-path var(--header-tool-duration) ease-out,
-      visibility var(--header-tool-duration);
   }
 }
 

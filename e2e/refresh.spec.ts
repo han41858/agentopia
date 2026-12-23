@@ -1813,7 +1813,11 @@ for (const width of [1280, 320, 360, 390, 411]) {
 }
 
 test.describe('모바일 책갈피의 갱신', () => {
-  test.use({ viewport: { width: 320, height: 800 }, hasTouch: true });
+  test.use({
+    viewport: { width: 320, height: 800 },
+    hasTouch: true,
+    reducedMotion: 'no-preference',
+  });
 
   test('개폐는 요청을 보내지 않고 새로 고침만 강제 갱신한다', async ({
     page,
@@ -1833,11 +1837,16 @@ test.describe('모바일 책갈피의 갱신', () => {
     const refreshFill = page.locator('.refresh-button .refresh-fill');
     await expect(fill).toHaveCSS('animation-duration', '60s');
     const progress = await fill.elementHandle();
+    const refreshVisibility = () =>
+      refresh.evaluate((node) => getComputedStyle(node).visibility);
 
     await open.tap();
+    expect(await refreshVisibility()).toBe('visible');
     await expect(refreshFill).toHaveCSS('animation-duration', '60s');
     await page.getByRole('button', { name: '상단 도구 접기' }).tap();
+    expect(await refreshVisibility()).toBe('hidden');
     await open.tap();
+    expect(await refreshVisibility()).toBe('visible');
     await settled(page);
     expect(github.calls).toHaveLength(before);
     expect(await progress?.evaluate((node) => node.isConnected)).toBe(true);
