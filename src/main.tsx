@@ -15,8 +15,6 @@ import {
 import { createRoot } from 'react-dom/client';
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   LibraryBig,
   RefreshCw,
@@ -44,7 +42,12 @@ import {
   recordHistory,
 } from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
-import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
+import {
+  cleanWorldAddress,
+  currentWorld,
+  initializeWorld,
+  replaceWorld,
+} from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
 import { OutLink, Dialog } from './dialog.tsx';
 import {
@@ -73,7 +76,6 @@ import type {
 import { useAppBadge } from './use-app-badge.ts';
 import { installTouchPress } from './touch-press.ts';
 import { useHeaderTools } from './use-header-tools.ts';
-import { ShareWorldButton } from './share-world.tsx';
 import { observeLegendClearance } from './legend-clearance.ts';
 import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
@@ -305,6 +307,7 @@ function App() {
 
   useEffect(() => {
     function restoreWorld() {
+      cleanWorldAddress();
       const { token, repositories } = configuration.current.settings;
       const { slugs, sleeping } = currentWorld();
       if (
@@ -696,6 +699,17 @@ function App() {
     </button>
   );
 
+  // Keep usage next to refresh in tab order in both layouts.
+  const refreshUsageLine = (
+    <div className="refresh-usage">
+      <GitHubUsage
+        reading={usageReading}
+        refresh={refreshUsage?.token === token ? refreshUsage.usage : undefined}
+        refreshStale={refreshUsage?.token === token && refreshUsage.stale}
+      />
+    </div>
+  );
+
   return (
     <>
       <main ref={world} className="world" aria-labelledby="world-title">
@@ -725,9 +739,9 @@ function App() {
               <span className="header-bookmark-face">
                 {refreshFill}
                 {toolsOpen ? (
-                  <ChevronRight size={20} aria-hidden="true" />
+                  <ChevronUp size={20} aria-hidden="true" />
                 ) : (
-                  <ChevronLeft size={20} aria-hidden="true" />
+                  <ChevronDown size={20} aria-hidden="true" />
                 )}
               </span>
             </button>
@@ -737,8 +751,8 @@ function App() {
               inert={narrowHeader && !toolsOpen}
             >
               {narrowHeader && refreshButton}
+              {narrowHeader && refreshUsageLine}
               <ModeSwitch />
-              <ShareWorldButton />
               <button
                 className="connect add-repository-button"
                 aria-label="저장소 관리"
@@ -760,19 +774,7 @@ function App() {
                 <Ticket size={19} aria-hidden="true" />
               </button>
               {!narrowHeader && refreshButton}
-              <div className="refresh-usage">
-                <GitHubUsage
-                  reading={usageReading}
-                  refresh={
-                    refreshUsage?.token === token
-                      ? refreshUsage.usage
-                      : undefined
-                  }
-                  refreshStale={
-                    refreshUsage?.token === token && refreshUsage.stale
-                  }
-                />
-              </div>
+              {!narrowHeader && refreshUsageLine}
               <MapZoomSelect zoom={zoom} commitZoom={commitZoom} />
             </div>
           </div>

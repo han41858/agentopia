@@ -67,11 +67,30 @@ export function readWorldConfiguration(
   };
 }
 
+function removeCredentialParams(url: URL) {
+  for (const key of [...url.searchParams.keys()]) {
+    if (
+      ['token', 'access_token', 'pat', 'github_token'].includes(
+        key.toLowerCase(),
+      )
+    ) {
+      url.searchParams.delete(key);
+    }
+  }
+}
+
+export function cleanWorldAddress() {
+  const url = new URL(location.href);
+  removeCredentialParams(url);
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+
 export function worldUrl(
   current: URL,
   { slugs, sleeping, mode, zoom = defaultMapZoom }: WorldConfiguration,
 ) {
   const next = new URL(current);
+  removeCredentialParams(next);
   next.searchParams.delete('repo');
   for (const slug of slugs.length ? slugs : ['']) {
     next.searchParams.append(
@@ -86,19 +105,6 @@ export function worldUrl(
   return next;
 }
 
-/** 왕국 목록·순서·표시 모드·배율을 공유하고 다른 매개변수와 해시는 뺍니다. */
-export function sharedWorldUrl(
-  current: URL,
-  configuration: WorldConfiguration,
-) {
-  // 경로를 다시 해석하면 '//'로 시작하는 경로가 다른 호스트로 읽히므로 현재
-  // 주소를 복제해 검색 매개변수와 해시만 지웁니다.
-  const base = new URL(current);
-  base.search = '';
-  base.hash = '';
-  return worldUrl(base, configuration);
-}
-
 export function currentWorld() {
   return readWorldConfiguration(new URLSearchParams(location.search));
 }
@@ -111,6 +117,7 @@ export function replaceWorld(configuration: WorldConfiguration) {
 
 export function initializeWorld(): GitHubSettings {
   const token = readToken();
+  cleanWorldAddress();
   const params = new URLSearchParams(location.search);
   if (!hasWorldConfiguration(params)) {
     try {

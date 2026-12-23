@@ -1423,19 +1423,21 @@ for (const width of [1280, 390, 320]) {
         if (mobile) {
           await bookmark.tap();
           await expect(bookmark).toHaveAttribute('aria-expanded', 'true');
-          await expect(buttons).toHaveCount(5);
+          await expect(buttons).toHaveCount(4);
           expanded = await boxes(buttons);
           const [anchor] = toolsBefore;
           expect(await boxes(bookmark)).toEqual(toolsBefore);
           expect(anchor.width).toBe(touchTarget);
           expect(anchor.height).toBe(touchTarget);
-          for (const button of expanded) {
-            expect(button.x).toBeGreaterThanOrEqual(0);
-            expect(button.x + button.width).toBeLessThanOrEqual(anchor.x);
-            expect(button.y + button.height / 2).toBeCloseTo(
-              anchor.y + anchor.height / 2,
-              1,
+          // 도구는 책갈피 아래의 한 열에 놓입니다.
+          for (const [index, button] of expanded.entries()) {
+            const previous = index ? expanded[index - 1] : anchor;
+            expect(button.x).toBe(expanded[0].x);
+            expect(button.x + button.width).toBeLessThanOrEqual(width);
+            expect(button.y).toBeGreaterThanOrEqual(
+              previous.y + previous.height,
             );
+            expect(button.y + button.height).toBeLessThanOrEqual(550);
           }
           expect(await boxes(wall)).toEqual([wallAfter]);
           await bookmark.tap();
@@ -4664,7 +4666,7 @@ for (const width of [1280, 411, 390, 320]) {
         }
       });
 
-      test('두 모드에서 제목과 지도를 고정하고 같은 줄에 도구를 펼친다', async ({
+      test('두 모드에서 제목과 지도를 고정하고 책갈피 아래로 도구를 펼친다', async ({
         page,
       }, testInfo) => {
         const title = page.getByRole('heading', { name: 'Agentopia' });
@@ -4689,7 +4691,9 @@ for (const width of [1280, 411, 390, 320]) {
           const [crest] = await boxes(page.locator('.crest'));
           const [collapsedHit] = await boxes(open);
           const [collapsedFace] = await boxes(bookmarkFace);
-          const [collapsedIcon] = await boxes(open.locator('svg'));
+          const [collapsedIcon] = await boxes(
+            open.locator('svg.lucide-chevron-down'),
+          );
           const [viewport] = await boxes(map);
           const [firstWall] = await boxes(wall);
           expect(firstWall.y).toBeGreaterThanOrEqual(
@@ -4717,13 +4721,7 @@ for (const width of [1280, 411, 390, 320]) {
             1,
           );
 
-          const clip = {
-            x: 0,
-            y: Math.floor(collapsedHit.y),
-            width,
-            height: Math.ceil(collapsedHit.height) + 1,
-          };
-          const collapsedPaint = await page.screenshot({ clip, scale: 'css' });
+          const collapsedPaint = await page.screenshot({ scale: 'css' });
 
           // 표시 영역 왼쪽의 투명한 부분을 눌러 도구를 엽니다.
           await page.touchscreen.tap(
@@ -4731,44 +4729,46 @@ for (const width of [1280, 411, 390, 320]) {
             Math.round(centerY),
           );
           await expect(close).toHaveAttribute('aria-expanded', 'true');
-          const buttons = page.locator(
-            '.header-bookmark, .world-controls > button',
+          await expect(close.locator('svg.lucide-chevron-up')).toBeVisible();
+          // 접근 순서와 화면 순서는 책갈피, 새로 고침, 표시 모드, 저장소
+          // 관리, 토큰, 현재 배율입니다.
+          const tools = page.locator(
+            '.header-bookmark, .world-controls > button, .world-controls select',
           );
-          await expect(buttons).toHaveCount(6);
+          await expect(tools).toHaveCount(6);
           for (const [index, name] of [
             '상단 도구 접기',
             '새로 고침',
             '간단 모드',
-            '월드 주소 복사',
             '저장소 관리',
             'GitHub 연결',
+            '지도 배율 선택',
           ].entries()) {
-            await expect(buttons.nth(index)).toHaveAccessibleName(name);
+            await expect(tools.nth(index)).toHaveAccessibleName(name);
           }
-          const row = await boxes(buttons);
+          const column = await boxes(tools);
           const [expandedFace] = await boxes(bookmarkFace);
-          const refresh = row[1];
+          const refresh = column[1];
           expect(collapsedFace.width).toBe(refresh.width * 0.75);
-          expect(expandedFace.width).toBe(collapsedFace.width);
-          expect(expandedFace.height).toBe(collapsedFace.height);
-          expect(expandedFace.y).toBe(row[0].y);
-          expect(expandedFace.x + expandedFace.width).toBe(
-            row[0].x + row[0].width,
-          );
-          expect(row[0]).toEqual(collapsedHit);
+          expect(column[0]).toEqual(collapsedHit);
           expect(expandedFace).toEqual(collapsedFace);
-          const visualOrder = [...row.slice(1), row[0]];
-          for (const [index, button] of visualOrder.entries()) {
-            expect(button.x).toBeGreaterThanOrEqual(
-              index
-                ? visualOrder[index - 1].x + visualOrder[index - 1].width
-                : 0,
-            );
-            expect(button.y + button.height / 2).toBeCloseTo(centerY, 1);
-            expect(button.x + button.width).toBeLessThanOrEqual(width);
+          await expect(page.locator('.world-controls')).toHaveCSS(
+            'row-gap',
+            '4px',
+          );
+          for (const [index, tool] of column.slice(1).entries()) {
+            const previous = column[index];
+            // 같은 폭과 간격으로 한 열에 놓이고 화면 밖으로 나가지 않습니다.
+            expect(tool.width).toBe(touchTarget);
+            expect(tool.height).toBe(touchTarget);
+            expect(tool.x).toBe(refresh.x);
+            expect(tool.y).toBeCloseTo(previous.y + previous.height + 4, 1);
+            expect(tool.x + tool.width).toBeLessThanOrEqual(width);
+            expect(tool.y + tool.height).toBeLessThanOrEqual(800);
           }
+          expect(overlappingPairs(column)).toEqual([]);
 
-          const expandedPaint = await page.screenshot({ clip, scale: 'css' });
+          const expandedPaint = await page.screenshot({ scale: 'css' });
           for (const [state, body] of [
             ['collapsed', collapsedPaint],
             ['expanded', expandedPaint],
@@ -4779,80 +4779,27 @@ for (const width of [1280, 411, 390, 320]) {
             });
           }
 
-          const pixelY = Math.floor(centerY) - clip.y;
-          const leftPoints: [number, number][] = [
-            [Math.ceil(refresh.x), Math.ceil(refresh.y) - clip.y],
-          ];
-          if (refresh.x >= 1) {
-            leftPoints.push([Math.max(0, Math.floor(refresh.x) - 2), pixelY]);
-          }
-
-          const order = row[row.length - 1];
-          const orderRight = order.x + order.width;
-          const expectedGap = width === 320 ? 0.5 : 4;
-          await expect(page.locator('.header-tools')).toHaveCSS(
-            'column-gap',
-            `${expectedGap}px`,
-          );
-          const actualGap = row[0].x - orderRight;
-          expect(actualGap).toBeCloseTo(expectedGap, 1);
-          await testInfo.attach(`${width}px-${mode}-toolbar-gap`, {
-            body: JSON.stringify({ expectedGap, actualGap }),
-            contentType: 'application/json',
-          });
-
-          // 부분 픽셀과 버튼 테두리를 제외하고 책갈피 면까지의 연결부를 검사합니다.
-          const firstConnectorX = Math.ceil(orderRight);
-          const connectorPoints: [number, number][] = [];
-          for (let x = firstConnectorX; x < Math.floor(expandedFace.x); x++) {
-            connectorPoints.push([x, pixelY]);
-          }
-          expect(connectorPoints.length).toBeGreaterThan(0);
-
-          const points = [...leftPoints, ...connectorPoints];
-          const backdrop = [21, 33, 47, 255];
-          const collapsedPixels = await readScreenshotPixels(
-            page,
-            collapsedPaint.toString('base64'),
-            points,
-          );
-          for (const pixel of collapsedPixels.slice(leftPoints.length)) {
-            expect(pixel).not.toEqual(backdrop);
-          }
+          // 도구 왼쪽의 지도는 도구 영역에 가려지지 않습니다.
           expect(
-            await readScreenshotPixels(
-              page,
-              expandedPaint.toString('base64'),
-              points,
+            await page.evaluate(
+              ({ x, y }) =>
+                Boolean(
+                  document.elementFromPoint(x, y)?.closest('.header-tools'),
+                ),
+              { x: 4, y: column[3].y + column[3].height / 2 },
             ),
-          ).toEqual([
-            ...collapsedPixels.slice(0, leftPoints.length),
-            ...connectorPoints.map(() => backdrop),
-          ]);
-
-          // 책갈피의 터치 영역에 닿지 않는 실제 도구 간격만 대상으로 합니다.
-          if (firstConnectorX < Math.floor(row[0].x)) {
-            expect(
-              await page.evaluate(
-                ({ x, y }) =>
-                  Boolean(
-                    document.elementFromPoint(x, y)?.closest('.header-tools'),
-                  ),
-                { x: firstConnectorX + 0.5, y: centerY },
-              ),
-            ).toBe(false);
-          }
+          ).toBe(false);
 
           const singles = page.locator(
-            '.header-bookmark, .world-controls > button:not(.mode-switch)',
+            '.header-bookmark, .world-controls > button',
           );
+          await expect(singles).toHaveCount(5);
           for (const [index, button] of (await boxes(singles)).entries()) {
-            expect(button.width).toBe(collapsedHit.width);
-            expect(button.height).toBe(collapsedHit.height);
             const single = singles.nth(index);
             const face = index === 0 ? bookmarkFace : single;
             await expect(single).toHaveCSS('padding', '0px');
             await expect(face).toHaveCSS('border-width', '1px');
+            await expect(single.locator('svg')).toHaveCount(1);
             const [icon] = await boxes(single.locator('svg'));
             expect(icon.width).toBe(collapsedIcon.width);
             expect(icon.height).toBe(collapsedIcon.height);
@@ -4861,17 +4808,54 @@ for (const width of [1280, 411, 390, 320]) {
               faceBox.x + faceBox.width / 2,
               1,
             );
-            expect(icon.y + icon.height / 2).toBeCloseTo(centerY, 1);
+            expect(icon.y + icon.height / 2).toBeCloseTo(
+              button.y + button.height / 2,
+              1,
+            );
           }
-          await expectUsageBelowRefresh(page);
+          const modeSwitch = page.locator('.mode-switch');
+          await expect(modeSwitch).toHaveAttribute('data-mode', mode);
+          await expect(modeSwitch).toHaveAttribute(
+            'title',
+            mode === 'world' ? '간단 모드로 전환' : '월드 모드로 전환',
+          );
+          await expect(
+            modeSwitch.locator(
+              mode === 'world' ? 'svg.lucide-map' : 'svg.lucide-workflow',
+            ),
+          ).toBeVisible();
+          for (const name of ['border-top-color', 'background-color', 'color'])
+            await expect(modeSwitch).toHaveCSS(
+              name,
+              await page
+                .locator('.add-repository-button')
+                .evaluate(
+                  (node, name) => getComputedStyle(node).getPropertyValue(name),
+                  name,
+                ),
+            );
+          const zoomSelect = page.getByRole('combobox', {
+            name: '지도 배율 선택',
+          });
+          await expect(zoomSelect).toHaveValue('100');
+          await expect(page.locator('.map-zoom-select')).toHaveText(
+            /^(\d+%)+$/,
+          );
           await expect(usageValue).toBeVisible();
           await expect(usageValue).toContainText('25.0%');
+          // 조회량은 새로 고침 버튼의 왼쪽에 있고 어떤 도구와도 겹치지 않습니다.
           const [usage] = await boxes(usageValue);
+          expect(usage.x + usage.width).toBeLessThanOrEqual(refresh.x);
+          expect(usage.x).toBeGreaterThanOrEqual(0);
+          expect(usage.y).toBeGreaterThanOrEqual(refresh.y);
+          expect(usage.y + usage.height).toBeLessThanOrEqual(
+            refresh.y + refresh.height,
+          );
+          expect(overlappingPairs([usage, ...column])).toEqual([]);
           const [expandedWall] = await boxes(wall);
           const toolsBottom = Math.max(
-            ...[...row, usage].map((box) => box.y + box.height),
+            ...column.map((box) => box.y + box.height),
           );
-          expect(expandedWall.y).toBeGreaterThanOrEqual(toolsBottom);
           expect(expandedWall).toEqual(firstWall);
           expect(await boxes(title)).toEqual([heading]);
           expect(await boxes(map)).toEqual([viewport]);
@@ -4885,7 +4869,7 @@ for (const width of [1280, 411, 390, 320]) {
 
           // 펼친 상태에서도 책갈피의 표시 영역 왼쪽을 눌러 닫습니다.
           await page.touchscreen.tap(
-            Math.round((row[0].x + expandedFace.x) / 2),
+            Math.round((column[0].x + expandedFace.x) / 2),
             Math.round(centerY),
           );
           await expect(controls).toBeHidden();
@@ -4939,7 +4923,6 @@ for (const width of [1280, 411, 390, 320]) {
         for (const name of [
           '새로 고침',
           '간단 모드',
-          '월드 주소 복사',
           '저장소 관리',
           'GitHub 연결',
         ]) {
@@ -4948,7 +4931,16 @@ for (const width of [1280, 411, 390, 320]) {
           await expect(button).toBeFocused();
           await expect(button).toHaveCSS('outline-style', 'solid');
           await expect(button).toHaveCSS('outline-width', '2px');
+          if (name === '새로 고침') {
+            // 조회량은 화면에서처럼 새로 고침 바로 다음에 옵니다.
+            await page.keyboard.press('Tab');
+            await expect(page.locator('.github-usage-value')).toBeFocused();
+          }
         }
+        await page.keyboard.press('Tab');
+        await expect(
+          page.getByRole('combobox', { name: '지도 배율 선택' }),
+        ).toBeFocused();
         await page.keyboard.press('Escape');
         await expect(open).toBeFocused();
         await expect(refresh).toBeHidden();
@@ -4970,7 +4962,9 @@ for (const width of [1280, 411, 390, 320]) {
         await bookmark.tap();
         const targets = [
           ...(await boxes(
-            page.locator('.header-bookmark, .world-controls > button'),
+            page.locator(
+              '.header-bookmark, .world-controls > button, .world-controls select',
+            ),
           )),
           ...(await boxes(page.locator('.facility-marker'))),
           ...(await boxes(page.locator('.heritage-slot'))),
@@ -4999,24 +4993,28 @@ for (const width of [1280, 411, 390, 320]) {
       test('마우스 화면에서는 터치용 확대가 적용되지 않는다', async ({
         page,
       }) => {
-        const [option] = await boxes(page.locator('.mode-switch-option'));
-        expect(option.height).toBeLessThan(touchTarget);
+        const [modeSwitch] = await boxes(page.locator('.mode-switch'));
+        expect(modeSwitch.height).toBeLessThan(touchTarget);
+        await expect(page.locator('.mode-switch svg')).toHaveCount(1);
         await expect(page.locator('.header-bookmark')).toBeHidden();
         await expect(
           page.getByRole('heading', { name: 'Agentopia' }),
         ).toBeInViewport({ ratio: 1 });
         const buttons = page.locator('.world-controls > button:visible');
-        await expect(buttons).toHaveCount(5);
+        await expect(buttons).toHaveCount(4);
         const row = await boxes(buttons);
         for (const [index, name] of [
           '간단 모드',
-          '월드 주소 복사',
           '저장소 관리',
           'GitHub 연결',
           '새로 고침',
         ].entries()) {
           const button = buttons.nth(index);
           await expect(button).toHaveAccessibleName(name);
+          // 가로 한 줄에 같은 크기로 놓입니다.
+          expect(row[index].width).toBe(row[0].width);
+          expect(row[index].height).toBe(row[0].height);
+          expect(row[index].y).toBe(row[0].y);
           if (index > 0) {
             const previous = row[index - 1];
             expect(row[index].x).toBeGreaterThanOrEqual(
@@ -5027,11 +5025,97 @@ for (const width of [1280, 411, 390, 320]) {
           await expect(button).toBeFocused();
         }
         await expectUsageBelowRefresh(page);
-        await page.getByRole('button', { name: '간단 모드' }).click();
+        await expect(
+          page.getByRole('button', { name: /주소 복사/ }),
+        ).toHaveCount(0);
+        const mode = page.getByRole('button', { name: '간단 모드' });
+        await expect(mode).toHaveAttribute('title', '간단 모드로 전환');
+        await expect(mode).toHaveAccessibleDescription(
+          '현재: 월드 모드 · 간단 모드로 전환',
+        );
+        await expect(mode.locator('svg.lucide-map')).toBeVisible();
+        await mode.click();
         await expect(page.locator('[data-display-mode]')).toHaveAttribute(
           'data-display-mode',
           'simple',
         );
+        await expect(mode).toHaveAttribute('aria-pressed', 'true');
+        await expect(mode).toHaveAttribute('title', '월드 모드로 전환');
+        await expect(mode).toHaveAccessibleDescription(
+          '현재: 간단 모드 · 월드 모드로 전환',
+        );
+        await expect(mode.locator('svg.lucide-workflow')).toBeVisible();
+        await expect(mode.locator('svg')).toHaveCount(1);
+      });
+    }
+  });
+}
+
+for (const [width, height] of [
+  [640, 280],
+  [568, 260],
+] as const) {
+  test.describe(`${width}×${height}px · 낮은 가로 화면`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true });
+
+    for (const mode of ['world', 'simple'] as const) {
+      test(`${mode}: 도구 영역만 스크롤해 모든 도구에 닿는다`, async ({
+        page,
+      }) => {
+        await openWorld(page, [alpha], mode);
+        await afterKingdomLayout(page);
+        const controls = page.locator('.world-controls');
+        const tools = page.locator(
+          '.world-controls > button, .world-controls select',
+        );
+        const wall = page.locator('.kingdom-wall').first();
+        const wallBefore = await boxes(wall);
+        const [bookmark] = await boxes(page.locator('.header-bookmark'));
+        expect(bookmark.x + bookmark.width).toBe(width);
+
+        await page.getByRole('button', { name: '상단 도구 열기' }).tap();
+        await expect(tools).toHaveCount(5);
+        const [area] = await boxes(controls);
+        // 도구 영역은 화면 안에 머물고 내용만 그 안에서 넘칩니다.
+        expect(area.y).toBeGreaterThanOrEqual(bookmark.y + bookmark.height);
+        expect(area.y + area.height).toBeLessThanOrEqual(height);
+        const scroll = await controls.evaluate((node) => ({
+          overflow: node.scrollHeight - node.clientHeight,
+          style: getComputedStyle(node).overflowY,
+        }));
+        expect(scroll.style).toBe('auto');
+        expect(scroll.overflow).toBeGreaterThan(0);
+        expect(overlappingPairs(await boxes(tools))).toEqual([]);
+
+        for (const tool of await tools.all()) {
+          await tool.scrollIntoViewIfNeeded();
+          await expect(tool).toBeInViewport({ ratio: 1 });
+          const [box] = await boxes(tool);
+          expect(box.width).toBe(touchTarget);
+          expect(box.height).toBe(touchTarget);
+          expect(box.y).toBeGreaterThanOrEqual(area.y - 1);
+          expect(box.y + box.height).toBeLessThanOrEqual(
+            area.y + area.height + 1,
+          );
+        }
+        // 도구를 스크롤해도 문서와 지도는 움직이지 않습니다.
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        expect(await boxes(wall)).toEqual(wallBefore);
+        expect(
+          await page.evaluate(
+            () =>
+              document.documentElement.scrollWidth -
+              document.documentElement.clientWidth,
+          ),
+        ).toBe(0);
+
+        // 마지막 도구인 배율 선택도 그대로 동작합니다.
+        const zoom = page.getByRole('combobox', { name: '지도 배율 선택' });
+        await zoom.selectOption('80');
+        await expect(page).toHaveURL(/zoom=80/);
+        await expect(zoom).toHaveValue('80');
+        await page.keyboard.press('Escape');
+        await expect(controls).toBeHidden();
       });
     }
   });
