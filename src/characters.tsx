@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { objectSizes, monsterSize } from './object-sizes.ts';
 import { WorldArt, type WorldSprite } from './world-art.tsx';
 import { Hammer, ScrollText, Swords, X } from 'lucide-react';
@@ -31,6 +31,52 @@ const roleNames: Record<AdventurerRole, string> = {
   review: '리뷰',
 };
 
+function MonsterRevival() {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const ring = ref.current;
+    const glyph = ring?.parentElement;
+    if (
+      !ring ||
+      !glyph ||
+      document.visibilityState !== 'visible' ||
+      typeof IntersectionObserver === 'undefined'
+    )
+      return;
+
+    let timeout: number | undefined;
+    // Observe the glyph itself: a kingdom can be visible while its monsters
+    // are clipped. An offscreen result consumes the effect rather than pausing it.
+    const observer = new IntersectionObserver((entries) => {
+      if (
+        document.visibilityState !== 'visible' ||
+        entries.some(({ isIntersecting }) => !isIntersecting)
+      ) {
+        stop();
+      } else if (entries.length && ring.hidden) {
+        ring.hidden = false;
+        timeout = window.setTimeout(stop, 900);
+      }
+    });
+    const stop = () => {
+      ring.hidden = true;
+      window.clearTimeout(timeout);
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    function onVisibility() {
+      if (document.visibilityState !== 'visible') stop();
+    }
+
+    document.addEventListener('visibilitychange', onVisibility);
+    observer.observe(glyph);
+    return stop;
+  }, []);
+
+  return <span ref={ref} className="monster-revival" hidden />;
+}
+
 export function MonsterGlyph({
   boss = false,
   defeated = false,
@@ -45,7 +91,7 @@ export function MonsterGlyph({
     >
       <WorldArt sprite={boss ? 'monsterBoss' : 'monster'} size={size} />
       {defeated && <X className="monster-remains" size={11} />}
-      {reopened && <span className="monster-revival" />}
+      {reopened && !defeated && <MonsterRevival />}
     </span>
   );
 }
