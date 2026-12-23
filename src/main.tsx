@@ -42,7 +42,12 @@ import {
   recordHistory,
 } from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
-import { currentWorld, initializeWorld, replaceWorld } from './world-url.ts';
+import {
+  cleanWorldAddress,
+  currentWorld,
+  initializeWorld,
+  replaceWorld,
+} from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
 import { OutLink, Dialog } from './dialog.tsx';
 import {
@@ -302,6 +307,7 @@ function App() {
 
   useEffect(() => {
     function restoreWorld() {
+      cleanWorldAddress();
       const { token, repositories } = configuration.current.settings;
       const { slugs, sleeping } = currentWorld();
       if (

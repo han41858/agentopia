@@ -110,6 +110,14 @@ for (const width of [1280, 390]) {
       );
       await expect(page.locator('.share-world-button')).toHaveCount(0);
 
+      await page.evaluate(() => {
+        const address = new URL(location.href);
+        address.searchParams.set('access_token', 'history-token-placeholder');
+        history.pushState(history.state, '', address);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(new URL(page.url()).searchParams.has('access_token')).toBe(false);
+
       // 모드를 바꾸면 현재 주소가 그 구성을 담고, 토큰은 담지 않습니다.
       await page.locator('.mode-switch').click();
       await expect(page.locator('[data-display-mode]')).toHaveAttribute(

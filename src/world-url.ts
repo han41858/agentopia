@@ -79,11 +79,10 @@ function removeCredentialParams(url: URL) {
   }
 }
 
-function readWorldAddress() {
+export function cleanWorldAddress() {
   const url = new URL(location.href);
   removeCredentialParams(url);
   if (url.href !== location.href) history.replaceState(history.state, '', url);
-  return url.searchParams;
 }
 
 export function worldUrl(
@@ -107,7 +106,7 @@ export function worldUrl(
 }
 
 export function currentWorld() {
-  return readWorldConfiguration(readWorldAddress());
+  return readWorldConfiguration(new URLSearchParams(location.search));
 }
 
 export function replaceWorld(configuration: WorldConfiguration) {
@@ -118,7 +117,8 @@ export function replaceWorld(configuration: WorldConfiguration) {
 
 export function initializeWorld(): GitHubSettings {
   const token = readToken();
-  const params = readWorldAddress();
+  cleanWorldAddress();
+  const params = new URLSearchParams(location.search);
   if (!hasWorldConfiguration(params)) {
     try {
       const legacy = readLegacyWorld(token);
