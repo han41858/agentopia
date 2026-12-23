@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import type { Report } from '../server/model.ts';
 import {
   added,
@@ -289,17 +290,23 @@ for (const mode of ['world', 'simple'] as const) {
   });
 }
 
-for (const { mode, reducedMotion } of [
-  { mode: 'world', reducedMotion: 'no-preference' },
-  { mode: 'simple', reducedMotion: 'no-preference' },
-  { mode: 'world', reducedMotion: 'reduce' },
-  { mode: 'simple', reducedMotion: 'reduce' },
+for (const { mode, reducedMotion, width } of [
+  { mode: 'world', reducedMotion: 'no-preference', width: 1280 },
+  { mode: 'world', reducedMotion: 'no-preference', width: 360 },
+  { mode: 'simple', reducedMotion: 'no-preference', width: 1280 },
+  { mode: 'simple', reducedMotion: 'no-preference', width: 360 },
+  { mode: 'world', reducedMotion: 'reduce', width: 1280 },
+  { mode: 'simple', reducedMotion: 'reduce', width: 1280 },
 ] as const) {
-  test(`PR·이슈 변경 강조의 표시와 만료를 유지한다 (${mode}, ${reducedMotion})`, async ({
+  test(`PR·이슈 변경 강조의 표시와 만료를 유지한다 (${mode}, ${reducedMotion}, ${width}px)`, async ({
     page,
   }) => {
+    await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ reducedMotion });
     await openWorld(page, [alpha], mode);
+    // Narrow screens collapse the header tools.
+    const tools = page.getByRole('button', { name: '상단 도구 열기' });
+    if (await tools.isVisible()) await tools.click();
     const refresh = page.getByRole('button', { name: '새로 고침' });
     const switchMode = page.getByRole('button', { name: '간단 모드' });
     const responsePromise = page.waitForResponse((response) => {
@@ -364,36 +371,33 @@ for (const { mode, reducedMotion } of [
       )
       .toBe(true);
 
-    // Freeze the CSS timelines on render so overlap and expiry can be checked
-    // without racing the decorative flash or the visibility window.
+    // Freeze the highlight timers on render so overlap, flash phases and
+    // expiry can be checked without racing them.
     const paused = page.evaluate((selector) => {
       return new Promise<number>((resolve) => {
         const observer = new MutationObserver(() => {
           const nodes = [...document.querySelectorAll(selector)];
-          const animations = nodes.flatMap((node) =>
-            node
-              .getAnimations({ subtree: true })
-              .filter(
-                (animation): animation is CSSAnimation =>
-                  animation instanceof CSSAnimation &&
-                  animation.playState !== 'finished',
-              ),
-          );
-          const timers = animations.filter(
-            (animation) => animation.animationName === 'party-highlight-window',
-          );
-          if (!timers.length) return;
+          if (!nodes.length) return;
           observer.disconnect();
-          for (const timer of timers) {
-            timer.pause();
-            timer.currentTime = 700;
+          for (const node of nodes) {
+            const timers = node.getAnimations({ subtree: true });
+            // Each timer only waits out its delay: an interpolated or
+            // per-frame animation would have a duration.
+            if (
+              timers.length !== 5 ||
+              timers.some(
+                (timer) =>
+                  !(timer instanceof CSSAnimation) ||
+                  timer.effect?.getComputedTiming().duration !== 0,
+              )
+            )
+              throw new Error('강조 타이머가 길이 없는 다섯 단계가 아닙니다.');
+            for (const timer of timers) {
+              timer.pause();
+              timer.currentTime = 100;
+            }
           }
-          for (const animation of animations) {
-            if (animation.animationName !== 'party-pulse') continue;
-            animation.pause();
-            animation.currentTime = 262.5;
-          }
-          resolve(timers.length);
+          resolve(nodes.length);
         });
         observer.observe(document.querySelector('.map-viewport')!, {
           childList: true,
@@ -414,21 +418,62 @@ for (const { mode, reducedMotion } of [
     const seek = async (time: number) => {
       for (const pulse of changedPulses) {
         await pulse.evaluate((node, time) => {
-          const timer = node
-            .getAnimations()
-            .find(
-              (animation) =>
-                animation instanceof CSSAnimation &&
-                animation.animationName === 'party-highlight-window',
-            );
-          if (timer?.playState !== 'paused') {
+          const timers = node.getAnimations();
+          if (
+            timers.length !== 5 ||
+            timers.some((timer) => timer.playState !== 'paused')
+          ) {
             throw new Error(
               '모드 전환 또는 동일 갱신이 강조 타이머를 바꿨습니다.',
             );
           }
-          timer.currentTime = time;
+          for (const timer of timers) timer.currentTime = time;
         }, time);
       }
+    };
+
+    // The flash box exists only in world mode with motion allowed; its
+    // opacity is null when the pseudo-element is not generated.
+    const flashBox = (pulse: Locator) =>
+      pulse.evaluate((node) => {
+        const style = getComputedStyle(node, '::before');
+        return style.content === 'none' ? null : style.opacity;
+      });
+    const expectFlashPhases = async () => {
+      // Two 375ms flashes, each followed by a 375ms gap, switch only at the
+      // boundaries: no intermediate opacity exists on either side.
+      for (const [time, opacity] of [
+        [0, '1'],
+        [374, '1'],
+        [375, '0'],
+        [749, '0'],
+        [750, '1'],
+        [1124, '1'],
+        [1125, '0'],
+        [1499, '0'],
+      ] as const) {
+        await seek(time);
+        for (const pulse of changedPulses) {
+          expect(await flashBox(pulse)).toBe(opacity);
+          await expect(pulse).toHaveCSS('opacity', '1');
+        }
+      }
+      await seek(100);
+
+      // Hidden documents and off-screen kingdoms lose the visibility mark,
+      // which removes the flash box while the timer keeps its position.
+      const region = page.locator('.kingdom-region').first();
+      await expect(region).toHaveAttribute('data-kingdom-visible', '');
+      await region.evaluate((node) =>
+        node.removeAttribute('data-kingdom-visible'),
+      );
+      for (const pulse of changedPulses) {
+        expect(await flashBox(pulse)).toBeNull();
+      }
+      await region.evaluate((node) =>
+        node.setAttribute('data-kingdom-visible', ''),
+      );
+      await seek(100);
     };
 
     const expectInteraction = async () => {
@@ -440,7 +485,9 @@ for (const { mode, reducedMotion } of [
         await expect(marker).toHaveAttribute('data-highlight', state);
         await expect(marker).toHaveCSS('outline-style', style);
         await expect(marker).toHaveCSS('outline-color', 'rgb(250, 233, 167)');
-        await expect(marker).toHaveCSS('outline-offset', '1px');
+        // Pixel sizes follow the map scale on narrow screens.
+        if (width === 1280)
+          await expect(marker).toHaveCSS('outline-offset', '1px');
       }
       await expect(failed).not.toHaveClass(/\bblocked\b/);
       await expect(failed.locator('.monster-recovery')).toHaveCount(0);
@@ -459,7 +506,7 @@ for (const { mode, reducedMotion } of [
       for (const pulse of changedPulses) {
         await expect(pulse).toHaveCSS('opacity', '1');
         await expect(pulse).toHaveCSS('pointer-events', 'none');
-        await expect(pulse).toHaveCSS('top', '3px');
+        if (width === 1280) await expect(pulse).toHaveCSS('top', '3px');
         if (displayMode === 'simple' || reducedMotion === 'reduce') {
           await expect(pulse).toHaveCSS('border-top-style', 'dotted');
           await expect(pulse).toHaveCSS(
@@ -471,16 +518,21 @@ for (const { mode, reducedMotion } of [
           const flash = await pulse.evaluate((node) => {
             const style = getComputedStyle(node, '::before');
             return {
-              opacity: Number(style.opacity),
+              opacity: style.opacity,
               visibility: style.visibility,
               background: style.backgroundColor,
             };
           });
-          expect(flash.opacity).toBeGreaterThan(0.9);
+          expect(flash.opacity).toBe('1');
           expect(flash.visibility).toBe('visible');
           expect(flash.background).not.toBe('rgba(0, 0, 0, 0)');
         }
+        if (displayMode === 'simple' || reducedMotion === 'reduce') {
+          expect(await flashBox(pulse)).toBeNull();
+        }
       }
+      if (displayMode === 'world' && reducedMotion === 'no-preference')
+        await expectFlashPhases();
     };
 
     await expectOverlap(mode);

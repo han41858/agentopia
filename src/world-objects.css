@@ -172,39 +172,57 @@
   pointer-events: none;
 }
 .map-viewport .party-pulse {
-  /* Keep this discrete timer running even when decorative motion is disabled. */
-  animation: party-highlight-window var(--party-highlight-duration) step-end
-    forwards !important;
+  /* Zero-length steps that only wait out their delay: the browser has no
+     frames to produce between them, and nothing is interpolated. Later
+     entries override earlier ones, giving two flashes of a quarter of the
+     window each, a gap after each, and the expiry. A mode switch keeps the
+     same list, so it never restarts. Keep these timers running even when
+     decorative motion is disabled. */
+  animation:
+    party-highlight-on 0s forwards,
+    party-flash-off 0s calc(var(--party-highlight-duration) / 4) forwards,
+    party-flash-on 0s calc(var(--party-highlight-duration) / 2) forwards,
+    party-flash-off 0s calc(var(--party-highlight-duration) * 3 / 4) forwards,
+    party-highlight-off 0s var(--party-highlight-duration) forwards !important;
 }
-@keyframes party-highlight-window {
-  from {
+@keyframes party-highlight-on {
+  to {
     opacity: 1;
+    --party-flash: 1;
   }
+}
+@keyframes party-flash-off {
+  to {
+    --party-flash: 0;
+  }
+}
+@keyframes party-flash-on {
+  to {
+    --party-flash: 1;
+  }
+}
+@keyframes party-highlight-off {
   to {
     opacity: 0;
+    --party-flash: 0;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-display-mode='world'] .party-pulse {
     border: 0;
   }
-  .party-pulse::before {
+  /* Simple mode, off-screen kingdoms and hidden documents get no flash box
+     at all; the timers above still expire so a return never replays it. */
+  [data-display-mode='world']
+    .kingdom-region[data-kingdom-visible]
+    .party-pulse::before {
     content: '';
     position: absolute;
     inset: 0;
     border: 1px solid var(--accent);
     border-radius: inherit;
     background: color-mix(in srgb, var(--accent) 27%, transparent);
-    opacity: 0;
-    animation: party-pulse calc(var(--party-highlight-duration) / 2) ease-out 2;
-  }
-  [data-display-mode='simple'] .party-pulse::before {
-    visibility: hidden;
-  }
-}
-@keyframes party-pulse {
-  35% {
-    opacity: 1;
+    opacity: var(--party-flash, 0);
   }
 }
 .expedition.closed-issue {
