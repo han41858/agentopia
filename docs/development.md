@@ -187,7 +187,7 @@ PR 복구 상태를 소비할 때는 다음 필드를 대조합니다.
 
 ### 상태 기록 공통 필드
 
-진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/5714891f1f872a57c15341dc65dac8112b000670/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
+진행 댓글의 상태 표식은 내부 상태를 그대로 두고 최상위에 `common` 객체를 함께 기록합니다. `common`은 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-state.md) 버전 1을 따르며, 개발 실행과 완료·동기화 단계의 기록이 모두 [journal.mjs](../.github/scripts/ai-development/journal.mjs)를 거치므로 한 곳에서 만듭니다. 기록할 때마다 현재 내부 상태에서 새로 만들고 이전 표식의 `common`은 이어 쓰지 않습니다.
 
 - 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. 내부 상태에 이슈 번호, 실행 ID, 시도 번호가 없거나 아래 표에 없는 상태이면 `common`을 기록하지 않으며, 그 기록은 구형으로 남습니다.
 - `runId`와 `attempt`는 내부 상태와 같이 이 상태를 소유한 개발 실행입니다. 완료·동기화 단계가 상태를 갱신해도 바뀌지 않습니다.
@@ -361,11 +361,11 @@ jq '{environment: "agentopia-preview", vercel: {
 
 ### 공통 지침 적용 기록
 
-자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/5714891f1f872a57c15341dc65dac8112b000670/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/5714891f1f872a57c15341dc65dac8112b000670/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/5714891f1f872a57c15341dc65dac8112b000670/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
+자동화 자체를 직접 검토할 때는 [ai-native 운영 지침](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation.md)과 [점검표](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-checklist.md)를 참고합니다. Agentopia의 운영 기준과 요청 범위 안에서 필요한 항목을 검토합니다. [점검표의 적용 기록](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-checklist.md#적용-기록) 항목은 아래와 같습니다.
 
 | 항목                       | 현재 값                                                                                                                       |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 검토한 ai-native 커밋      | `5714891f1f872a57c15341dc65dac8112b000670`                                                                                    |
+| 검토한 ai-native 커밋      | `7f5fe53648a897ba7207975532bf85383467ff00`                                                                                    |
 | 자동화 엔진                | [ai-dev-workflows](https://github.com/han41858/ai-dev-workflows)와 Agentopia 부모 통합 검증.                                  |
 | 프로젝트 설정 위치         | 한도는 `.github/ai-development.json`, 모델 이름과 키는 `ai-development` Environment, 필수 검사는 `.github/rulesets/main.json` |
 | 기준 브랜치                | `main` 하나. 작업 분기 기준이자 PR 대상이며 운영 배포 기준입니다.                                                             |
