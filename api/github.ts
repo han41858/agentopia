@@ -72,6 +72,7 @@ export default async function handler(
       request.method,
       request.headers.authorization,
       upload?.ticket,
+      request.headers['x-agentopia-cache-renewal'] === '1',
     );
     return {
       result,

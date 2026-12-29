@@ -1958,6 +1958,8 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
     );
   }, alpha);
   const requests: [string, string | null, string | undefined][] = [];
+  const full = 'v2.signed.initial.fixture-payload';
+  const renewal = 'v2.signed.renewed';
   let deny = false;
   await page.route('**/api/github?**', async (route) => {
     const req = route.request();
@@ -1973,26 +1975,33 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
         status: 403,
         json: { error: '접근 권한이 없습니다.' },
       });
-    return route.fulfill({
-      json: { ...alphaReport, refreshTicket: 'signed-fixture' },
-    });
+    const ticket =
+      req.headers()['x-agentopia-cache-renewal'] === '1' &&
+      req.method() === 'POST'
+        ? { refreshTicketRenewal: renewal }
+        : { refreshTicket: full };
+    return route.fulfill({ json: { ...alphaReport, ...ticket } });
   });
   await page.goto('/');
   await expect(page.locator('.monster-marker').first()).toBeVisible();
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  await refresh.click();
+  await expect.poll(() => requests.at(-1)).toEqual(['POST', full, '1']);
   deny = true;
-  await page.getByRole('button', { name: '새로 고침' }).click();
+  await refresh.click();
   await expect(page.locator('.monster-marker')).toHaveCount(0);
   await expect(page.locator('.facility-marker')).toHaveCount(0);
   expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([alpha]);
   expect(page.url()).not.toContain('github_pat_ui_test');
   expect(requests).toEqual([
     ['GET', null, '0'],
-    ['POST', 'signed-fixture', '1'],
+    ['POST', full, '1'],
+    ['POST', `${renewal}.fixture-payload`, '1'],
   ]);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
-    'signed-fixture',
+    'fixture-payload',
   );
-  await page.getByRole('button', { name: '새로 고침' }).click();
+  await refresh.click();
   await expect.poll(() => requests.at(-1)).toEqual(['GET', null, '1']);
 });
 

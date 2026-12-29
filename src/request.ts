@@ -30,7 +30,9 @@ export async function request<T>(
     body: ticket || undefined,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(ticket !== undefined ? { 'X-Agentopia-Cache': '1' } : {}),
+      ...(ticket !== undefined
+        ? { 'X-Agentopia-Cache': '1', 'X-Agentopia-Cache-Renewal': '1' }
+        : {}),
       ...(repeat === undefined
         ? {}
         : { 'X-Agentopia-Refresh-Repeat': repeat ? '1' : '0' }),
@@ -58,6 +60,15 @@ export async function request<T>(
       Number.isFinite(body.retryAt) ? body.retryAt : undefined,
     );
   return body as T;
+}
+
+export function renewRefreshTicket(ticket?: string, renewal?: string) {
+  if (!ticket || !renewal || !/^v2\.[\w-]+\.[\w-]+$/.test(renewal)) return;
+  const parts = ticket.split('.');
+  // Reattach only the body sent with this request. The server verifies the
+  // complete ticket again before using it.
+  if (parts.length === 4 && parts[0] === 'v2' && parts[3])
+    return `${renewal}.${parts[3]}`;
 }
 
 export function requestHeritage(

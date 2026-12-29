@@ -170,12 +170,12 @@ export async function githubGet(
       return response;
     };
     let response = await send();
-    if (response.status === 304 && !previous) {
+    if (response.status === 304 && !conditional) {
       observeGitHub(repo, endpoint, 'request');
       response = await send();
     }
     let result: QueryResponse;
-    if (response.status === 304 && previous) {
+    if (response.status === 304 && previous && conditional) {
       recordRefreshRestOutcome('revalidated');
       result = { ...previous, checkedAt: Date.now() };
     } else {

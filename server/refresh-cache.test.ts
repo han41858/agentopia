@@ -150,7 +150,12 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
       });
     },
   );
-  async function refresh(ticket = '', token = 'Bearer fixture', cache = true) {
+  async function refresh(
+    ticket = '',
+    token = 'Bearer fixture',
+    cache = true,
+    renew = false,
+  ) {
     calls.length = 0;
     const before = upstream.mock.callCount();
     const request = Object.assign(
@@ -161,6 +166,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
         headers: {
           authorization: token,
           ...(cache ? { 'x-agentopia-cache': '1' } : {}),
+          ...(renew ? { 'x-agentopia-cache-renewal': '1' } : {}),
           'x-agentopia-refresh-repeat': ticket ? '1' : '0',
         },
       },
@@ -195,6 +201,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
     if (status === 200) {
       const report = { ...data };
       delete report.refreshTicket;
+      delete report.refreshTicketRenewal;
       const reportBytes = Buffer.byteLength(JSON.stringify(report));
       assert.equal(metrics.reportBytes, reportBytes);
       assert.equal(
@@ -320,6 +327,66 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(rejected.metrics.ticket, 'rejected');
   assert.equal(rejected.metrics.requestBytes, undefined);
   assert.equal(rejected.metrics.requests, 0);
+
+  denied = false;
+  fullPage = false;
+  const legacy = await refresh();
+  const legacyRepeat = await refresh(legacy.data.refreshTicket);
+  const legacyCalls = [...calls];
+  const refreshSplit = (ticket: string, token = 'Bearer fixture') =>
+    refresh(ticket, token, true, true);
+  const migrated = await refreshSplit(legacyRepeat.data.refreshTicket);
+  assert.equal(migrated.metrics.ticket, 'accepted');
+  const full = migrated.data.refreshTicket as string;
+  assert.match(full, /^v2\./);
+  const renew = await refreshSplit(full);
+  assert.deepEqual(calls, legacyCalls);
+  assert.equal(renew.metrics.requests, legacyRepeat.metrics.requests);
+  assert.equal(renew.data.refreshTicket, undefined);
+  assert.deepEqual(renew.data.quests, migrated.data.quests);
+  const transfer = (round: typeof renew) =>
+    (round.metrics.requestTicketBytes ?? 0) +
+    (round.metrics.responseTicketBytes ?? 0);
+  assert.ok(transfer(renew) < transfer(legacyRepeat) * 0.75);
+
+  const payload = full.split('.')[3];
+  const prefix = renew.data.refreshTicketRenewal as string;
+  assert.match(prefix, /^v2\.[^.]+\.[^.]+$/);
+  const attach = (renewal: string) => `${renewal}.${payload}`;
+  const renewed = attach(prefix);
+  now += 61_000;
+  const rechecked = await refreshSplit(renewed);
+  assert.equal(rechecked.metrics.ticket, 'accepted');
+  assert.ok(calls.some((c) => c.path === '/issues' && c.status === 304));
+  assert.equal(rechecked.data.refreshTicket, undefined);
+  const latest = attach(rechecked.data.refreshTicketRenewal);
+  await refreshSplit(latest);
+  assert.ok(calls.every((c) => c.path !== '/issues' && c.path !== '/pulls'));
+
+  for (const [ticket, token] of [
+    [prefix, 'Bearer fixture'],
+    [`${prefix}.${payload}A`, 'Bearer fixture'],
+    [attach(`${prefix}A`), 'Bearer fixture'],
+    [latest, 'Bearer different'],
+  ]) {
+    const recovered = await refreshSplit(ticket, token);
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.metrics.ticket, 'invalid');
+    assert.match(recovered.data.refreshTicket, /^v2\./);
+    assert.ok(calls.every((c) => c.etag === null));
+  }
+  denied = true;
+  const revokedSplit = await refreshSplit(latest);
+  assert.equal(revokedSplit.status, 403);
+  assert.equal(revokedSplit.data.refreshTicket, undefined);
+  assert.equal(revokedSplit.data.refreshTicketRenewal, undefined);
+  denied = false;
+  now += 2 * 60 * 60_000;
+  const expired = await refreshSplit(latest);
+  assert.equal(expired.status, 200);
+  assert.equal(expired.metrics.ticket, 'expired');
+  assert.match(expired.data.refreshTicket, /^v2\./);
+  assert.ok(calls.every((c) => c.etag === null));
 });
 
 test('refresh tickets retain issue window evidence without extending detail retention', async (t) => {

@@ -36,14 +36,14 @@ export async function githubResponse(
   method: string | undefined,
   authorization?: string,
   ticket?: string,
+  renewTicket = false,
 ) {
+  const load = () =>
+    loadGitHubResponse(url, method, authorization, ticket, renewTicket);
   // Heritage combines independent metrics and keeps successful partial results.
-  if (url.searchParams.get('heritage') === '1')
-    return loadGitHubResponse(url, method, authorization, ticket);
+  if (url.searchParams.get('heritage') === '1') return load();
   const scope: { error?: GitHubError } = {};
-  const result = await rateLimitRequest.run(scope, () =>
-    loadGitHubResponse(url, method, authorization, ticket),
-  );
+  const result = await rateLimitRequest.run(scope, load);
   return scope.error ? limitedResponse(scope.error) : result;
 }
 
@@ -157,6 +157,7 @@ async function loadReportRoute(
   authorization: string | undefined,
   cacheReport: boolean,
   ticket: string | undefined,
+  renewTicket: boolean,
 ): Promise<RouteResponse> {
   const force = url.searchParams.get('refresh') === '1';
   const loadReport = () =>
@@ -187,15 +188,20 @@ async function loadReportRoute(
   const {
     result: [result, branchResult],
     refreshTicket,
-  } =
-    cacheReport && authorization
-      ? await withRefreshCache(
-          region.slug,
-          authorization,
-          ticket ?? '',
-          loadReport,
-        )
-      : { result: await loadReport(), refreshTicket: undefined };
+    refreshTicketRenewal,
+  } = cacheReport && authorization
+    ? await withRefreshCache(
+        region.slug,
+        authorization,
+        ticket ?? '',
+        loadReport,
+        renewTicket,
+      )
+    : {
+        result: await loadReport(),
+        refreshTicket: undefined,
+        refreshTicketRenewal: undefined,
+      };
   const branchWarning = branchResult?.branchFailed
     ? '브랜치 목록'
     : branchResult?.backlogFailed
@@ -211,11 +217,14 @@ async function loadReportRoute(
       branchInventory: branchResult?.branchInventory,
       plazaBacklog: branchResult?.plazaBacklog,
       refreshTicket,
+      refreshTicketRenewal,
     }),
-    // The ASCII ticket is serialized as the last property, including its comma.
+    // Only one ASCII ticket field is sent; count it with its leading comma.
     reportTicketBytes: refreshTicket
       ? refreshTicket.length + ',"refreshTicket":""'.length
-      : 0,
+      : refreshTicketRenewal
+        ? refreshTicketRenewal.length + ',"refreshTicketRenewal":""'.length
+        : 0,
   };
 }
 
@@ -225,6 +234,7 @@ async function loadRepoRoute(
   authorization: string | undefined,
   cacheReport: boolean,
   ticket: string | undefined,
+  renewTicket: boolean,
 ): Promise<RouteResponse> {
   if (url.searchParams.get('heritage') === '1')
     return reply(200, await repositoryHeritage(region, authorization));
@@ -244,7 +254,14 @@ async function loadRepoRoute(
     return reply(200, await repositoryInfo(region, authorization));
   if (pull !== null)
     return reply(200, await pullReviews(region, pull, authorization));
-  return loadReportRoute(region, url, authorization, cacheReport, ticket);
+  return loadReportRoute(
+    region,
+    url,
+    authorization,
+    cacheReport,
+    ticket,
+    renewTicket,
+  );
 }
 
 function errorResponse(url: URL, error: unknown): RouteResponse {
@@ -269,8 +286,9 @@ function errorResponse(url: URL, error: unknown): RouteResponse {
 async function loadGitHubResponse(
   url: URL,
   method: string | undefined,
-  authorization?: string,
-  ticket?: string,
+  authorization: string | undefined,
+  ticket: string | undefined,
+  renewTicket: boolean,
 ): Promise<RouteResponse> {
   const cacheReport = isRefreshCacheRequest(url, authorization, ticket);
   if (method !== 'GET' && !(method === 'POST' && cacheReport))
@@ -288,6 +306,7 @@ async function loadGitHubResponse(
       authorization,
       cacheReport,
       ticket,
+      renewTicket,
     );
   } catch (error) {
     return errorResponse(url, error);
