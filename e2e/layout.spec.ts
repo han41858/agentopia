@@ -5305,6 +5305,18 @@ for (const [width, deviceScale] of [
           await expect(plus).toBeHidden();
         }
         const select = page.getByRole('combobox', { name: '지도 배율 선택' });
+        const targets = kingdom.locator(
+          touch
+            ? '.facility-marker, .heritage-slot, [data-road-role="road"]'
+            : '.facility-marker, .heritage-slot',
+        );
+        // 기본 배율에서는 최소 터치 영역을 그대로 지킵니다.
+        const baseTargets = await boxes(targets);
+        expect(baseTargets.length).toBeGreaterThan(0);
+        for (const box of baseTargets) {
+          expect(Math.round(box.width)).toBeGreaterThanOrEqual(touchTarget);
+          expect(Math.round(box.height)).toBeGreaterThanOrEqual(touchTarget);
+        }
         async function setExtreme(value: 60 | 150) {
           if (touch) {
             await page.getByRole('button', { name: '상단 도구 열기' }).tap();
@@ -5357,14 +5369,17 @@ for (const [width, deviceScale] of [
           } else {
             await expect(root).toHaveCSS('background-image', 'none');
           }
-          const targets = kingdom.locator(
-            touch
-              ? '.facility-marker, .heritage-slot, [data-road-role="road"]'
-              : '.facility-marker, .heritage-slot',
-          );
-          for (const box of await boxes(targets)) {
-            expect(Math.round(box.width)).toBeGreaterThanOrEqual(touchTarget);
-            expect(Math.round(box.height)).toBeGreaterThanOrEqual(touchTarget);
+          // 터치 영역도 사용자 배율을 그대로 따릅니다(60%에서 44px → 약 26.4px).
+          const scaledTargets = await boxes(targets);
+          expect(scaledTargets).toHaveLength(baseTargets.length);
+          for (const [index, box] of scaledTargets.entries()) {
+            const base = baseTargets[index];
+            expect(
+              Math.abs(box.width - (base.width * value) / 100),
+            ).toBeLessThanOrEqual(1.5);
+            expect(
+              Math.abs(box.height - (base.height * value) / 100),
+            ).toBeLessThanOrEqual(1.5);
           }
           const bounds = await relativeKingdomBoxes(flow);
           expectMasonryOrder(bounds);
@@ -5466,6 +5481,176 @@ for (const [width, deviceScale] of [
           .toBeGreaterThan(0);
         await palace.tap();
         await expect(page.getByRole('dialog')).toBeVisible();
+      });
+    });
+  }
+}
+
+// 왕국 하나만 두어 줄바꿈·메이슨리 재배치 없이 개별 요소의 크기 변화만 봅니다.
+const zoomedParts = {
+  palace: '.kingdom',
+  heritage: '.heritage-slot',
+  heritageArt: '.heritage-building',
+  facility: '.facility-marker',
+  monster: '.monster-marker',
+  expedition: '.expedition',
+  road: '.branch-road-node[data-road-role="road"]',
+  plaza: '.branch-road-node[data-road-role="plaza"]',
+  wall: '.kingdom-wall',
+} as const;
+
+for (const width of [1280, 390, 320]) {
+  for (const mode of ['world', 'simple'] as const) {
+    const touch = width < 640;
+    test.describe(`지도 배율 비례 · ${width}px · ${mode}`, () => {
+      test.use({
+        viewport: { width, height: 800 },
+        hasTouch: touch,
+        reducedMotion: 'reduce',
+      });
+
+      test('왕국 내부의 크기·간격·터치 영역이 사용자 배율에 비례한다', async ({
+        page,
+      }, testInfo) => {
+        const github = await mockGitHub(page);
+        const map = page.locator('.map-viewport');
+        const area = map.locator('.kingdom-region').first();
+        const chrome = page.locator(
+          '.world-heading, .world-footer, .header-bookmark, .world-controls > button:visible, .map-zoom',
+        );
+        // 왕국 구역의 왼쪽 위를 원점으로 한 화면 좌표입니다.
+        const measure = async () => {
+          const [origin] = await boxes(area);
+          const parts: Record<string, Box[]> = {};
+          for (const [name, selector] of Object.entries(zoomedParts)) {
+            parts[name] = (await boxes(area.locator(selector))).map((box) => ({
+              ...box,
+              x: box.x - origin.x,
+              y: box.y - origin.y,
+            }));
+          }
+          return { area: origin, parts };
+        };
+        const open = async (zoom: number) => {
+          const params = new URLSearchParams({ repo: alpha, mode });
+          if (zoom !== 100) params.set('zoom', String(zoom));
+          await page.goto(`/?${params}`);
+          await settled(page);
+          await expect(map).toHaveAttribute('data-map-zoom', String(zoom));
+          await expect(area.locator('.heritage-slot').first()).toBeVisible();
+          await expect(
+            area.locator('.branch-road-lines path').first(),
+          ).toBeAttached();
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          await afterKingdomLayout(page);
+        };
+
+        const hitAreas = (parts: Record<string, Box[]>) => [
+          ...parts.heritage,
+          ...parts.facility,
+          ...parts.road,
+        ];
+        await open(100);
+        const base = await measure();
+        const baseChrome = await boxes(chrome);
+        const calls = github.calls.length;
+        for (const [name, items] of Object.entries(base.parts))
+          expect(items.length, name).toBeGreaterThan(0);
+        if (touch) {
+          // 기본 배율에서는 기기별 기본 축척과 무관하게 44px 터치 영역을 지킵니다.
+          for (const name of ['heritage', 'facility', 'road', 'expedition'])
+            for (const box of base.parts[name]) {
+              expect(Math.round(box.width), name).toBeGreaterThanOrEqual(
+                touchTarget,
+              );
+              expect(Math.round(box.height), name).toBeGreaterThanOrEqual(
+                touchTarget,
+              );
+            }
+        }
+
+        const report: Record<string, unknown> = {};
+        for (const zoom of [60, 80, 150]) {
+          await open(zoom);
+          const ratio = zoom / 100;
+          const scaled = await measure();
+          // 브라우저 zoom은 상자를 기기 픽셀에 맞추므로 크기에는 1px 남짓의
+          // 오차를 둡니다. 번호 글자의 줄 높이도 글꼴 픽셀 맞춤으로 줄마다 1px쯤
+          // 달라지므로, 여러 줄이 쌓이는 위치와 전체 크기에는 1%를 더 허용합니다.
+          const near = (
+            actual: number,
+            expected: number,
+            label: string,
+            stacked = false,
+          ) =>
+            expect(
+              Math.abs(actual - expected),
+              `${zoom}% ${label}: ${actual} ≠ ${expected}`,
+            ).toBeLessThanOrEqual(1.5 + (stacked ? expected * 0.01 : 0));
+          near(scaled.area.width, base.area.width * ratio, 'area width', true);
+          near(
+            scaled.area.height,
+            base.area.height * ratio,
+            'area height',
+            true,
+          );
+          for (const [name, items] of Object.entries(base.parts)) {
+            const now = scaled.parts[name];
+            expect(now, name).toHaveLength(items.length);
+            // 성벽은 왕국 전체를 감싸므로 쌓인 줄 높이의 오차를 함께 받습니다.
+            const stacked = name === 'wall';
+            for (const [index, box] of items.entries()) {
+              const label = `${name}[${index}]`;
+              near(
+                now[index].width,
+                box.width * ratio,
+                `${label} width`,
+                stacked,
+              );
+              near(
+                now[index].height,
+                box.height * ratio,
+                `${label} height`,
+                stacked,
+              );
+              near(now[index].x, box.x * ratio, `${label} x`, true);
+              near(now[index].y, box.y * ratio, `${label} y`, true);
+            }
+          }
+          // 배율을 바꿔도 터치 영역이 새로 겹치지 않습니다.
+          expect(overlappingPairs(hitAreas(scaled.parts))).toEqual(
+            overlappingPairs(hitAreas(base.parts)),
+          );
+          // 지도 밖의 도구·범례·배율 조절은 크기와 위치가 그대로입니다.
+          expect(await boxes(chrome)).toEqual(baseChrome);
+          report[zoom] = {
+            heritage: scaled.parts.heritage[0],
+            facility: scaled.parts.facility[0],
+          };
+        }
+        if (touch) {
+          // 줌 아웃하면 터치 영역도 함께 줄고(60%에서 44px → 약 26.4px),
+          // 작아진 대상도 그대로 눌립니다.
+          const [baseRoad] = base.parts.road;
+          expect(Math.round(baseRoad.height)).toBe(touchTarget);
+          await open(60);
+          const [road] = await boxes(area.locator(zoomedParts.road));
+          expect(road.height).toBeCloseTo(touchTarget * 0.6, 0);
+          await area.getByRole('button', { name: /PR #11/ }).tap();
+        } else {
+          await open(60);
+          await area.getByRole('button', { name: /PR #11/ }).click();
+        }
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Tab');
+        await testInfo.attach('proportional-zoom', {
+          body: JSON.stringify({ width, mode, base: base.parts, report }),
+          contentType: 'application/json',
+        });
+        // 배율과 무관하게 방문마다 같은 수의 조회만 일어납니다(100% 한 번,
+        // 60·80·150%, 다시 60%).
+        expect(github.calls).toHaveLength(calls * 5);
       });
     });
   }
