@@ -1,6 +1,8 @@
 import { repositorySlug } from '../server/model.ts';
 import type { Repository } from '../server/model.ts';
 import { forgetPrivateHistory } from './repository-history.ts';
+import { forgetPrivatePwaWorld, newStorageId } from './pwa-world.ts';
+import type { WorldAuthorization } from './pwa-world.ts';
 
 export const initialRepositories: Repository[] = [
   { slug: 'han41858/agentopia', private: false },
@@ -35,11 +37,35 @@ export function readToken() {
   }
 }
 
-export function storeToken(token: string) {
+export function readWorldAuthorization(
+  ensureRevision = false,
+): WorldAuthorization | undefined {
   try {
     const settings = storedSettings();
+    const token = typeof settings.token === 'string' ? settings.token : '';
+    let revision =
+      typeof settings.worldRevision === 'string' ? settings.worldRevision : '';
+    if (token && !revision && ensureRevision) {
+      revision = newStorageId();
+      localStorage.setItem(
+        settingsKey,
+        JSON.stringify({ ...settings, worldRevision: revision }),
+      );
+    }
+    return { token, revision };
+  } catch {
+    return undefined;
+  }
+}
+
+export function storeToken(token: string) {
+  let currentRevision: string | undefined;
+  try {
+    const settings = storedSettings();
+    const previous = typeof settings.token === 'string' ? settings.token : '';
+    if (previous === token) return;
     // Keep the pending configuration, but not private entries tied to old auth.
-    if (settings.token !== token && Array.isArray(settings.repositories)) {
+    if (Array.isArray(settings.repositories)) {
       settings.repositories = (settings.repositories as unknown[]).filter(
         (repo) =>
           !(
@@ -50,12 +76,18 @@ export function storeToken(token: string) {
           ),
       );
     }
-    localStorage.setItem(settingsKey, JSON.stringify({ ...settings, token }));
+    const worldRevision = newStorageId();
+    localStorage.setItem(
+      settingsKey,
+      JSON.stringify({ ...settings, token, worldRevision }),
+    );
+    currentRevision = worldRevision;
   } catch {
     // Authentication can still change in the current tab.
   }
-  // Private history entries were only confirmed with the previous token.
+  // Rotate the authorization before purging so a delayed tab cannot reuse it.
   forgetPrivateHistory();
+  forgetPrivatePwaWorld(currentRevision);
 }
 
 export function readLegacyWorld(token: string) {

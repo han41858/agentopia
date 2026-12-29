@@ -4,9 +4,18 @@ import {
   initialRepositories,
   readLegacyWorld,
   readToken,
+  readWorldAuthorization,
 } from './settings.ts';
 import type { GitHubSettings } from './settings.ts';
 import { readHistory } from './repository-history.ts';
+import {
+  authorizedPwaRepositories,
+  forgetPrivatePwaWorld,
+  newStorageId,
+  pwaWorldKey,
+  readPwaWorld,
+} from './pwa-world.ts';
+import type { PwaWorld, WorldAuthorization } from './pwa-world.ts';
 
 export type DisplayMode = 'world' | 'simple';
 
@@ -38,7 +47,7 @@ function displayMode(value: string | null): DisplayMode {
 }
 
 export function hasWorldConfiguration(params: URLSearchParams) {
-  return params.has('repo') || params.has('mode');
+  return params.has('repo') || params.has('mode') || params.has('zoom');
 }
 
 export function readWorldConfiguration(
@@ -109,25 +118,202 @@ export function currentWorld() {
   return readWorldConfiguration(new URLSearchParams(location.search));
 }
 
-export function replaceWorld(configuration: WorldConfiguration) {
+function updateWorldAddress(configuration: WorldConfiguration) {
   const next = worldUrl(new URL(location.href), configuration);
   if (next.href !== location.href)
     history.replaceState(history.state, '', next);
 }
 
+export function replaceWorld(configuration: WorldConfiguration) {
+  updateWorldAddress(configuration);
+  rememberCurrentWorld();
+}
+
+type RepositoryAccess = boolean | 'denied';
+type PwaSession = {
+  auth: WorldAuthorization;
+  writer: string;
+  access: Map<string, RepositoryAccess>;
+  configuration?: WorldConfiguration;
+};
+let pwaSession: PwaSession | undefined;
+
+function sameAuthorization(
+  saved: WorldAuthorization,
+  current: WorldAuthorization | undefined,
+) {
+  return current?.token === saved.token && current.revision === saved.revision;
+}
+
+export function canRememberWorldAccess(token: string) {
+  const current = readWorldAuthorization();
+  return (
+    current?.token === token &&
+    (!pwaSession || sameAuthorization(pwaSession.auth, current))
+  );
+}
+
+function writePwaWorld(world: PwaWorld, auth: WorldAuthorization) {
+  const next = JSON.stringify(world);
+  if (!sameAuthorization(auth, readWorldAuthorization())) return false;
+  if (localStorage.getItem(pwaWorldKey) !== next) {
+    localStorage.setItem(pwaWorldKey, next);
+    const current = readWorldAuthorization();
+    // A concurrent change can land between the read and write in another tab.
+    if (!sameAuthorization(auth, current)) {
+      if (localStorage.getItem(pwaWorldKey) === next)
+        forgetPrivatePwaWorld(current?.revision);
+      return false;
+    }
+  }
+  return true;
+}
+
+function rememberPwaWorld(session: PwaSession, world: WorldConfiguration) {
+  const { access, auth, writer } = session;
+  const repositories = world.slugs.flatMap((slug) => {
+    const visibility = access.get(slug);
+    if (
+      visibility === 'denied' ||
+      (visibility !== false && (!auth.token || !auth.revision))
+    )
+      return [];
+    return [
+      {
+        slug,
+        private: visibility !== false,
+        sleeping: world.sleeping?.includes(slug) ?? false,
+      },
+    ];
+  });
+  if (
+    writePwaWorld(
+      {
+        version: 1,
+        writer,
+        revision: auth.revision,
+        mode: world.mode,
+        zoom: world.zoom ?? defaultMapZoom,
+        repositories,
+      },
+      auth,
+    )
+  )
+    session.configuration = world;
+}
+
+export function rememberCurrentWorld() {
+  try {
+    if (pwaSession) rememberPwaWorld(pwaSession, currentWorld());
+  } catch {
+    // The address remains the source of truth without storage.
+  }
+}
+
+export function rememberWorldAccess(
+  token: string,
+  observed: ReadonlyMap<string, RepositoryAccess>,
+) {
+  if (!observed.size || !canRememberWorldAccess(token)) return;
+  try {
+    const auth = readWorldAuthorization();
+    if (!auth || auth.token !== token) return;
+    const session = pwaSession;
+    if (session && !sameAuthorization(session.auth, auth)) return;
+    for (const [slug, visibility] of observed)
+      session?.access.set(slug, visibility);
+
+    const stored = readPwaWorld();
+    if (!stored) return;
+    if (session?.configuration && stored.writer === session.writer) {
+      rememberPwaWorld(session, session.configuration);
+      return;
+    }
+    // Refreshes in another tab may remove access, but never select its world
+    // or append its repositories to the last committed PWA configuration.
+    const repositories = authorizedPwaRepositories(stored, auth).flatMap(
+      (repo) => {
+        const visibility = observed.get(repo.slug);
+        if (visibility === 'denied' || (visibility === true && !auth.token))
+          return [];
+        return visibility === true ? [{ ...repo, private: true }] : [repo];
+      },
+    );
+    if (JSON.stringify(repositories) !== JSON.stringify(stored.repositories))
+      writePwaWorld({ ...stored, revision: auth.revision, repositories }, auth);
+  } catch {
+    // Access handling on the map does not depend on persistence.
+  }
+}
+
+export function resetPwaWorldAuthorization(token: string) {
+  if (!pwaSession) return;
+  const auth = readWorldAuthorization(true);
+  if (!auth || auth.token !== token) return;
+  pwaSession.auth = auth;
+  pwaSession.configuration = undefined;
+  for (const slug of currentWorld().slugs) {
+    if (pwaSession.access.get(slug) !== false)
+      pwaSession.access.set(slug, 'denied');
+  }
+}
+
 export function initializeWorld(): GitHubSettings {
-  const token = readToken();
   cleanWorldAddress();
+  const token = readToken();
   const params = new URLSearchParams(location.search);
-  if (!hasWorldConfiguration(params)) {
+  const installed =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const explicit = installed
+    ? hasWorldConfiguration(params)
+    : params.has('repo') || params.has('mode');
+
+  pwaSession = undefined;
+  if (installed) {
+    try {
+      const auth = readWorldAuthorization(true);
+      if (auth?.token === token) {
+        const known = [...initialRepositories, ...readHistory()];
+        pwaSession = {
+          auth,
+          writer: newStorageId(),
+          access: new Map(known.map(({ slug, private: flag }) => [slug, flag])),
+        };
+        const saved = explicit ? undefined : readPwaWorld();
+        if (saved && saved.zoom >= minMapZoom && saved.zoom <= maxMapZoom) {
+          const repositories = authorizedPwaRepositories(saved, auth);
+          updateWorldAddress({
+            slugs: repositories.map(({ slug }) => slug),
+            sleeping: repositories
+              .filter((repo) => repo.sleeping)
+              .map(({ slug }) => slug),
+            mode: saved.mode,
+            zoom: saved.zoom,
+          });
+          for (const repo of repositories)
+            pwaSession.access.set(repo.slug, repo.private);
+          rememberCurrentWorld();
+          return { token, repositories };
+        }
+      }
+    } catch {
+      // Keep the normal initial world if the snapshot cannot be restored.
+    }
+  }
+
+  if (!explicit) {
     try {
       const legacy = readLegacyWorld(token);
       if (legacy) {
-        replaceWorld({
+        updateWorldAddress({
           slugs: legacy.repositories.map(({ slug }) => slug),
           mode: displayMode(legacy.mode),
           zoom: readMapZoom(params.get('zoom')),
         });
+        for (const repo of legacy.repositories)
+          pwaSession?.access.set(repo.slug, repo.private);
+        rememberCurrentWorld();
         try {
           clearLegacyWorld();
         } catch {
@@ -139,6 +325,7 @@ export function initializeWorld(): GitHubSettings {
       // Keep the legacy data if the address could not be updated.
     }
   }
+  rememberCurrentWorld();
   const { slugs, sleeping } = readWorldConfiguration(params);
   const knownPrivate = sleeping
     ? new Set(

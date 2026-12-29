@@ -5,6 +5,7 @@ import {
   readWorldConfiguration,
   worldUrl,
 } from './world-url.ts';
+import { authorizedPwaRepositories, parsePwaWorld } from './pwa-world.ts';
 
 test('월드 URL은 첫 저장소 순서를 유지하고 중복과 잘못된 값을 제외한다', () => {
   const params = new URLSearchParams(
@@ -121,5 +122,64 @@ test('배율을 주소에 기록하되 이전 주소와 호환된다', () => {
     worldUrl(url, { ...configuration, zoom: 100 }).searchParams.has('zoom'),
     false,
   );
-  assert.equal(hasWorldConfiguration(new URLSearchParams('zoom=80')), false);
+  assert.equal(hasWorldConfiguration(new URLSearchParams('zoom=80')), true);
+  assert.equal(hasWorldConfiguration(new URLSearchParams('zoom=')), true);
+});
+
+test('PWA 저장 구성은 빈 목록을 허용하고 손상된 구성은 복원하지 않는다', () => {
+  const saved = {
+    version: 1,
+    writer: 'page',
+    revision: '',
+    mode: 'simple',
+    zoom: 80,
+    repositories: [],
+  };
+  assert.deepEqual(parsePwaWorld(JSON.stringify(saved)), saved);
+  assert.equal(parsePwaWorld('{'), undefined);
+  for (const invalid of [
+    { version: 2 },
+    { zoom: 80.5 },
+    { mode: 'unknown' },
+    { repositories: [{ slug: 'bad/path/format', sleeping: false }] },
+    { repositories: [{ slug: 'org/project' }] },
+  ]) {
+    assert.equal(
+      parsePwaWorld(JSON.stringify({ ...saved, ...invalid })),
+      undefined,
+    );
+  }
+});
+
+test('PWA 저장 구성은 현재 인증과 일치할 때만 비공개·미확인 항목을 읽는다', () => {
+  const saved = parsePwaWorld(
+    JSON.stringify({
+      version: 1,
+      writer: 'page',
+      revision: 'current',
+      mode: 'simple',
+      zoom: 80,
+      repositories: [
+        { slug: 'org/unknown', sleeping: true },
+        { slug: 'org/public', private: false, sleeping: false },
+        { slug: 'org/private', private: true, sleeping: false },
+      ],
+    }),
+  );
+  assert.ok(saved);
+  for (const auth of [
+    { token: '', revision: 'current' },
+    { token: 'placeholder', revision: 'different' },
+  ]) {
+    assert.deepEqual(authorizedPwaRepositories(saved, auth), [
+      { slug: 'org/public', private: false, sleeping: false },
+    ]);
+  }
+  assert.deepEqual(
+    authorizedPwaRepositories(saved, {
+      token: 'placeholder',
+      revision: 'current',
+    }).map(({ slug }) => slug),
+    ['org/unknown', 'org/public', 'org/private'],
+  );
 });

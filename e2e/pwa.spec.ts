@@ -1,9 +1,40 @@
 import type { Page } from '@playwright/test';
-import { alpha, empty } from './fixtures.ts';
+import { added, alpha, empty, emptyReport } from './fixtures.ts';
 import { mockGitHub, openWorld, settled } from './github.ts';
 import { expect, test } from './test.ts';
 
 const token = 'github_pat_ui_test';
+const pwaWorldKey = 'agentopia.pwa-world.v1';
+const defaultRepo = 'han41858/agentopia';
+
+async function emulateInstalledApp(page: Page, ios = false) {
+  await page.addInitScript((ios) => {
+    if (ios) {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      return;
+    }
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const result = match(query);
+      if (query === '(display-mode: standalone)')
+        Object.defineProperty(result, 'matches', { value: true });
+      return result;
+    };
+  }, ios);
+}
+
+function storedPwaWorld(page: Page) {
+  return page.evaluate((key) => localStorage.getItem(key), pwaWorldKey);
+}
+
+async function expandTools(page: Page) {
+  const tools = page.getByRole('button', { name: '상단 도구 열기' });
+  if (await tools.isVisible()) await tools.click();
+}
+
+function repoParams(page: Page) {
+  return new URL(page.url()).searchParams.getAll('repo');
+}
 
 async function openTokenWorld(page: Page, path: string) {
   await mockGitHub(page);
@@ -151,6 +182,116 @@ for (const width of [1280, 390]) {
         empty,
         `~${alpha}`,
       ]);
+    });
+  });
+}
+
+for (const width of [390, 1280]) {
+  test.describe(`${width}px 설치 환경 모의`, () => {
+    const narrow = width === 390;
+    test.use({ viewport: { width, height: 800 }, hasTouch: narrow });
+
+    test('저장한 월드만 재실행에서 복원하고 명시 주소와 빈 구성을 우선한다', async ({
+      page,
+      context,
+    }) => {
+      await emulateInstalledApp(page, narrow);
+      const github = await mockGitHub(page);
+      const initial = new URLSearchParams([
+        ['repo', alpha],
+        ['repo', empty],
+      ]);
+      await page.goto(`/?${initial}`);
+      await settled(page);
+      await expect
+        .poll(() => storedPwaWorld(page))
+        .toContain('"private":false');
+      const openSettings = async () => {
+        await expandTools(page);
+        await page.getByRole('button', { name: '저장소 관리' }).click();
+        return page.getByRole('dialog', { name: '저장소 관리' });
+      };
+      const settings = await openSettings();
+      await settings.getByLabel('GitHub 계정 또는 저장소').fill(added);
+      await settings.getByRole('button', { name: '추가', exact: true }).click();
+      const addedHandle = settings.getByRole('button', {
+        name: `${added} 순서 변경, 3/3`,
+      });
+      await addedHandle.press('ArrowUp');
+      await settings
+        .getByRole('button', { name: `${empty} 제거`, exact: true })
+        .click();
+      await settings
+        .getByRole('button', { name: `${alpha} 왕국 잠들기` })
+        .click();
+      await settings.getByRole('button', { name: '저장', exact: true }).click();
+      await expect(settings).toBeHidden();
+      await settled(page);
+      expect(repoParams(page)).toEqual([`~${alpha}`, added]);
+
+      await expandTools(page);
+      await page.locator('.mode-switch').click();
+      if (narrow) await page.getByLabel('지도 배율 선택').selectOption('90');
+      else await page.getByRole('button', { name: '지도 축소' }).click();
+      const draft = await openSettings();
+      await draft
+        .getByRole('button', { name: `${added} 제거`, exact: true })
+        .click();
+      await draft.getByRole('button', { name: '닫기' }).click();
+
+      const saved = await storedPwaWorld(page);
+      const browser = await context.newPage();
+      await mockGitHub(browser);
+      await browser.goto('/');
+      await settled(browser);
+      expect(repoParams(browser)).toEqual([]);
+      await browser.goto(`/?repo=${empty}&mode=world`);
+      await settled(browser);
+      expect(await storedPwaWorld(browser)).toBe(saved);
+      await browser.close();
+
+      const previousCalls = github.calls.length;
+      await page.goto('/?token=ignored&other=1#map');
+      await settled(page);
+      expect(repoParams(page)).toEqual([`~${alpha}`, added]);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        'simple',
+      );
+      await expect(page.locator('.map-viewport')).toHaveAttribute(
+        'data-map-zoom',
+        '90',
+      );
+      await expect(
+        page.getByRole('button', { name: 'alpha · 잠든 왕국' }),
+      ).toBeVisible();
+      const address = new URL(page.url());
+      expect(address.searchParams.get('other')).toBe('1');
+      expect(address.searchParams.has('token')).toBe(false);
+      expect(address.hash).toBe('#map');
+      expect(
+        github.calls
+          .slice(previousCalls)
+          .filter(({ kind }) => kind === 'report')
+          .map(({ repo }) => repo),
+      ).toEqual([added]);
+
+      await page.goto('/?zoom=80');
+      await settled(page);
+      await expect(page.locator('.kingdom-region')).toHaveAccessibleName(
+        'agentopia',
+      );
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        'world',
+      );
+      expect(repoParams(page)).toEqual([]);
+      await page.goto('/?repo=');
+      await settled(page);
+      await page.goto('/');
+      await settled(page);
+      expect(repoParams(page)).toEqual(['']);
+      await expect(page.locator('.kingdom-region')).toHaveCount(0);
     });
   });
 }
@@ -347,4 +488,196 @@ test.describe('지도 배율 주소 복원과 Safe Area', () => {
     await page.reload();
     await expect(percent).toHaveText('80%');
   });
+
+  test('설치 앱의 핀치 미리보기는 재실행용 구성에 저장하지 않는다', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'CDP 터치 입력을 사용합니다.');
+    await emulateInstalledApp(page, true);
+    await mockGitHub(page);
+    await page.goto(`/?repo=${alpha}&zoom=80`);
+    await settled(page);
+    await expect.poll(() => storedPwaWorld(page)).toContain(alpha);
+    const saved = await storedPwaWorld(page);
+    const map = page.locator('.map-viewport');
+    const box = (await page.locator('.kingdom').first().boundingBox())!;
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    const points = (radius: number) => [
+      { x: x - radius, y, id: 0 },
+      { x: x + radius, y, id: 1 },
+    ];
+    const session = await page.context().newCDPSession(page);
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: points(28),
+    });
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: points(50),
+    });
+    await expect(map).toHaveAttribute('data-pinching', '');
+    expect(await storedPwaWorld(page)).toBe(saved);
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchCancel',
+      touchPoints: [],
+    });
+    await page.goto('/');
+    await expect(map).toHaveAttribute('data-map-zoom', '80');
+  });
 });
+
+async function mockPwaRepositories(page: Page, denied = () => false) {
+  await mockGitHub(page);
+  await page.route('**/api/github?**', async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    const repo = params.get('repo');
+    if (
+      params.get('measure') !== 'refresh' ||
+      (repo !== alpha && repo !== empty)
+    )
+      return route.fallback();
+    if (
+      repo === alpha &&
+      (denied() || request.headers().authorization !== `Bearer ${token}`)
+    )
+      return route.fulfill({
+        status: 404,
+        json: { error: '접근할 수 없는 저장소' },
+      });
+    return route.fulfill({
+      json: {
+        ...emptyReport,
+        branchInventory: {
+          ...emptyReport.branchInventory,
+          private: repo === alpha,
+        },
+      },
+    });
+  });
+}
+
+for (const change of ['교체', '해제']) {
+  test(`일반 탭의 토큰 ${change} 후 이전 설치 탭은 보호 항목을 다시 저장하지 않는다`, async ({
+    page,
+    context,
+  }) => {
+    await emulateInstalledApp(page);
+    await page.addInitScript((value) => {
+      const key = 'agentopia.github-settings';
+      if (!localStorage.getItem(key))
+        localStorage.setItem(key, JSON.stringify({ token: value }));
+    }, token);
+    await mockPwaRepositories(page);
+    const unknown = 'octo/unconfirmed';
+    const params = new URLSearchParams([
+      ['repo', alpha],
+      ['repo', empty],
+      ['repo', `~${unknown}`],
+    ]);
+    await page.goto(`/?${params}`);
+    await settled(page);
+    await expect
+      .poll(() => storedPwaWorld(page))
+      .toContain(`"slug":"${empty}","private":false`);
+    const previous = await storedPwaWorld(page);
+    expect(previous).toContain(alpha);
+    expect(previous).toContain(unknown);
+    expect(previous).not.toContain(token);
+
+    const browser = await context.newPage();
+    await mockPwaRepositories(browser);
+    await browser.goto(`/?repo=${empty}`);
+    await settled(browser);
+    await expandTools(browser);
+    await browser.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+    const connect = browser.getByRole('dialog', { name: 'GitHub 연결' });
+    if (change === '교체') {
+      await connect.getByLabel('GitHub 토큰').fill('github_pat_ui_replacement');
+      await connect.getByRole('button', { name: '토큰 변경' }).click();
+    } else {
+      await connect
+        .getByRole('button', { name: '현재 토큰 연결 해제' })
+        .click();
+    }
+    await expect.poll(() => storedPwaWorld(page)).not.toContain(alpha);
+    const scrubbed = await storedPwaWorld(page);
+    expect(scrubbed).not.toContain(unknown);
+    expect(scrubbed).toContain(empty);
+    await expandTools(page);
+    await page.locator('.mode-switch').click();
+    expect(await storedPwaWorld(page)).toBe(scrubbed);
+    await page.goto('/');
+    await settled(page);
+    expect(repoParams(page)).toEqual([empty]);
+  });
+}
+
+test('설치 앱에서 접근 권한을 잃은 왕국은 다음 실행에서 복원하지 않는다', async ({
+  page,
+}) => {
+  let denied = false;
+  await emulateInstalledApp(page);
+  await page.addInitScript((value) => {
+    if (!localStorage.getItem('agentopia.github-settings'))
+      localStorage.setItem(
+        'agentopia.github-settings',
+        JSON.stringify({ token: value }),
+      );
+  }, token);
+  await mockPwaRepositories(page, () => denied);
+  await page.goto(`/?repo=${alpha}`);
+  await settled(page);
+  expect(await storedPwaWorld(page)).toContain(alpha);
+  denied = true;
+  await expandTools(page);
+  await page.getByRole('button', { name: '새로 고침' }).click();
+  await expect.poll(() => storedPwaWorld(page)).not.toContain(alpha);
+  expect(repoParams(page)).toEqual([alpha]);
+  await page.goto('/');
+  await settled(page);
+  expect(repoParams(page)).toEqual(['']);
+});
+
+for (const failure of ['손상', '접근 실패']) {
+  test(`PWA 복원 저장소 ${failure} 시 기존 기본 월드로 시작한다`, async ({
+    page,
+  }) => {
+    await emulateInstalledApp(page);
+    await mockGitHub(page);
+    await page.addInitScript(
+      ({ failure, key }) => {
+        if (failure === '손상') {
+          localStorage.setItem(key, '{');
+          return;
+        }
+        const getItem = Storage.prototype.getItem;
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.getItem = function (name) {
+          if (name === key)
+            throw new DOMException('Storage blocked', 'SecurityError');
+          return getItem.call(this, name);
+        };
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key)
+            throw new DOMException('Storage blocked', 'SecurityError');
+          setItem.call(this, name, value);
+        };
+      },
+      { failure, key: pwaWorldKey },
+    );
+    const first = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).searchParams.get('repo') === defaultRepo,
+    );
+    await page.goto('/');
+    await first;
+    await settled(page);
+    expect(new URL(page.url()).search).toBe('');
+    await expect(page.locator('.kingdom-region')).toHaveAccessibleName(
+      'agentopia',
+    );
+  });
+}
