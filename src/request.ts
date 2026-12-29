@@ -1,4 +1,5 @@
 import type { Heritage } from '../server/heritage.ts';
+import type { Report } from '../server/model.ts';
 import { publishGitHubUsage } from './github-usage.tsx';
 import type {
   GitHubDebugSnapshot,
@@ -22,6 +23,8 @@ export async function request<T>(
   signal: AbortSignal,
   onUsage?: (usage?: RefreshConsumption) => void,
   ticket?: string,
+  repeat?: boolean,
+  reportRevision?: string,
 ): Promise<T> {
   const response = await fetch(`/api/github?${params}`, {
     signal,
@@ -29,7 +32,15 @@ export async function request<T>(
     body: ticket || undefined,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(ticket !== undefined ? { 'X-Agentopia-Cache': '1' } : {}),
+      ...(ticket !== undefined
+        ? { 'X-Agentopia-Cache': '1', 'X-Agentopia-Cache-Renewal': '1' }
+        : {}),
+      ...(repeat === undefined
+        ? {}
+        : { 'X-Agentopia-Refresh-Repeat': repeat ? '1' : '0' }),
+      ...(reportRevision === undefined
+        ? {}
+        : { 'X-Agentopia-Report-Revision': reportRevision }),
     },
   });
   const header = response.headers.get('X-Agentopia-GitHub-Usage');
@@ -54,6 +65,75 @@ export async function request<T>(
       Number.isFinite(body.retryAt) ? body.retryAt : undefined,
     );
   return body as T;
+}
+
+export type VersionedReport = { report: Report; revision: string };
+
+type RefreshReportResponse = {
+  reportRevision?: string;
+  refreshTicket?: string;
+  refreshTicketRenewal?: string;
+} & (
+  | (Report & { reportUnchanged?: false })
+  | (Pick<Report, 'updatedAt' | 'warnings' | 'unverified'> & {
+      reportUnchanged: true;
+    })
+);
+
+export async function requestRefreshReport(
+  params: URLSearchParams,
+  token: string,
+  signal: AbortSignal,
+  onUsage: (usage?: RefreshConsumption) => void,
+  ticket: string | undefined,
+  repeat: boolean,
+  previous?: VersionedReport,
+) {
+  const load = (revision: string) =>
+    request<RefreshReportResponse>(
+      params,
+      token,
+      signal,
+      onUsage,
+      ticket,
+      repeat,
+      revision,
+    );
+  let cached = previous;
+  let body = await load(cached?.revision ?? 'none');
+  if (
+    body.reportUnchanged &&
+    (!cached || body.reportRevision !== cached.revision)
+  ) {
+    cached = undefined;
+    body = await load('none');
+  }
+  const {
+    reportRevision: revision,
+    refreshTicket,
+    refreshTicketRenewal,
+    ...data
+  } = body;
+  const transport = { revision, refreshTicket, refreshTicketRenewal };
+  if (data.reportUnchanged) {
+    if (!cached || revision !== cached.revision)
+      throw new RequestError('이전 GitHub 리포트를 복구할 수 없습니다.', 502);
+    const { updatedAt, warnings, unverified } = data;
+    return {
+      ...transport,
+      report: { ...cached.report, updatedAt, warnings, unverified },
+    };
+  }
+  return { ...transport, report: data };
+}
+
+export function renewRefreshTicket(ticket?: string, renewal?: string) {
+  if (!ticket || !renewal || !/^v2\.[\w-]+\.[\w-]+$/.test(renewal)) return;
+  const parts = ticket.split('.');
+  // Reattach only the body sent with this request. The server verifies the
+  // complete ticket again before using it.
+  if (parts.length === 4 && parts[0] === 'v2' && parts[3])
+    return `${renewal}.${parts[3]}`;
 }
 
 export function requestHeritage(

@@ -733,6 +733,11 @@ export function regionReport(
   const limit = publicRateLimit.current;
   if (limit && limit.until > now) {
     if (!cached) throw limit.error;
+    observeGitHub(
+      region.slug,
+      '(report)',
+      cached.pending ? 'coalesced' : 'hit',
+    );
     return cached.value.then((report) => ({
       ...report,
       warnings: [...report.warnings, 'GitHub API 사용 한도'],

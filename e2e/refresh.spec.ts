@@ -1957,40 +1957,117 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
       }),
     );
   }, alpha);
-  const requests: [string, string | null][] = [];
+  const requests: [string, string | null, string | undefined][] = [];
+  const full = 'v2.signed.initial.fixture-payload';
+  const renewal = 'v2.signed.renewed';
   let deny = false;
   await page.route('**/api/github?**', async (route) => {
     const req = route.request();
     if (new URL(req.url()).searchParams.get('measure') !== 'refresh')
       return route.fallback();
-    requests.push([req.method(), req.postData()]);
+    requests.push([
+      req.method(),
+      req.postData(),
+      req.headers()['x-agentopia-refresh-repeat'],
+    ]);
     if (deny)
       return route.fulfill({
         status: 403,
         json: { error: '접근 권한이 없습니다.' },
       });
-    return route.fulfill({
-      json: { ...alphaReport, refreshTicket: 'signed-fixture' },
-    });
+    const ticket =
+      req.headers()['x-agentopia-cache-renewal'] === '1' &&
+      req.method() === 'POST'
+        ? { refreshTicketRenewal: renewal }
+        : { refreshTicket: full };
+    return route.fulfill({ json: { ...alphaReport, ...ticket } });
   });
   await page.goto('/');
   await expect(page.locator('.monster-marker').first()).toBeVisible();
+  const refresh = page.getByRole('button', { name: '새로 고침' });
+  await refresh.click();
+  await expect.poll(() => requests.at(-1)).toEqual(['POST', full, '1']);
   deny = true;
-  await page.getByRole('button', { name: '새로 고침' }).click();
+  await refresh.click();
   await expect(page.locator('.monster-marker')).toHaveCount(0);
   await expect(page.locator('.facility-marker')).toHaveCount(0);
   expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([alpha]);
   expect(page.url()).not.toContain('github_pat_ui_test');
   expect(requests).toEqual([
-    ['GET', null],
-    ['POST', 'signed-fixture'],
+    ['GET', null, '0'],
+    ['POST', full, '1'],
+    ['POST', `${renewal}.fixture-payload`, '1'],
   ]);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
-    'signed-fixture',
+    'fixture-payload',
   );
-  await page.getByRole('button', { name: '새로 고침' }).click();
-  await expect.poll(() => requests.at(-1)).toEqual(['GET', null]);
+  await refresh.click();
+  await expect.poll(() => requests.at(-1)).toEqual(['GET', null, '1']);
 });
+
+for (const mode of ['world', 'simple'] as const) {
+  test(`같은 리포트를 재사용하고 부분 실패와 변경을 반영한다 (${mode})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockGitHub(page);
+    await seedSettings(page, [alpha], mode);
+    const rounds: { revision?: string; forced: boolean }[] = [];
+    const version = 'a'.repeat(64);
+    await page.route('**/api/github?**', async (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      rounds.push({
+        revision: request.headers()['x-agentopia-report-revision'],
+        forced: params.get('refresh') === '1',
+      });
+      if (rounds.length === 1)
+        return route.fulfill({
+          json: { ...alphaReport, reportRevision: version },
+        });
+      if (rounds.length === 2)
+        return route.fulfill({
+          json: {
+            reportRevision: version,
+            reportUnchanged: true,
+            updatedAt: '2026-11-22T03:00:01Z',
+            warnings: ['Actions'],
+            unverified: { issues: [1], pulls: [11] },
+          },
+        });
+      return route.fulfill({
+        json: {
+          ...alphaReport,
+          reportRevision: 'b'.repeat(64),
+          quests: alphaReport.quests.map((quest) =>
+            quest.number === 1 ? { ...quest, title: '변경된 과제' } : quest,
+          ),
+        },
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+      'data-display-mode',
+      mode,
+    );
+    const issue = page.getByRole('button', { name: /^이슈 #1 · / });
+    await expect(issue).toHaveAccessibleName(/지도 개편/);
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    await refresh.click();
+    await expect(issue).toHaveAttribute('data-recovery', 'unverified');
+    await expect(issue).toHaveAccessibleName(/지도 개편/);
+    await settled(page);
+    await refresh.click();
+    await expect(issue).toHaveAccessibleName(/변경된 과제/);
+    await expect(issue).not.toHaveAttribute('data-recovery', 'unverified');
+    expect(rounds).toEqual([
+      { revision: 'none', forced: false },
+      { revision: version, forced: true },
+      { revision: version, forced: true },
+    ]);
+  });
+}
 
 for (const width of [390, 1280]) {
   test(`${width}px: 갱신 실패를 확인 중으로 표시하고 다음 성공에서 복구한다`, async ({

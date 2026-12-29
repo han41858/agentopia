@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import handler from '../api/github.ts';
 import { githubResponse } from './github.ts';
-import { measureRefresh } from './github-debug.ts';
+import type { GitHubDebugSnapshot } from './github-debug.ts';
 import { getReport } from './github-report.ts';
 import { maxCacheBytes, withRefreshCache } from './refresh-cache.ts';
 
@@ -24,9 +27,10 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   let pullHead = 'abc';
   let fullPage = false;
   const base = 'https://github.com/' + repo;
+  const reportTitle = '합성 리포트 제목';
   const issue = {
     number: 1,
-    title: 'Parent',
+    title: reportTitle,
     html_url: base + '/issues/1',
     state: 'open',
     comments: 1,
@@ -42,7 +46,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
     head: { ref: 'topic', sha: 'abc' },
     updated_at: '2026-11-01T00:00:00Z',
   };
-  t.mock.method(
+  const upstream = t.mock.method(
     globalThis,
     'fetch',
     async (input: string, init: RequestInit) => {
@@ -146,33 +150,107 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
       });
     },
   );
-  async function refresh(ticket = '', token = 'Bearer fixture') {
+  async function refresh(
+    ticket = '',
+    token = 'Bearer fixture',
+    cache = true,
+    renew = false,
+    revision?: string,
+  ) {
     calls.length = 0;
-    const { result, usage } = await measureRefresh(() =>
-      githubResponse(url, ticket ? 'POST' : 'GET', token, ticket),
+    const before = upstream.mock.callCount();
+    const request = Object.assign(
+      Readable.from(ticket ? [Buffer.from(ticket)] : []),
+      {
+        url: url.pathname + url.search,
+        method: ticket ? 'POST' : 'GET',
+        headers: {
+          authorization: token,
+          ...(cache ? { 'x-agentopia-cache': '1' } : {}),
+          ...(renew ? { 'x-agentopia-cache-renewal': '1' } : {}),
+          ...(revision ? { 'x-agentopia-report-revision': revision } : {}),
+          'x-agentopia-refresh-repeat': ticket ? '1' : '0',
+        },
+      },
     );
-    return { status: result.status, data: JSON.parse(result.body), usage };
+    let status = 0;
+    let header = '';
+    let body = '';
+    const response = {
+      writeHead(code: number, headers: Record<string, string>) {
+        status = code;
+        header = headers['X-Agentopia-GitHub-Usage'];
+        assert.equal(headers['Cache-Control'], 'no-store');
+      },
+      end(value: string) {
+        body = value;
+      },
+    };
+    await handler(
+      request as unknown as IncomingMessage,
+      response as unknown as ServerResponse,
+    );
+    assert.ok(header);
+    for (const value of [repo, token, reportTitle, ticket].filter(Boolean))
+      assert.ok(!header.includes(value));
+    const { refresh: usage, metrics } = JSON.parse(
+      header,
+    ) as GitHubDebugSnapshot;
+    assert.ok(metrics);
+    assert.equal(metrics.requests, upstream.mock.callCount() - before);
+    assert.equal(metrics.responseBytes, Buffer.byteLength(body));
+    const data = JSON.parse(body);
+    if (status === 200) {
+      const report = { ...data };
+      delete report.refreshTicket;
+      delete report.refreshTicketRenewal;
+      const reportBytes = Buffer.byteLength(JSON.stringify(report));
+      assert.equal(metrics.reportBytes, data.reportUnchanged ? 0 : reportBytes);
+      assert.equal(
+        metrics.responseTicketBytes,
+        metrics.responseBytes - reportBytes,
+      );
+    } else {
+      assert.equal(metrics.reportBytes, 0);
+      assert.equal(metrics.responseTicketBytes, 0);
+    }
+    return { status, data, usage: usage ?? {}, metrics };
   }
-  const baselineStart = performance.now();
-  await measureRefresh(() => githubResponse(url, 'GET', 'Bearer fixture'));
-  const baselineMs = performance.now() - baselineStart;
+  const baseline = await refresh('', 'Bearer fixture', false);
   assert.equal(calls.length, 6);
+  assert.equal(baseline.metrics.ticket, 'bypassed');
+  assert.equal(baseline.metrics.responseTicketBytes, 0);
   reviewRequests = 0;
   const cold = await refresh();
   assert.equal(cold.status, 200);
   assert.ok(cold.data.refreshTicket);
   assert.equal(calls.length, 6);
+  assert.ok(cold.metrics.requests > calls.length);
   assert.equal(cold.usage.consumed, 6);
-  const warmStart = performance.now();
+  assert.equal(cold.metrics.ticket, 'empty');
+  assert.equal(cold.metrics.repeat, false);
+  assert.equal(cold.metrics.requestBytes, 0);
+  assert.ok(cold.metrics.responseTicketBytes > 0);
+  assert.equal(cold.metrics.etagResponses, 6);
   const warm = await refresh(cold.data.refreshTicket);
   t.diagnostic(
     JSON.stringify({
-      baselineMs,
-      warmMs: performance.now() - warmStart,
-      uploadBytes: Buffer.byteLength(cold.data.refreshTicket),
+      baseline: baseline.metrics,
+      cold: cold.metrics,
+      warm: warm.metrics,
     }),
   );
   assert.equal(warm.status, 200);
+  assert.equal(warm.metrics.ticket, 'accepted');
+  assert.equal(warm.metrics.repeat, true);
+  const uploadBytes = Buffer.byteLength(cold.data.refreshTicket);
+  assert.equal(warm.metrics.requestBytes, uploadBytes);
+  assert.equal(warm.metrics.requestTicketBytes, uploadBytes);
+  assert.equal(warm.metrics.etagRequests, 2);
+  assert.equal(warm.metrics.notModified, 2);
+  assert.equal(warm.metrics.revalidated, 2);
+  assert.equal(warm.metrics.cacheHitRate, 1);
+  assert.ok(warm.metrics.elapsedMs >= 0);
   assert.deepEqual(calls.map((call) => call.path).sort(), [
     '/actions/runs',
     '/issues/comments',
@@ -223,10 +301,12 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   for (const [ticket, token] of [
     [tampered, 'Bearer fixture'],
     [warm.data.refreshTicket, 'Bearer different'],
-    ['invalid', 'Bearer fixture'],
+    ['synthetic-invalid-upload', 'Bearer fixture'],
     ['', 'Bearer fixture'],
   ]) {
-    await refresh(ticket, token);
+    const missed = await refresh(ticket, token);
+    assert.equal(missed.metrics.ticket, ticket ? 'invalid' : 'empty');
+    assert.ok((missed.metrics.restMisses.absent ?? 0) > 0);
     assert.ok(calls.every((c) => c.etag === null));
   }
   url.searchParams.delete('refresh');
@@ -243,6 +323,90 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(revoked.status, 403);
   assert.equal(revoked.data.quests, undefined);
   assert.equal(revoked.data.refreshTicket, undefined);
+  assert.equal(revoked.metrics.restMisses.revalidationFailed, 1);
+  const rejected = await refresh('x'.repeat(maxCacheBytes + 1));
+  assert.equal(rejected.status, 413);
+  assert.equal(rejected.metrics.ticket, 'rejected');
+  assert.equal(rejected.metrics.requestBytes, undefined);
+  assert.equal(rejected.metrics.requests, 0);
+
+  denied = false;
+  fullPage = false;
+  const legacy = await refresh();
+  const legacyRepeat = await refresh(legacy.data.refreshTicket);
+  const legacyCalls = [...calls];
+  const refreshSplit = (
+    ticket: string,
+    token = 'Bearer fixture',
+    revision?: string,
+  ) => refresh(ticket, token, true, true, revision);
+  const migrated = await refreshSplit(
+    legacyRepeat.data.refreshTicket,
+    undefined,
+    'none',
+  );
+  assert.equal(migrated.metrics.ticket, 'accepted');
+  const full = migrated.data.refreshTicket as string;
+  assert.match(full, /^v2\./);
+  assert.match(migrated.data.reportRevision, /^[a-f0-9]{64}$/);
+  const renew = await refreshSplit(
+    full,
+    undefined,
+    migrated.data.reportRevision,
+  );
+  assert.equal(renew.status, 200);
+  assert.deepEqual(calls, legacyCalls);
+  assert.equal(renew.metrics.requests, legacyRepeat.metrics.requests);
+  assert.deepEqual(renew.usage, legacyRepeat.usage);
+  assert.equal(renew.data.refreshTicket, undefined);
+  assert.equal(renew.data.reportUnchanged, true);
+  assert.equal(renew.data.reportRevision, migrated.data.reportRevision);
+  assert.equal(renew.data.quests, undefined);
+  assert.equal(renew.data.forges, undefined);
+  assert.ok(renew.metrics.responseBytes < migrated.metrics.responseBytes);
+  const transfer = (round: typeof renew) =>
+    (round.metrics.requestTicketBytes ?? 0) +
+    (round.metrics.responseTicketBytes ?? 0);
+  assert.ok(transfer(renew) < transfer(legacyRepeat) * 0.75);
+
+  const payload = full.split('.')[3];
+  const prefix = renew.data.refreshTicketRenewal as string;
+  assert.match(prefix, /^v2\.[^.]+\.[^.]+$/);
+  const attach = (renewal: string) => `${renewal}.${payload}`;
+  const renewed = attach(prefix);
+  now += 61_000;
+  const rechecked = await refreshSplit(renewed);
+  assert.equal(rechecked.metrics.ticket, 'accepted');
+  assert.ok(calls.some((c) => c.path === '/issues' && c.status === 304));
+  assert.equal(rechecked.data.refreshTicket, undefined);
+  const latest = attach(rechecked.data.refreshTicketRenewal);
+  await refreshSplit(latest);
+  assert.ok(calls.every((c) => c.path !== '/issues' && c.path !== '/pulls'));
+
+  for (const [ticket, token] of [
+    [prefix, 'Bearer fixture'],
+    [`${prefix}.${payload}A`, 'Bearer fixture'],
+    [attach(`${prefix}A`), 'Bearer fixture'],
+    [latest, 'Bearer different'],
+  ]) {
+    const recovered = await refreshSplit(ticket, token);
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.metrics.ticket, 'invalid');
+    assert.match(recovered.data.refreshTicket, /^v2\./);
+    assert.ok(calls.every((c) => c.etag === null));
+  }
+  denied = true;
+  const revokedSplit = await refreshSplit(latest);
+  assert.equal(revokedSplit.status, 403);
+  assert.equal(revokedSplit.data.refreshTicket, undefined);
+  assert.equal(revokedSplit.data.refreshTicketRenewal, undefined);
+  denied = false;
+  now += 2 * 60 * 60_000;
+  const expired = await refreshSplit(latest);
+  assert.equal(expired.status, 200);
+  assert.equal(expired.metrics.ticket, 'expired');
+  assert.match(expired.data.refreshTicket, /^v2\./);
+  assert.ok(calls.every((c) => c.etag === null));
 });
 
 test('refresh tickets retain issue window evidence without extending detail retention', async (t) => {

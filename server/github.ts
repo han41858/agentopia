@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { repositoryOwner, repositoryRegion, repositorySlug } from './model.ts';
+import { credentialScope } from './github-query.ts';
 import type { Region } from './model.ts';
 import { GitHubError, rateLimitRequest } from './github-client.ts';
 import { listRepositories, repositoryInfo } from './github-repositories.ts';
@@ -18,7 +20,12 @@ import { readSubIssues } from './github-sub-issues.ts';
 
 import { withRefreshCache } from './refresh-cache.ts';
 
-type RouteResponse = { status: number; body: string };
+export type RouteResponse = {
+  status: number;
+  body: string;
+  reportTicketBytes?: number;
+  reportUnchanged?: boolean;
+};
 
 function reply(status: number, data: unknown): RouteResponse {
   return {
@@ -32,14 +39,22 @@ export async function githubResponse(
   method: string | undefined,
   authorization?: string,
   ticket?: string,
+  renewTicket = false,
+  knownReportRevision?: string,
 ) {
+  const load = () =>
+    loadGitHubResponse(
+      url,
+      method,
+      authorization,
+      ticket,
+      renewTicket,
+      knownReportRevision,
+    );
   // Heritage combines independent metrics and keeps successful partial results.
-  if (url.searchParams.get('heritage') === '1')
-    return loadGitHubResponse(url, method, authorization, ticket);
+  if (url.searchParams.get('heritage') === '1') return load();
   const scope: { error?: GitHubError } = {};
-  const result = await rateLimitRequest.run(scope, () =>
-    loadGitHubResponse(url, method, authorization, ticket),
-  );
+  const result = await rateLimitRequest.run(scope, load);
   return scope.error ? limitedResponse(scope.error) : result;
 }
 
@@ -153,6 +168,8 @@ async function loadReportRoute(
   authorization: string | undefined,
   cacheReport: boolean,
   ticket: string | undefined,
+  renewTicket: boolean,
+  knownReportRevision?: string,
 ): Promise<RouteResponse> {
   const force = url.searchParams.get('refresh') === '1';
   const loadReport = () =>
@@ -183,15 +200,20 @@ async function loadReportRoute(
   const {
     result: [result, branchResult],
     refreshTicket,
-  } =
-    cacheReport && authorization
-      ? await withRefreshCache(
-          region.slug,
-          authorization,
-          ticket ?? '',
-          loadReport,
-        )
-      : { result: await loadReport(), refreshTicket: undefined };
+    refreshTicketRenewal,
+  } = cacheReport && authorization
+    ? await withRefreshCache(
+        region.slug,
+        authorization,
+        ticket ?? '',
+        loadReport,
+        renewTicket,
+      )
+    : {
+        result: await loadReport(),
+        refreshTicket: undefined,
+        refreshTicketRenewal: undefined,
+      };
   const branchWarning = branchResult?.branchFailed
     ? '브랜치 목록'
     : branchResult?.backlogFailed
@@ -200,13 +222,48 @@ async function loadReportRoute(
   const warnings = branchWarning
     ? [...new Set([...result.warnings, branchWarning])].sort()
     : result.warnings;
-  return reply(200, {
+  const report = {
     ...result,
     warnings,
     branchInventory: branchResult?.branchInventory,
     plazaBacklog: branchResult?.plazaBacklog,
-    refreshTicket,
-  });
+  };
+  const { updatedAt, warnings: _warnings, unverified, ...displayData } = report;
+  // Compare only after the normal load, never as a reason to skip it.
+  const reportRevision =
+    knownReportRevision !== undefined &&
+    url.searchParams.get('measure') === 'refresh'
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              region.slug,
+              credentialScope(authorization),
+              url.searchParams.get('branches') === '1',
+              !force && url.searchParams.get('history') === 'cached',
+              displayData,
+            ]),
+          )
+          .digest('hex')
+      : undefined;
+  const reportUnchanged =
+    reportRevision !== undefined && reportRevision === knownReportRevision;
+  return {
+    ...reply(200, {
+      ...(reportUnchanged
+        ? { reportUnchanged: true, updatedAt, warnings, unverified }
+        : report),
+      reportRevision,
+      refreshTicket,
+      refreshTicketRenewal,
+    }),
+    reportUnchanged,
+    // Only one ASCII ticket field is sent; count it with its leading comma.
+    reportTicketBytes: refreshTicket
+      ? refreshTicket.length + ',"refreshTicket":""'.length
+      : refreshTicketRenewal
+        ? refreshTicketRenewal.length + ',"refreshTicketRenewal":""'.length
+        : 0,
+  };
 }
 
 async function loadRepoRoute(
@@ -215,6 +272,8 @@ async function loadRepoRoute(
   authorization: string | undefined,
   cacheReport: boolean,
   ticket: string | undefined,
+  renewTicket: boolean,
+  knownReportRevision?: string,
 ): Promise<RouteResponse> {
   if (url.searchParams.get('heritage') === '1')
     return reply(200, await repositoryHeritage(region, authorization));
@@ -234,7 +293,15 @@ async function loadRepoRoute(
     return reply(200, await repositoryInfo(region, authorization));
   if (pull !== null)
     return reply(200, await pullReviews(region, pull, authorization));
-  return loadReportRoute(region, url, authorization, cacheReport, ticket);
+  return loadReportRoute(
+    region,
+    url,
+    authorization,
+    cacheReport,
+    ticket,
+    renewTicket,
+    knownReportRevision,
+  );
 }
 
 function errorResponse(url: URL, error: unknown): RouteResponse {
@@ -259,8 +326,10 @@ function errorResponse(url: URL, error: unknown): RouteResponse {
 async function loadGitHubResponse(
   url: URL,
   method: string | undefined,
-  authorization?: string,
-  ticket?: string,
+  authorization: string | undefined,
+  ticket: string | undefined,
+  renewTicket: boolean,
+  knownReportRevision?: string,
 ): Promise<RouteResponse> {
   const cacheReport = isRefreshCacheRequest(url, authorization, ticket);
   if (method !== 'GET' && !(method === 'POST' && cacheReport))
@@ -278,6 +347,8 @@ async function loadGitHubResponse(
       authorization,
       cacheReport,
       ticket,
+      renewTicket,
+      knownReportRevision,
     );
   } catch (error) {
     return errorResponse(url, error);
