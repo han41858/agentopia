@@ -104,9 +104,9 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 | workflow_run 대상 | `CI`                          | `.github/workflows/ci.yml`                     | `.github/workflows/ai-reconcile.yml`                                            |
 | workflow_run 대상 | `Vercel 프리뷰 배포`          | `.github/workflows/vercel-preview.yml`         | `.github/workflows/ai-reconcile.yml`                                            |
 | workflow_run 대상 | `AI 자동 개발`                | `.github/workflows/ai-development.yml`         | `.github/workflows/ai-reconcile.yml`, `.github/workflows/parent-completion.yml` |
-| 필수 검사         | `테스트 및 빌드`              | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/sequential_development.py`       |
-| 필수 검사         | `UI 테스트`                   | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/sequential_development.py`       |
-| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>` | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                       |
+| 필수 검사         | `테스트 및 빌드`              | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`                                                    |
+| 필수 검사         | `UI 테스트`                   | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`                                                    |
+| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>` | `.github/workflows/ai-development.yml`         | `server/model.ts`                                                               |
 
 - workflow_run 대상은 대상 워크플로의 `name`입니다. 이전 이름은 진행 중인 실행을 받기 위해 병기한 것으로, 제거할 때 이 목록에서도 지웁니다.
 - 필수 검사는 CI Job의 `name`이며 Ruleset의 필수 상태 검사와 같아야 합니다.
@@ -387,7 +387,7 @@ jq '{environment: "agentopia-preview", vercel: {
 
 ### 완료 결과 분류
 
-`python3 .github/scripts/automation_report.py --from 2026-12-01 --through 2026-12-03`으로 지정한 UTC 날짜 범위의 AI 자동 개발 실행을 집계합니다. 한국 시간 날짜 범위는 `--kst`를 추가합니다. 두 날짜는 모두 포함하며, `issue_rows`에는 이슈별 결과와 중단 코드가 포함됩니다. `gh` 조회 권한을 사용하며 원격 상태를 변경하지 않습니다. 이슈 완료 분류는 그 기간에 실행된 이슈의 조회 시점 상태입니다. 숨김 이벤트 유형 집계는 해당 이슈의 전체 이력이므로 실행 기간 통계와 별도 필드에 제공합니다. 순차 실행 대기로 개발을 건너뛴 사례, 기록 누락, 조회 실패를 구분합니다. 최종 봇 기록이 중단인데 이슈가 완료된 경우는 `completed_after_recorded_stop`으로 집계합니다. 확인된 수동 머지는 기존 `manual` 분류를 사용합니다.
+이 절의 분류는 공통 엔진으로 전환하기 전의 자체 엔진 기록에 적용됩니다. 공통 엔진의 상태 기록에는 `outcome` 필드가 없어 전환 이후 이슈에는 이 분류가 기록되지 않습니다. 기간별 집계 스크립트(`automation_report.py`)는 공통 엔진의 기록을 읽지 못해 제거했습니다.
 
 자동 머지와 수동 머지 동기화는 이슈 완료를 기록할 때 결과를 함께 판정합니다. 상태 마커의 `outcome`과 완료 이벤트의 `결과:` 문구에 남깁니다.
 

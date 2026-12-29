@@ -15,7 +15,7 @@ class ParentCompletionTest(unittest.TestCase):
         for allowed in (False, True):
             with self.subTest(allowed=allowed), patch.object(
                 parents, "snapshot", return_value=snapshot
-            ), patch.object(parents, "can_close_sequence", return_value=allowed), patch.object(
+            ), patch.object(parents, "can_close_v2_sequence", return_value=allowed), patch.object(
                 parents, "api", return_value=[]
             ) as api:
                 parents.reconcile(1, "")
@@ -24,7 +24,7 @@ class ParentCompletionTest(unittest.TestCase):
     def test_v2_sequence_rechecks_after_integration_evidence(self):
         snapshot = ("body", {"ai:verify-api-queries", "ai:sequential"}, {2: "completed"})
         for current in (True, False):
-            with self.subTest(current=current), patch.dict(parents.os.environ, {"AI_ENGINE_CHECKOUT": "engine"}), patch.object(
+            with self.subTest(current=current), patch.object(
                 parents, "snapshot", return_value=snapshot
             ), patch.object(parents, "can_close_v2_sequence", side_effect=[True, current]) as check, patch.object(
                 parents, "verify_queries", return_value="https://github.com/han41858/agentopia/actions/runs/1"
