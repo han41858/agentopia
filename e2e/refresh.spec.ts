@@ -2005,6 +2005,70 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
   await expect.poll(() => requests.at(-1)).toEqual(['GET', null, '1']);
 });
 
+for (const mode of ['world', 'simple'] as const) {
+  test(`같은 리포트를 재사용하고 부분 실패와 변경을 반영한다 (${mode})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockGitHub(page);
+    await seedSettings(page, [alpha], mode);
+    const rounds: { revision?: string; forced: boolean }[] = [];
+    const version = 'a'.repeat(64);
+    await page.route('**/api/github?**', async (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      rounds.push({
+        revision: request.headers()['x-agentopia-report-revision'],
+        forced: params.get('refresh') === '1',
+      });
+      if (rounds.length === 1)
+        return route.fulfill({
+          json: { ...alphaReport, reportRevision: version },
+        });
+      if (rounds.length === 2)
+        return route.fulfill({
+          json: {
+            reportRevision: version,
+            reportUnchanged: true,
+            updatedAt: '2026-11-22T03:00:01Z',
+            warnings: ['Actions'],
+            unverified: { issues: [1], pulls: [11] },
+          },
+        });
+      return route.fulfill({
+        json: {
+          ...alphaReport,
+          reportRevision: 'b'.repeat(64),
+          quests: alphaReport.quests.map((quest) =>
+            quest.number === 1 ? { ...quest, title: '변경된 과제' } : quest,
+          ),
+        },
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+      'data-display-mode',
+      mode,
+    );
+    const issue = page.getByRole('button', { name: /^이슈 #1 · / });
+    await expect(issue).toHaveAccessibleName(/지도 개편/);
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    await refresh.click();
+    await expect(issue).toHaveAttribute('data-recovery', 'unverified');
+    await expect(issue).toHaveAccessibleName(/지도 개편/);
+    await settled(page);
+    await refresh.click();
+    await expect(issue).toHaveAccessibleName(/변경된 과제/);
+    await expect(issue).not.toHaveAttribute('data-recovery', 'unverified');
+    expect(rounds).toEqual([
+      { revision: 'none', forced: false },
+      { revision: version, forced: true },
+      { revision: version, forced: true },
+    ]);
+  });
+}
+
 for (const width of [390, 1280]) {
   test(`${width}px: 갱신 실패를 확인 중으로 표시하고 다음 성공에서 복구한다`, async ({
     page,

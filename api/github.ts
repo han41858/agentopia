@@ -67,12 +67,14 @@ export default async function handler(
         },
       };
     }
+    const revision = request.headers['x-agentopia-report-revision'];
     const result = await githubResponse(
       url,
       request.method,
       request.headers.authorization,
       upload?.ticket,
       request.headers['x-agentopia-cache-renewal'] === '1',
+      typeof revision === 'string' ? revision : undefined,
     );
     return {
       result,
@@ -109,7 +111,7 @@ export default async function handler(
       responseBytes,
       responseTicketBytes,
       reportBytes:
-        result.reportTicketBytes === undefined
+        result.reportTicketBytes === undefined || result.reportUnchanged
           ? 0
           : responseBytes - responseTicketBytes,
     };

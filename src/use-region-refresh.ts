@@ -4,7 +4,12 @@ import type { Region, Report } from '../server/model.ts';
 import type { RefreshConsumption } from '../server/github-debug.ts';
 import { nextRefreshInterval, refreshDue } from './refresh.ts';
 import type { RefreshWait } from './refresh.ts';
-import { RequestError, renewRefreshTicket, request } from './request.ts';
+import {
+  RequestError,
+  renewRefreshTicket,
+  requestRefreshReport,
+} from './request.ts';
+import type { VersionedReport } from './request.ts';
 import {
   activeStages,
   failedReportSnapshot,
@@ -26,6 +31,8 @@ export type RefreshJobs = {
     {
       last: number;
       report?: Report;
+      // Raw bodies, with one version for each branch/history request shape.
+      reportVersions?: Map<string, VersionedReport>;
       ticket?: string;
       restricted?: boolean;
       branchCheckedAt?: number;
@@ -264,19 +271,23 @@ export function useRegionRefresh({
           );
         if (cachedHistory) params.set('history', 'cached');
         const ticket = token ? (previous?.ticket ?? '') : undefined;
-        const { refreshTicket, refreshTicketRenewal, ...fetched } =
-          await request<
-            Report & { refreshTicket?: string; refreshTicketRenewal?: string }
-          >(
-            params,
-            token,
-            requestController.signal,
-            (measured) => {
-              usage = measured;
-            },
-            ticket,
-            previous !== undefined,
-          );
+        const shape = `${checkBranches}:${Boolean(cachedHistory)}`;
+        const {
+          report: fetched,
+          revision,
+          refreshTicket,
+          refreshTicketRenewal,
+        } = await requestRefreshReport(
+          params,
+          token,
+          requestController.signal,
+          (measured) => {
+            usage = measured;
+          },
+          ticket,
+          previous !== undefined,
+          previous?.reportVersions?.get(shape),
+        );
         if (controller.signal.aborted) return { needsBase: true, usage };
         if (probe && state.rateLimit === probe) state.rateLimit = undefined;
         const report = cachedHistory
@@ -301,9 +312,13 @@ export function useRegionRefresh({
               )
             ? undefined
             : Date.now();
+        const reportVersions = new Map(previous?.reportVersions);
+        if (revision) reportVersions.set(shape, { report: fetched, revision });
+        else reportVersions.delete(shape);
         jobs.set(slug, {
           last: Date.now(),
           report,
+          reportVersions,
           ticket:
             refreshTicket ?? renewRefreshTicket(ticket, refreshTicketRenewal),
           restricted: fetched.branchInventory?.private ?? previous?.restricted,
