@@ -4,6 +4,7 @@ import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import type { PullLinks } from './model.ts';
 import type { QueryResponse } from './github-query.ts';
+import { recordRefreshTicket } from './github-debug.ts';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
@@ -67,6 +68,7 @@ export async function withRefreshCache<T>(
       .digest();
   let previous: Entries = {};
   let previousActivity: PullActivityCache | undefined;
+  recordRefreshTicket(ticket ? 'invalid' : 'empty');
   if (ticket && ticket.length <= maxCacheBytes) {
     const [signature, payload] = ticket.split('.');
     if (signature?.length === 43 && payload) {
@@ -77,8 +79,11 @@ export async function withRefreshCache<T>(
         });
         const saved = JSON.parse(raw.toString());
         if (Date.now() - saved.at < lifetime) {
+          recordRefreshTicket('accepted');
           previous = saved.entries;
           previousActivity = saved.activity;
+        } else {
+          recordRefreshTicket('expired');
         }
       }
     }

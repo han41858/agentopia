@@ -18,7 +18,7 @@ const headers = {
 };
 
 test('isolates overlapping refreshes and only attributes issued requests', async (context) => {
-  context.mock.method(console, 'debug', () => {});
+  const logs = context.mock.method(console, 'debug', () => {});
   context.mock.method(Date, 'now', () => 1_800_000_000_000);
   const calls = context.mock.method(
     globalThis,
@@ -51,15 +51,24 @@ test('isolates overlapping refreshes and only attributes issued requests', async
   assert.deepEqual(owner.usage, { consumed: 1, limit: 5000 });
   assert.deepEqual(concurrent.usage, { consumed: 0, limit: undefined });
   assert.deepEqual(other.usage, { consumed: 1, limit: 5000 });
-  assert.equal(
-    (await measureRefresh(() => get('report', 10000))).usage.consumed,
-    0,
-  );
-  assert.equal(
-    (await measureRefresh(() => get('report'))).usage.consumed,
-    undefined,
-  );
+  assert.equal(owner.metrics.requests, 1);
+  assert.equal(owner.metrics.restMisses.absent, 1);
+  assert.equal(concurrent.metrics.requests, 0);
+  assert.equal(concurrent.metrics.coalesced, 1);
+  assert.equal(other.metrics.requests, 1);
+  const fresh = await measureRefresh(() => get('report', 10000));
+  assert.equal(fresh.usage.consumed, 0);
+  assert.equal(fresh.metrics.cacheHits, 1);
+  const conditional = await measureRefresh(() => get('report'));
+  assert.equal(conditional.usage.consumed, undefined);
+  assert.equal(conditional.metrics.etagRequests, 1);
+  assert.equal(conditional.metrics.etagResponses, 1);
+  assert.equal(conditional.metrics.notModified, 1);
+  assert.equal(conditional.metrics.revalidated, 1);
+  assert.equal(conditional.metrics.cacheHitRate, 1);
   assert.equal(calls.mock.callCount(), 3);
+  for (const { arguments: args } of logs.mock.calls)
+    assert.doesNotMatch(JSON.stringify(args), /example\/debug|debug-test/);
   recordCoreUsage(
     'public',
     new Headers({

@@ -22,6 +22,7 @@ export async function request<T>(
   signal: AbortSignal,
   onUsage?: (usage?: RefreshConsumption) => void,
   ticket?: string,
+  repeat?: boolean,
 ): Promise<T> {
   const response = await fetch(`/api/github?${params}`, {
     signal,
@@ -30,6 +31,9 @@ export async function request<T>(
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(ticket !== undefined ? { 'X-Agentopia-Cache': '1' } : {}),
+      ...(repeat === undefined
+        ? {}
+        : { 'X-Agentopia-Refresh-Repeat': repeat ? '1' : '0' }),
     },
   });
   const header = response.headers.get('X-Agentopia-GitHub-Usage');
