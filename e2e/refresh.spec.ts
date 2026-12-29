@@ -1014,6 +1014,41 @@ test.describe('갱신 요청 수', () => {
   });
 });
 
+test('오래 숨긴 탭은 최대 간격으로 조회하고 다시 보이면 지난 대기를 반영한다', async ({
+  page,
+}) => {
+  const time = new Date('2026-11-22T03:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+  });
+  const github = await openWorld(page, [empty]);
+  const count = () => github.count('report', empty);
+  let rounds = 1;
+  expect(count()).toBe(rounds);
+  for (const delay of [180_000, 270_000, 405_000, 607_500, 900_000, 900_000]) {
+    await page.clock.fastForward(delay - 1);
+    expect(count()).toBe(rounds);
+    await page.clock.fastForward(1);
+    await expect.poll(count).toBe(++rounds);
+    await settled(page);
+  }
+
+  await page.clock.fastForward(300_000);
+  expect(count()).toBe(rounds);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(count).toBe(rounds + 1);
+  await settled(page);
+  expect(github.queries('report').every((query) => !query.refresh)).toBe(true);
+});
+
 for (const [mode, base] of [
   ['인증', 20],
   ['익명', 60],
