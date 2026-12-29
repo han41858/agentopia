@@ -121,15 +121,16 @@ export function measureRoadLayout(
     visible: BranchRoad[];
     roads: BranchRoad[];
   },
+  previewScale = 1,
 ): Layout {
   const bounds = area.getBoundingClientRect();
   const box = (element: Element) => {
     const rect = element.getBoundingClientRect();
     return {
-      x: rect.x - bounds.x,
-      y: rect.y - bounds.y,
-      width: rect.width,
-      height: rect.height,
+      x: (rect.x - bounds.x) / previewScale,
+      y: (rect.y - bounds.y) / previewScale,
+      width: rect.width / previewScale,
+      height: rect.height / previewScale,
     };
   };
   const point = (element: Element): Point => {
@@ -290,8 +291,8 @@ export function measureRoadLayout(
       });
   }
   return {
-    width: bounds.width,
-    height: bounds.height,
+    width: bounds.width / previewScale,
+    height: bounds.height / previewScale,
     paths,
     crossings,
     artwork: [

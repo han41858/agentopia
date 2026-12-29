@@ -46,3 +46,31 @@ test('같은 상단에서 앞선 왕국보다 왼쪽에만 맞는 틈은 건너�
     [0, 160],
   ]);
 });
+
+test('다른 높이와 너비의 왕국 배치가 유지되는 양쪽 임계점을 구한다', () => {
+  const sizes = [
+    { width: 80, height: 40 },
+    { width: 110, height: 200 },
+    { width: 120, height: 60 },
+    { width: 125, height: 80 },
+    { width: 60, height: 40 },
+  ];
+  const ranges: { minWidth: number; maxWidth: number }[] = [];
+  const boxes = packKingdoms(sizes, 340, 10, 10, [], ranges);
+  const { minWidth, maxWidth } = ranges.at(-1)!;
+  assert.equal(Math.round(minWidth), 335);
+  assert.equal(Math.round(maxWidth), 345);
+  for (const width of [335, 336, 344])
+    assert.deepEqual(packKingdoms(sizes, width, 10, 10), boxes);
+  for (const width of [334, 345])
+    assert.notDeepEqual(packKingdoms(sizes, width, 10, 10), boxes);
+
+  const resized = [...sizes.slice(0, 4), { width: 65, height: 40 }];
+  const reused = ranges.slice(0, 4);
+  const fresh: typeof reused = [];
+  assert.deepEqual(
+    packKingdoms(resized, 340, 10, 10, boxes.slice(0, 4), reused),
+    packKingdoms(resized, 340, 10, 10, [], fresh),
+  );
+  assert.deepEqual(reused, fresh);
+});

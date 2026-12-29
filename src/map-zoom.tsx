@@ -4,7 +4,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type RefObject,
 } from 'react';
+import {
+  kingdomZoomSettled,
+  type observeKingdomLayout,
+} from './kingdom-layout.ts';
 import {
   clampMapZoom,
   currentWorld,
@@ -52,31 +57,101 @@ function distance(first: Touch, second: Touch) {
   );
 }
 
+type KingdomLayout = ReturnType<typeof observeKingdomLayout>;
+type Pinch = {
+  span: number;
+  start: number;
+  base: number;
+  next: number;
+  y: number;
+  anchor: MapAnchor | undefined;
+};
+
+function applyScale(zoom: number) {
+  const style = document.documentElement.style;
+  const scale = String(zoom / 100);
+  if (style.getPropertyValue('--map-user-scale') === scale) return false;
+  style.setProperty('--map-user-scale', scale);
+  return true;
+}
+
+function anchorY(anchor?: MapAnchor) {
+  if (!anchor?.kingdom.isConnected) return;
+  const rect = anchor.kingdom.getBoundingClientRect();
+  return rect.top + anchor.fraction * rect.height;
+}
+
+function restoreAnchor(anchor?: MapAnchor, y = anchorY(anchor)) {
+  if (!anchor || y === undefined || Math.abs(y - anchor.y) < 0.5) return;
+  window.scrollBy({ top: y - anchor.y, behavior: 'instant' });
+}
+
 function installPinch(
   map: HTMLElement,
   kingdoms: HTMLElement,
-  commit: (zoom: number, anchor?: MapAnchor) => void,
+  layout: KingdomLayout,
+  commit: (zoom: number) => void,
 ) {
   const listeners = new AbortController();
   const touch = { capture: true, passive: false, signal: listeners.signal };
   const passive = { capture: true, passive: true, signal: listeners.signal };
-  let pinch:
-    | {
-        span: number;
-        start: number;
-        next: number;
-        anchor: MapAnchor | undefined;
-      }
-    | undefined;
+  let pinch: Pinch | undefined;
   let claimed = false;
   let suppressUntil = 0;
 
-  function cancel() {
-    if (!pinch) return;
+  function clearPreview() {
     pinch = undefined;
-    map.removeAttribute('data-pinching');
+    layout.setPreview();
     kingdoms.style.removeProperty('--map-preview-scale');
     kingdoms.style.removeProperty('--map-preview-origin');
+    map.style.removeProperty('--map-pinch-scale');
+    map.removeAttribute('data-pinching');
+  }
+
+  function settle(zoom: number) {
+    if (!pinch) return false;
+    const { anchor } = pinch;
+    applyScale(zoom);
+    // Publish the confirmed geometry before releasing visibility observers.
+    if (map.dataset.mapZoom !== String(zoom))
+      map.dataset.mapZoom = String(zoom);
+    clearPreview();
+    layout.update();
+    kingdoms.dispatchEvent(new Event(kingdomZoomSettled));
+    restoreAnchor(anchor);
+    return true;
+  }
+
+  function cancel() {
+    if (pinch) settle(currentZoom());
+  }
+
+  function setOrigin(y: number) {
+    const top = kingdoms.getBoundingClientRect().top;
+    const scale = Number.parseFloat(getComputedStyle(map).zoom) || 1;
+    // Center horizontally so equivalent centered packings line up at commit.
+    kingdoms.style.setProperty(
+      '--map-preview-origin',
+      `50% ${(y - top) / scale}px`,
+    );
+  }
+
+  function paint() {
+    if (!pinch) return;
+    if (layout.needsRebase(pinch.next / pinch.base)) {
+      // Measure at the actual CSS zoom: a width-constrained region may wrap.
+      // No transform or stale positions are exposed between these writes.
+      kingdoms.style.removeProperty('--map-preview-scale');
+      pinch.base = pinch.next;
+      map.style.setProperty('--map-pinch-scale', String(pinch.base / 100));
+      layout.update();
+      const y = anchorY(pinch.anchor);
+      setOrigin(y ?? pinch.y);
+      restoreAnchor(pinch.anchor, y);
+    }
+    const ratio = String(pinch.next / pinch.base);
+    if (kingdoms.style.getPropertyValue('--map-preview-scale') !== ratio)
+      kingdoms.style.setProperty('--map-preview-scale', ratio);
   }
 
   function start(event: TouchEvent) {
@@ -105,21 +180,13 @@ function installPinch(
     const x = (first.clientX + second.clientX) / 2;
     const y = (first.clientY + second.clientY) / 2;
     const zoom = currentZoom();
-    const rect = kingdoms.getBoundingClientRect();
-    const scale = Number.parseFloat(getComputedStyle(map).zoom) || 1;
-    pinch = {
-      span,
-      start: zoom,
-      next: zoom,
-      anchor: findAnchor(kingdoms, x, y),
-    };
+    const anchor = findAnchor(kingdoms, x, y);
+    pinch = { span, start: zoom, base: zoom, next: zoom, y, anchor };
     claimed = true;
     event.preventDefault();
-    kingdoms.style.setProperty(
-      '--map-preview-origin',
-      `${(x - rect.left) / scale}px ${(y - rect.top) / scale}px`,
-    );
+    setOrigin(anchor?.y ?? y);
     map.setAttribute('data-pinching', '');
+    layout.setPreview(paint);
   }
 
   function move(event: TouchEvent) {
@@ -136,20 +203,20 @@ function installPinch(
     pinch.next = clampMapZoom(
       (pinch.start * distance(first, second)) / pinch.span,
     );
-    kingdoms.style.setProperty(
-      '--map-preview-scale',
-      String(pinch.next / pinch.start),
-    );
+    layout.schedule();
   }
 
   function end(event: TouchEvent) {
     if (!claimed) return;
-    const finished = pinch;
-    cancel();
     if (!event.touches.length) claimed = false;
     suppressUntil = performance.now() + 500;
-    if (finished && event.type === 'touchend')
-      commit(finished.next, finished.anchor);
+    if (pinch && event.type === 'touchend') {
+      const zoom = Math.round(pinch.next);
+      settle(zoom);
+      commit(zoom);
+    } else {
+      cancel();
+    }
   }
 
   function click(event: MouseEvent) {
@@ -177,53 +244,41 @@ function installPinch(
   screen.orientation?.addEventListener('change', cancel, passive);
   window.addEventListener('blur', cancel, passive);
   window.addEventListener('popstate', cancel, passive);
-  return () => {
-    listeners.abort();
-    cancel();
+  return {
+    settle,
+    disconnect() {
+      listeners.abort();
+      if (pinch) clearPreview();
+    },
   };
 }
 
-export function useMapZoom() {
+export function useMapZoom(layout: RefObject<KingdomLayout | undefined>) {
   const map = useRef<HTMLElement | null>(null);
   const [zoom, setZoom] = useState(currentZoom);
-  const anchor = useRef<MapAnchor | undefined>(undefined);
+  const gestures = useRef<ReturnType<typeof installPinch>>(undefined);
 
-  const commitZoom = useCallback((value: number, keep?: MapAnchor) => {
+  const commitZoom = useCallback((value: number) => {
     const percent = Math.round(clampMapZoom(value));
-    const configuration = currentWorld();
-    replaceWorld({ ...configuration, zoom: percent });
-    if (percent === (configuration.zoom ?? defaultMapZoom)) return;
-    anchor.current = keep;
+    replaceWorld({ ...currentWorld(), zoom: percent });
     setZoom(percent);
   }, []);
 
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--map-user-scale', String(zoom / 100));
-    const keep = anchor.current;
-    anchor.current = undefined;
-    // Restore the point's vertical position after the kingdom layout updates.
-    const frame =
-      keep &&
-      requestAnimationFrame(() => {
-        if (!keep.kingdom.isConnected) return;
-        const rect = keep.kingdom.getBoundingClientRect();
-        window.scrollBy({
-          top: rect.top + keep.fraction * rect.height - keep.y,
-          behavior: 'instant',
-        });
-      });
-    return () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      root.style.removeProperty('--map-user-scale');
-    };
-  }, [zoom]);
+    if (gestures.current?.settle(zoom)) return;
+    // Pinch completion has already applied and measured this exact scale.
+    if (applyScale(zoom)) layout.current?.update();
+  }, [layout, zoom]);
+
+  useLayoutEffect(
+    () => () => {
+      document.documentElement.style.removeProperty('--map-user-scale');
+    },
+    [],
+  );
 
   useEffect(() => {
-    const restore = () => {
-      anchor.current = undefined;
-      setZoom(currentZoom());
-    };
+    const restore = () => setZoom(currentZoom());
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, []);
@@ -231,9 +286,15 @@ export function useMapZoom() {
   useEffect(() => {
     const viewport = map.current;
     const kingdoms = viewport?.querySelector<HTMLElement>('.kingdoms');
-    if (viewport && kingdoms)
-      return installPinch(viewport, kingdoms, commitZoom);
-  }, [commitZoom]);
+    const packing = layout.current;
+    if (!viewport || !kingdoms || !packing) return;
+    const controller = installPinch(viewport, kingdoms, packing, commitZoom);
+    gestures.current = controller;
+    return () => {
+      gestures.current = undefined;
+      controller.disconnect();
+    };
+  }, [commitZoom, layout]);
 
   return { map, zoom, commitZoom };
 }
