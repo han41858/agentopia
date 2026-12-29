@@ -1211,6 +1211,31 @@ test('a reopened issue ignores prior completion and failed runs', () => {
   assert.equal(quest.evidence?.status, 'reopened');
 });
 
+test('GitHub reopening outdates a completed record until new work is recorded', () => {
+  const merged = { ...pull, state: 'closed', merged_at: stamp };
+  const observe = (status: string, reopened = true) =>
+    makeQuests(
+      commitTrail,
+      [reopened ? { ...issue(2), state_reason: 'reopened' } : issue(2)],
+      [merged],
+      [run(2, { status: 'completed', conclusion: 'failure' })],
+      [comment(2, status, { pullNumber: pull.number })],
+      new Map(),
+      [],
+    )[0];
+  // No workflow rewrites the record on reopening: the issue state decides.
+  for (const status of ['merged', 'completed']) {
+    const quest = observe(status);
+    assert.equal(quest.stage, 'idle', status);
+    assert.equal(quest.victory, false, status);
+  }
+  // A record written by work after the reopening is read as usual.
+  assert.equal(observe('failed').stage, 'failed');
+  assert.equal(observe('needs_human').stage, 'attention');
+  // Without the reopening the same record still shows the completion.
+  assert.equal(observe('merged', false).stage, 'complete');
+});
+
 test('completed development keeps an issue leader before a PR exists', () => {
   const [completed, unrelated] = makeQuests(
     commitTrail,

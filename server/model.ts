@@ -608,7 +608,18 @@ export function makeQuests(
           : undefined);
     const reviewer =
       assignedReviewer ?? (pull && pullLinks.get(pull.number)?.reviewer);
-    let stage: Stage = state ? commonStages[state.status] : 'idle';
+    // GitHub reopening an issue outdates a record that ended in completion.
+    // New work after the reopening writes a status of its own and is read as usual.
+    const reopened =
+      state?.status === 'reopened' ||
+      (issue.state === 'open' &&
+        issue.state_reason === 'reopened' &&
+        (state?.status === 'merged' || state?.status === 'completed'));
+    let stage: Stage = reopened
+      ? 'idle'
+      : state
+        ? commonStages[state.status]
+        : 'idle';
     const automationStatus: Quest['automationStatus'] =
       state && record
         ? {
@@ -659,7 +670,7 @@ export function makeQuests(
       run &&
       (outcome === 'failed' || outcome === 'attention') &&
       state?.status !== 'needs_human' &&
-      state?.status !== 'reopened' &&
+      !reopened &&
       stage !== 'complete'
     ) {
       stage = outcome;
@@ -689,7 +700,7 @@ export function makeQuests(
       }
     }
     const victory =
-      state?.status !== 'reopened' &&
+      !reopened &&
       (issuePulls.some((item) => item.merged_at) || state?.status === 'merged');
     const reviewedPullMerged =
       state?.status === 'ready' &&
@@ -765,10 +776,7 @@ export function makeQuests(
     }
 
     const completion =
-      issue.state === 'open' &&
-      !manuallyStopped &&
-      !victory &&
-      state?.status !== 'reopened'
+      issue.state === 'open' && !manuallyStopped && !victory && !reopened
         ? (latestCompletion ??
           (matchingRun && state?.status === 'merging' ? run : undefined))
         : undefined;
@@ -874,7 +882,7 @@ export function makeQuests(
         return onPull({ kind: 'waiting', stageLabel: '리뷰 대기' });
       if (victory && !automationRunning)
         return onIssue({ kind: 'waiting', stageLabel: '이슈 종료 대기' });
-      if (state?.status === 'reopened') return;
+      if (reopened) return;
 
       // A cancelled parallel trigger cannot override the selected attempt.
       const developmentInterrupted = interrupted(run);
