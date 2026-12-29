@@ -1,7 +1,10 @@
 import {
   githubDebugEnabled,
   recordCoreUsage,
+  recordRefreshEtagRequest,
+  recordRefreshEvent,
   recordRefreshResponse,
+  recordRefreshRestOutcome,
 } from './github-debug.ts';
 import {
   branchCachePaths,
@@ -36,10 +39,12 @@ export function observeGitHub(
   repo: string,
   endpoint: string,
   event: 'request' | 'hit' | 'coalesced' | 'response',
-  status?: number,
+  response?: Response,
   page = false,
 ) {
+  recordRefreshEvent(event, response);
   if (!githubDebugEnabled()) return;
+  const status = response?.status;
   const key = `${repo} ${endpoint}`;
   if (!usage.has(key) && usage.size >= 256)
     usage.delete(usage.keys().next().value!);
@@ -69,7 +74,7 @@ export function observeGitHub(
       : 0;
     console.debug(
       'agentopia.github',
-      JSON.stringify({ repo, endpoint, event, status, ...entry, cacheHitRate }),
+      JSON.stringify({ event, status, ...entry, cacheHitRate }),
     );
   }
 }
@@ -135,6 +140,11 @@ export async function githubGet(
   const load = async () => {
     if (previous?.etag && previous.etag.length <= 512)
       headers['If-None-Match'] = previous.etag;
+    const conditional = Boolean(headers['If-None-Match']);
+    if (!conditional) {
+      const miss = token && !resource ? 'notCacheable' : 'absent';
+      recordRefreshRestOutcome(previous ? 'noEtag' : entry ? 'expired' : miss);
+    }
     observeGitHub(
       repo,
       endpoint,
@@ -143,17 +153,20 @@ export async function githubGet(
       Number(requestUrl.searchParams.get('page')) > 1,
     );
     const send = async () => {
+      if (conditional) recordRefreshEtagRequest();
       const response = await fetch(url, {
         headers,
         redirect: branchProbe ? 'manual' : 'error',
         signal: AbortSignal.timeout(9000),
       }).catch((error) => {
+        if (previous && conditional)
+          recordRefreshRestOutcome('revalidationFailed');
         recordRefreshResponse(undefined, Boolean(token));
         throw error;
       });
       recordRefreshResponse(response, Boolean(token));
       recordCoreUsage(scope, response.headers);
-      observeGitHub(repo, endpoint, 'response', response.status);
+      observeGitHub(repo, endpoint, 'response', response);
       return response;
     };
     let response = await send();
@@ -163,8 +176,13 @@ export async function githubGet(
     }
     let result: QueryResponse;
     if (response.status === 304 && previous) {
+      recordRefreshRestOutcome('revalidated');
       result = { ...previous, checkedAt: Date.now() };
     } else {
+      if (previous && conditional)
+        recordRefreshRestOutcome(
+          response.ok ? 'modified' : 'revalidationFailed',
+        );
       // GitHub returns 301 for the old name of a renamed branch.
       const missing =
         branchProbe && (response.status === 301 || response.status === 404);

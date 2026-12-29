@@ -1957,13 +1957,17 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
       }),
     );
   }, alpha);
-  const requests: [string, string | null][] = [];
+  const requests: [string, string | null, string | undefined][] = [];
   let deny = false;
   await page.route('**/api/github?**', async (route) => {
     const req = route.request();
     if (new URL(req.url()).searchParams.get('measure') !== 'refresh')
       return route.fallback();
-    requests.push([req.method(), req.postData()]);
+    requests.push([
+      req.method(),
+      req.postData(),
+      req.headers()['x-agentopia-refresh-repeat'],
+    ]);
     if (deny)
       return route.fulfill({
         status: 403,
@@ -1982,14 +1986,14 @@ test('인증 갱신 캐시는 탭에만 남고 접근 거부 시 이전 왕국 �
   expect(new URL(page.url()).searchParams.getAll('repo')).toEqual([alpha]);
   expect(page.url()).not.toContain('github_pat_ui_test');
   expect(requests).toEqual([
-    ['GET', null],
-    ['POST', 'signed-fixture'],
+    ['GET', null, '0'],
+    ['POST', 'signed-fixture', '1'],
   ]);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     'signed-fixture',
   );
   await page.getByRole('button', { name: '새로 고침' }).click();
-  await expect.poll(() => requests.at(-1)).toEqual(['GET', null]);
+  await expect.poll(() => requests.at(-1)).toEqual(['GET', null, '1']);
 });
 
 for (const width of [390, 1280]) {

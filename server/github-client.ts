@@ -205,7 +205,7 @@ async function fetchGraphqlResult<T>(
     redirect: 'error',
     signal: AbortSignal.timeout(9000),
   });
-  observeGitHub(repo, endpoint, 'response', response.status);
+  observeGitHub(repo, endpoint, 'response', response);
   const body = (await response.json().catch(() => undefined)) as
     (GraphqlResult<T> & { message?: string }) | undefined;
   const limited =

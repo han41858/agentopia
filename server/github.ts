@@ -18,7 +18,11 @@ import { readSubIssues } from './github-sub-issues.ts';
 
 import { withRefreshCache } from './refresh-cache.ts';
 
-type RouteResponse = { status: number; body: string };
+export type RouteResponse = {
+  status: number;
+  body: string;
+  reportTicketBytes?: number;
+};
 
 function reply(status: number, data: unknown): RouteResponse {
   return {
@@ -200,13 +204,19 @@ async function loadReportRoute(
   const warnings = branchWarning
     ? [...new Set([...result.warnings, branchWarning])].sort()
     : result.warnings;
-  return reply(200, {
-    ...result,
-    warnings,
-    branchInventory: branchResult?.branchInventory,
-    plazaBacklog: branchResult?.plazaBacklog,
-    refreshTicket,
-  });
+  return {
+    ...reply(200, {
+      ...result,
+      warnings,
+      branchInventory: branchResult?.branchInventory,
+      plazaBacklog: branchResult?.plazaBacklog,
+      refreshTicket,
+    }),
+    // The ASCII ticket is serialized as the last property, including its comma.
+    reportTicketBytes: refreshTicket
+      ? refreshTicket.length + ',"refreshTicket":""'.length
+      : 0,
+  };
 }
 
 async function loadRepoRoute(

@@ -273,6 +273,7 @@ export function useRegionRefresh({
             usage = measured;
           },
           token ? (previous?.ticket ?? '') : undefined,
+          previous !== undefined,
         );
         if (controller.signal.aborted) return { needsBase: true, usage };
         if (probe && state.rateLimit === probe) state.rateLimit = undefined;

@@ -8,11 +8,47 @@ export type CoreUsage = {
 };
 
 export type RefreshConsumption = { consumed?: number; limit?: number };
+type TicketState = 'empty' | 'invalid' | 'expired' | 'accepted';
+type RestMiss =
+  | 'notCacheable'
+  | 'absent'
+  | 'expired'
+  | 'noEtag'
+  | 'modified'
+  | 'revalidationFailed';
+type RefreshEvent = 'request' | 'hit' | 'coalesced' | 'response';
+type RefreshCounters = {
+  requests: number;
+  cacheHits: number;
+  coalesced: number;
+  revalidated: number;
+  notModified: number;
+  etagRequests: number;
+  etagResponses: number;
+  restMisses: Partial<Record<RestMiss, number>>;
+  ticket?: TicketState;
+};
 export type GitHubDebugSnapshot = {
   refresh?: RefreshConsumption;
   core?: CoreUsage;
+  metrics?: Omit<RefreshCounters, 'ticket'> & {
+    ticket: TicketState | 'bypassed' | 'rejected';
+    repeat?: boolean;
+    requestBytes?: number;
+    requestTicketBytes?: number;
+    responseBytes: number;
+    responseTicketBytes: number;
+    reportBytes: number;
+    cacheHitRate?: number;
+    elapsedMs: number;
+  };
 };
-type Measurement = { consumed: number; uncertain: boolean; limit?: number };
+type Measurement = {
+  consumed: number;
+  uncertain: boolean;
+  limit?: number;
+  counters: RefreshCounters;
+};
 
 const scopes = new Map<string, CoreUsage>();
 const refresh = new AsyncLocalStorage<Measurement>();
@@ -22,19 +58,67 @@ export function githubDebugEnabled() {
 }
 
 export async function measureRefresh<T>(load: () => Promise<T>) {
-  const measurement = {
+  const measurement: Measurement = {
     consumed: 0,
     uncertain: false,
-    limit: undefined,
-  } as Measurement;
+    counters: {
+      requests: 0,
+      cacheHits: 0,
+      coalesced: 0,
+      revalidated: 0,
+      notModified: 0,
+      etagRequests: 0,
+      etagResponses: 0,
+      restMisses: {},
+    },
+  };
+  const startedAt = performance.now();
   const result = await refresh.run(measurement, load);
+  const { requests, cacheHits, coalesced, revalidated } = measurement.counters;
+  const lookups = requests + cacheHits + coalesced;
   return {
     result,
     usage: {
       consumed: measurement.uncertain ? undefined : measurement.consumed,
       limit: measurement.limit,
     } satisfies RefreshConsumption,
+    metrics: {
+      ...measurement.counters,
+      cacheHitRate: lookups
+        ? (cacheHits + coalesced + revalidated) / lookups
+        : undefined,
+      elapsedMs: Math.round((performance.now() - startedAt) * 1000) / 1000,
+    },
   };
+}
+
+export function recordRefreshEvent(event: RefreshEvent, response?: Response) {
+  const counters = refresh.getStore()?.counters;
+  if (!counters) return;
+  if (event === 'request') counters.requests++;
+  if (event === 'hit') counters.cacheHits++;
+  if (event === 'coalesced') counters.coalesced++;
+  if (event === 'response') {
+    if (response?.status === 304) counters.notModified++;
+    if (response?.headers.has('etag')) counters.etagResponses++;
+  }
+}
+
+export function recordRefreshRestOutcome(outcome: RestMiss | 'revalidated') {
+  const counters = refresh.getStore()?.counters;
+  if (!counters) return;
+  if (outcome === 'revalidated') counters.revalidated++;
+  else counters.restMisses[outcome] = (counters.restMisses[outcome] ?? 0) + 1;
+}
+
+export function recordRefreshEtagRequest() {
+  const counters = refresh.getStore()?.counters;
+  if (counters) counters.etagRequests++;
+}
+
+export function recordRefreshTicket(ticket: TicketState) {
+  const counters = refresh.getStore()?.counters;
+  if (counters) counters.ticket = ticket;
 }
 
 export function recordRefreshResponse(
