@@ -4,7 +4,7 @@ import type { Region, Report } from '../server/model.ts';
 import type { RefreshConsumption } from '../server/github-debug.ts';
 import { nextRefreshInterval, refreshDue } from './refresh.ts';
 import type { RefreshWait } from './refresh.ts';
-import { RequestError, request } from './request.ts';
+import { RequestError, renewRefreshTicket, request } from './request.ts';
 import {
   activeStages,
   failedReportSnapshot,
@@ -263,18 +263,20 @@ export function useRegionRefresh({
             [...counted.revisions, counted.commits].join(','),
           );
         if (cachedHistory) params.set('history', 'cached');
-        const { refreshTicket, ...fetched } = await request<
-          Report & { refreshTicket?: string }
-        >(
-          params,
-          token,
-          requestController.signal,
-          (measured) => {
-            usage = measured;
-          },
-          token ? (previous?.ticket ?? '') : undefined,
-          previous !== undefined,
-        );
+        const ticket = token ? (previous?.ticket ?? '') : undefined;
+        const { refreshTicket, refreshTicketRenewal, ...fetched } =
+          await request<
+            Report & { refreshTicket?: string; refreshTicketRenewal?: string }
+          >(
+            params,
+            token,
+            requestController.signal,
+            (measured) => {
+              usage = measured;
+            },
+            ticket,
+            previous !== undefined,
+          );
         if (controller.signal.aborted) return { needsBase: true, usage };
         if (probe && state.rateLimit === probe) state.rateLimit = undefined;
         const report = cachedHistory
@@ -302,7 +304,8 @@ export function useRegionRefresh({
         jobs.set(slug, {
           last: Date.now(),
           report,
-          ticket: refreshTicket,
+          ticket:
+            refreshTicket ?? renewRefreshTicket(ticket, refreshTicketRenewal),
           restricted: fetched.branchInventory?.private ?? previous?.restricted,
           branchCheckedAt,
           historyCheckedAt,
