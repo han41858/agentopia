@@ -1,5 +1,7 @@
 .map-viewport {
-  --map-hit-size: calc(44px / var(--map-scale));
+  /* Keep 44px targets at the device's base scale only: the user's zoom scales
+     hit areas with everything else on the map. */
+  --map-hit-size: calc(44px / var(--map-device-scale));
   zoom: var(--map-scale);
   /* Reserve two-finger scaling only on the map; native panning still works. */
   touch-action: pan-x pan-y;
