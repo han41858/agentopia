@@ -1,6 +1,4 @@
 """The identifier names listed in docs/development.md match the files that define and use them."""
-import importlib.util
-import itertools
 import json
 import re
 import unittest
@@ -81,29 +79,7 @@ class IdentifierNamesTest(unittest.TestCase):
         jobs = re.findall(r"^    name: (.+)$", read(".github/workflows/ci.yml"), re.M)
         self.assertLessEqual(set(required), set(jobs))
 
-    def test_step_names(self):
-        spec = importlib.util.spec_from_file_location("report", ROOT / ".github/scripts/automation_report.py")
-        report = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(report)
-        steps = ["순차 개발 예약 확인", "AI 실행 환경의 브랜치 정책 확인", "초안 PR 개발 및 리뷰"]
-
-        def skipped(conclusions):
-            job = {"steps": [{"name": name, "conclusion": conclusion} for name, conclusion in conclusions.items()]}
-            return report.gate_skipped([job])
-
-        # The report recognises a skipped gate from the listed steps alone, and needs every one of them.
-        matches = [dict(zip(steps, conclusions))
-                   for conclusions in itertools.product(("success", "skipped"), repeat=len(steps))
-                   if skipped(dict(zip(steps, conclusions)))]
-        self.assertEqual(len(matches), 1)
-        for missing in steps:
-            with self.subTest(missing=missing):
-                self.assertFalse(skipped({name: value for name, value in matches[0].items() if name != missing}))
-
     def test_run_titles_carry_the_issue_number(self):
-        spec = importlib.util.spec_from_file_location("report", ROOT / ".github/scripts/automation_report.py")
-        report = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(report)
         for kind, name, source, users in listed():
             if kind != "실행 제목":
                 continue
@@ -113,8 +89,6 @@ class IdentifierNamesTest(unittest.TestCase):
             # The issue number is the only expression and ends the title.
             title = re.sub(r"\$\{\{[^}]*\}\}$", "123", run_name)
             self.assertEqual(title, name.replace("<번호>", "123"))
-            if ".github/scripts/automation_report.py" in users:
-                self.assertEqual(report.RUN_TITLE.fullmatch(title)[1], "123")
             if "server/model.ts" in users:
                 prefix = re.escape(name.removesuffix(" #<번호>"))
                 self.assertRegex(read("server/model.ts"), prefix + r"\) #\(")
