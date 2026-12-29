@@ -132,11 +132,11 @@ def automation_commit(commit, issue):
     author = (data["author"]["name"], data["author"]["email"])
     committer = (data["committer"]["name"], data["committer"]["email"])
     parents = len(commit.get("parents") or [])
-    # run.mjs publishes edits with createCommitOnBranch, which GitHub commits and signs.
+    # The automation publishes edits with createCommitOnBranch, which GitHub commits and signs.
     if (committer == ("GitHub", "noreply@github.com") and parents == 1
             and (data.get("verification") or {}).get("verified")):
         return True
-    # run.mjs merges the latest integration branch locally with the Actions bot identity.
+    # The earlier in-repo engine merged the latest integration branch locally with the Actions bot identity.
     return (author == committer == ACTIONS_GIT and parents == 2
             and data["message"].startswith(("main 기준 갱신\n", "dev 기준 갱신\n")))
 

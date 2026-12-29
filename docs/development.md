@@ -98,15 +98,15 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 
 아래 이름은 한글이어도 다른 워크플로, Ruleset, 스크립트, 관측 코드가 참조하는 식별자입니다. 표현을 다듬을 목적으로 바꾸지 않으며, 바꿀 때는 참조하는 곳과 이 목록을 같은 PR에서 함께 갱신합니다. [`test_identifier_names.py`](../.github/scripts/test_identifier_names.py)가 이 목록과 정하는 곳·참조하는 곳의 일치를 검사합니다.
 
-| 종류              | 이름                          | 정하는 곳                                      | 참조하는 곳                                                                                                   |
-| ----------------- | ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| workflow_run 대상 | `Vercel 프리뷰 요청`          | `.github/workflows/vercel-preview-request.yml` | `.github/workflows/vercel-preview.yml`                                                                        |
-| workflow_run 대상 | `CI`                          | `.github/workflows/ci.yml`                     | `.github/workflows/ai-reconcile.yml`                                                                          |
-| workflow_run 대상 | `Vercel 프리뷰 배포`          | `.github/workflows/vercel-preview.yml`         | `.github/workflows/ai-reconcile.yml`                                                                          |
-| workflow_run 대상 | `AI 자동 개발`                | `.github/workflows/ai-development.yml`         | `.github/workflows/ai-reconcile.yml`, `.github/workflows/parent-completion.yml`                               |
-| 필수 검사         | `테스트 및 빌드`              | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
-| 필수 검사         | `UI 테스트`                   | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
-| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>` | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                                                     |
+| 종류              | 이름                          | 정하는 곳                                      | 참조하는 곳                                                                     |
+| ----------------- | ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| workflow_run 대상 | `Vercel 프리뷰 요청`          | `.github/workflows/vercel-preview-request.yml` | `.github/workflows/vercel-preview.yml`                                          |
+| workflow_run 대상 | `CI`                          | `.github/workflows/ci.yml`                     | `.github/workflows/ai-reconcile.yml`                                            |
+| workflow_run 대상 | `Vercel 프리뷰 배포`          | `.github/workflows/vercel-preview.yml`         | `.github/workflows/ai-reconcile.yml`                                            |
+| workflow_run 대상 | `AI 자동 개발`                | `.github/workflows/ai-development.yml`         | `.github/workflows/ai-reconcile.yml`, `.github/workflows/parent-completion.yml` |
+| 필수 검사         | `테스트 및 빌드`              | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/sequential_development.py`       |
+| 필수 검사         | `UI 테스트`                   | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/sequential_development.py`       |
+| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>` | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                       |
 
 - workflow_run 대상은 대상 워크플로의 `name`입니다. 이전 이름은 진행 중인 실행을 받기 위해 병기한 것으로, 제거할 때 이 목록에서도 지웁니다.
 - 필수 검사는 CI Job의 `name`이며 Ruleset의 필수 상태 검사와 같아야 합니다.
@@ -269,8 +269,6 @@ Codex 요청은 고정 지침을 `input`의 첫 `developer` 메시지로 보내�
 | OpenAI · 개발    |   30 |   574,948 |   483,295 |    89,631 |     84.1% |
 
 이 값은 두 실행의 관측치이며 다른 이슈의 적중률을 보장하지 않습니다. Claude가 개발을 맡은 실행과 Claude의 최종 결과 강제 요청은 이 표본에 없습니다. 캐싱 적용 전후의 결과 품질을 같은 조건으로 비교한 적은 없으므로 품질 영향은 미확인입니다. 실제 청구액도 확인하지 않았습니다.
-
-모델 통신과 편집 검증 코드 일부는 [Commit Trail](https://github.com/han41858/commit-trail)에서 가져왔으며 해당 폴더에 [원본 MIT 고지](../.github/scripts/ai-development/LICENSE.md)를 포함합니다.
 
 화면에 영향을 줄 수 있는 소스나 테스트를 변경하면 개발자와 리뷰어가 각자 관련 Playwright 테스트 본문을 읽고 역할·접근성 이름·클릭 동작을 대조합니다. 화면 문구·툴팁·조작이 달라지면 이전 동작을 기대하는 검사와 새 동작 검증을 같은 PR에 반영합니다. 수정한 각 spec 본문은 개발자와 리뷰어가 각각 확인합니다. 필요한 테스트 파일을 열지 않고 개발 완료나 리뷰 승인을 제출하면 자동화는 기존 모델·도구 호출 한도 안에서 테스트 읽기와 결과 재제출 기회를 한 번 확보합니다. 수정된 테스트 파일이 있으면 미확인 경로를, 소스만 바뀌었으면 관련 테스트를 고를 수 있는 후보 경로를 안내합니다. 재제출 시에도 소스만 바뀐 변경에서 테스트를 하나도 읽지 않았으면, 자동화가 관련 테스트 구간을 한 번 대신 조회해 같은 대화에 전달하고 결과를 다시 받습니다. 구간은 이슈 본문에 적힌 `e2e/*.spec.ts` 경로의 줄, 변경한 소스가 내보내는 이름이나 한글 문구가 나오는 테스트 순으로 고릅니다. 줄 없이 경로만 적혀 있으면 그 파일에서 이름이나 문구가 나오는 위치를 먼저 찾고, 파일 첫 부분을 그대로 전달하지 않습니다. 첫 테스트보다 위에 있는 import·설정 줄의 일치는 세지 않습니다. 구간을 찾지 못하거나 턴이 남지 않으면 그 사실과 대상 경로를 중단 사유에 남깁니다. 수정된 테스트 파일은 대신 조회하지 않으며, 읽지 않았으면 대상 경로를 중단 사유에 남깁니다.
 

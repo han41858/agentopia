@@ -80,10 +80,6 @@ class IdentifierNamesTest(unittest.TestCase):
         self.assertEqual(sorted(contexts), sorted(required))
         jobs = re.findall(r"^    name: (.+)$", read(".github/workflows/ci.yml"), re.M)
         self.assertLessEqual(set(required), set(jobs))
-        spec = importlib.util.spec_from_file_location("completion", ROOT / ".github/scripts/ai-completion.py")
-        completion = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(completion)
-        self.assertLessEqual(set(required), completion.CI_BUILD_JOBS | completion.CI_UI_JOBS)
 
     def test_step_names(self):
         spec = importlib.util.spec_from_file_location("report", ROOT / ".github/scripts/automation_report.py")
