@@ -994,8 +994,166 @@ test.describe('갱신 요청 수', () => {
     await page.clock.fastForward(1);
     await expect.poll(requests).toEqual([5, 2]);
     await expectWait(90);
+
+    const fill = refresh.locator('.refresh-fill');
+    let expected = [5, 2];
+    for (const [elapsed, next] of [
+      [90_000, 135],
+      [135_000, 202.5],
+      [202_500, 300],
+      [300_000, 300],
+    ]) {
+      await page.clock.fastForward(elapsed - 1);
+      await expect(refresh).toHaveAttribute('aria-busy', 'false');
+      expect(requests()).toEqual(expected);
+      await page.clock.fastForward(1);
+      expected = expected.map((count) => count + 1);
+      await expect.poll(requests).toEqual(expected);
+      await expect(fill).toHaveCSS('animation-duration', `${next}s`);
+    }
   });
 });
+
+for (const [mode, base] of [
+  ['인증', 20],
+  ['익명', 60],
+] as const) {
+  test(`${mode}: 변경 없는 활성 왕국과 조용한 왕국이 공통 회차에 참여한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const time = new Date('2026-11-22T03:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+    await page.addInitScript(
+      ({ token, repos }) => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        localStorage.setItem(
+          'agentopia.github-settings',
+          JSON.stringify({
+            version: 2,
+            token,
+            repositories: repos.map((slug) => ({ slug, private: false })),
+          }),
+        );
+      },
+      {
+        token: mode === '인증' ? 'github_pat_ui_test' : '',
+        repos: [alpha, empty],
+      },
+    );
+    const activeReport: Report = {
+      ...emptyReport,
+      quests: [
+        {
+          number: 1,
+          title: '진행 중인 과제',
+          url: `https://github.com/${alpha}/issues/1`,
+          stage: 'developing',
+          state: 'open',
+          pulls: [],
+          runs: [],
+        },
+      ],
+    };
+    let state: 'active' | 'quiet' | 'warning' | 'failure' = 'active';
+    const calls: { repo: string; forced: boolean; unchanged: boolean }[] = [];
+    await mockGitHub(page);
+    await page.route('**/api/github?**', (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      const repo = params.get('repo');
+      if (
+        params.get('measure') !== 'refresh' ||
+        (repo !== alpha && repo !== empty)
+      )
+        return route.fallback();
+
+      const active = repo === alpha && state === 'active';
+      const failed = repo === alpha && state === 'failure';
+      const report = active ? activeReport : emptyReport;
+      const warnings = repo === alpha && state === 'warning' ? ['Actions'] : [];
+      // 같은 왕국과 브랜치·이력 조회 범위의 이전 본문에만 변경 없음을 보냅니다.
+      const variant = active ? 'a' : repo === alpha ? 'b' : 'c';
+      const branches = params.has('branches');
+      const history = params.has('history');
+      const reportRevision =
+        `${variant}${Number(branches)}${Number(history)}`.padEnd(64, '0');
+      const unchanged =
+        !failed &&
+        request.headers()['x-agentopia-report-revision'] === reportRevision;
+      calls.push({ repo, forced: params.has('refresh'), unchanged });
+      if (failed)
+        return route.fulfill({
+          status: 502,
+          json: { error: 'GitHub 일시 오류' },
+        });
+      const { updatedAt } = report;
+      return route.fulfill({
+        json: unchanged
+          ? { reportUnchanged: true, reportRevision, updatedAt, warnings }
+          : { ...report, reportRevision, warnings },
+      });
+    });
+
+    await page.goto('/');
+    await settled(page);
+    const refresh = page.getByRole('button', { name: '새로 고침' });
+    const fill = refresh.locator('.refresh-fill');
+    const issue = page.getByRole('button', { name: /^이슈 #1 · / });
+    const expectWait = (seconds: number) =>
+      expect(fill).toHaveCSS('animation-duration', `${seconds}s`);
+    const expectPair = (before: number) => {
+      const round = calls.slice(before);
+      expect(round.map(({ repo }) => repo).sort()).toEqual([alpha, empty]);
+      expect(round.every(({ forced }) => !forced)).toBe(true);
+      return round;
+    };
+    const nextRound = async (seconds: number) => {
+      await expectWait(seconds);
+      const before = calls.length;
+      await page.clock.fastForward(seconds * 1_000 - 1);
+      await expect(refresh).toHaveAttribute('aria-busy', 'false');
+      expect(calls).toHaveLength(before);
+      await page.clock.fastForward(1);
+      await expect.poll(() => calls.length).toBe(before + 2);
+      await settled(page);
+      return expectPair(before);
+    };
+
+    expectPair(0);
+    await expect(issue).toBeVisible();
+    await nextRound(base);
+    // 세 번째 회차는 익명일 때 첫 회차, 인증일 때 두 번째 회차의 본문을 재사용합니다.
+    const unchangedRound = await nextRound(base);
+    expect(unchangedRound.every(({ unchanged }) => unchanged)).toBe(true);
+    await expect(issue).toBeVisible();
+    await expect(refresh).toHaveAttribute('data-status', 'success');
+
+    state = 'quiet';
+    await nextRound(base);
+    await expect(issue).toHaveCount(0);
+    await nextRound(base);
+
+    state = 'warning';
+    const warningRound = await nextRound(base * 1.5);
+    expect(warningRound.every(({ unchanged }) => unchanged)).toBe(true);
+    await expect(refresh).toHaveAttribute('data-status', 'partial');
+    state = 'quiet';
+    await nextRound(base);
+    await expect(refresh).toHaveAttribute('data-status', 'success');
+
+    state = 'failure';
+    await nextRound(base * 1.5);
+    await expect(refresh).toHaveAttribute('data-status', 'partial');
+    state = 'quiet';
+    await nextRound(base);
+    await expect(refresh).toHaveAttribute('data-status', 'success');
+  });
+}
 
 test('편집 목록을 저장해도 유지한 왕국의 진행 중인 조회를 다시 시작하지 않는다', async ({
   page,
