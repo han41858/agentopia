@@ -608,9 +608,21 @@ export function makeQuests(
           : undefined);
     const reviewer =
       assignedReviewer ?? (pull && pullLinks.get(pull.number)?.reviewer);
-    let stage: Stage = state ? commonStages[state.status] : 'idle';
+    // GitHub reopening an issue outdates a record that ended in completion.
+    // New work after the reopening writes a status of its own and is read as usual.
+    const outdated =
+      issue.state === 'open' &&
+      issue.state_reason === 'reopened' &&
+      (state?.status === 'merged' || state?.status === 'completed');
+    const reopened = state?.status === 'reopened' || outdated;
+    let stage: Stage = reopened
+      ? 'idle'
+      : state
+        ? commonStages[state.status]
+        : 'idle';
+    // An outdated record is no longer the current status or reason.
     const automationStatus: Quest['automationStatus'] =
-      state && record
+      state && record && !outdated
         ? {
             title: 'GitHub Actions 상태 기록',
             url: record.comment.html_url,
@@ -623,7 +635,7 @@ export function makeQuests(
       !/[\p{L}\p{N}]/u.test(state.reason ?? '')
         ? '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.'
         : undefined;
-    let reason = fallbackReason ?? state?.reason;
+    let reason = outdated ? undefined : (fallbackReason ?? state?.reason);
     const outcome = run && runStage(run);
     const latestCompletion = completions
       .filter((candidate) => {
@@ -659,7 +671,7 @@ export function makeQuests(
       run &&
       (outcome === 'failed' || outcome === 'attention') &&
       state?.status !== 'needs_human' &&
-      state?.status !== 'reopened' &&
+      !reopened &&
       stage !== 'complete'
     ) {
       stage = outcome;
@@ -689,7 +701,7 @@ export function makeQuests(
       }
     }
     const victory =
-      state?.status !== 'reopened' &&
+      !reopened &&
       (issuePulls.some((item) => item.merged_at) || state?.status === 'merged');
     const reviewedPullMerged =
       state?.status === 'ready' &&
@@ -765,10 +777,7 @@ export function makeQuests(
     }
 
     const completion =
-      issue.state === 'open' &&
-      !manuallyStopped &&
-      !victory &&
-      state?.status !== 'reopened'
+      issue.state === 'open' && !manuallyStopped && !victory && !reopened
         ? (latestCompletion ??
           (matchingRun && state?.status === 'merging' ? run : undefined))
         : undefined;
@@ -874,7 +883,7 @@ export function makeQuests(
         return onPull({ kind: 'waiting', stageLabel: '리뷰 대기' });
       if (victory && !automationRunning)
         return onIssue({ kind: 'waiting', stageLabel: '이슈 종료 대기' });
-      if (state?.status === 'reopened') return;
+      if (reopened) return;
 
       // A cancelled parallel trigger cannot override the selected attempt.
       const developmentInterrupted = interrupted(run);
