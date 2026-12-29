@@ -336,9 +336,16 @@ test('잠든 왕국을 배지에서 빼고 깨운 뒤에는 최신 조회 결과
   page,
 }) => {
   let reply = single;
+  let reads = 0;
   await stubBadge(page);
-  await openBadgeWorld(page, [alpha], { [alpha]: () => reply });
+  await openBadgeWorld(page, [alpha], {
+    [alpha]: () => {
+      reads++;
+      return reply;
+    },
+  });
   await expect.poll(() => lastBadge(page)).toBe(1);
+  const beforeSleep = reads;
   const palace = page
     .getByRole('region', { name: 'alpha', exact: true })
     .locator('.kingdom');
@@ -348,6 +355,7 @@ test('잠든 왕국을 배지에서 빼고 깨운 뒤에는 최신 조회 결과
   expect(await lastBadge(page)).toBe(1);
   await settings.getByRole('button', { name: '저장', exact: true }).click();
   await expect.poll(() => lastBadge(page)).toBe('clear');
+  expect(reads).toBe(beforeSleep);
   reply = calm;
   await palace.click();
   const detail = page.getByRole('dialog', { name: alpha });
@@ -358,5 +366,6 @@ test('잠든 왕국을 배지에서 빼고 깨운 뒤에는 최신 조회 결과
     'aria-busy',
     'false',
   );
+  expect(reads).toBe(beforeSleep + 1);
   expect((await badgeCalls(page)).slice(1)).not.toContain(1);
 });

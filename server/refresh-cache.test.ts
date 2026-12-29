@@ -22,6 +22,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   const calls: { path: string; etag: string | null; status: number }[] = [];
   let version = 1;
   let denied = false;
+  let limited = false;
   let reviewRequests = 0;
   let reviews = 0;
   let pullHead = 'abc';
@@ -81,9 +82,15 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
       }
       const etag = new Headers(init.headers).get('if-none-match');
       const tag = `"${path === '/issues/comments' ? version : path === '/pulls' ? pullHead : 1}"`;
-      const status =
-        denied && path === '/actions/runs' ? 403 : etag === tag ? 304 : 200;
+      let status = etag === tag ? 304 : 200;
+      if (path === '/actions/runs' && denied) status = 403;
+      if (path === '/actions/runs' && limited) status = 429;
       calls.push({ path, etag, status });
+      if (status === 429)
+        return Response.json(
+          { message: 'rate limited' },
+          { status, headers: { 'retry-after': '90' } },
+        );
       if (status === 403)
         return Response.json({ message: 'permission denied' }, { status });
       if (status === 304) return new Response(null, { status });
@@ -156,6 +163,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
     cache = true,
     renew = false,
     revision?: string,
+    repeat = Boolean(ticket),
   ) {
     calls.length = 0;
     const before = upstream.mock.callCount();
@@ -169,7 +177,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
           ...(cache ? { 'x-agentopia-cache': '1' } : {}),
           ...(renew ? { 'x-agentopia-cache-renewal': '1' } : {}),
           ...(revision ? { 'x-agentopia-report-revision': revision } : {}),
-          'x-agentopia-refresh-repeat': ticket ? '1' : '0',
+          'x-agentopia-refresh-repeat': repeat ? '1' : '0',
         },
       },
     );
@@ -220,6 +228,17 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(calls.length, 6);
   assert.equal(baseline.metrics.ticket, 'bypassed');
   assert.equal(baseline.metrics.responseTicketBytes, 0);
+  const baselineRepeat = await refresh(
+    '',
+    'Bearer fixture',
+    false,
+    false,
+    undefined,
+    true,
+  );
+  assert.equal(baselineRepeat.status, 200);
+  assert.equal(baselineRepeat.metrics.repeat, true);
+  assert.equal(baselineRepeat.metrics.requests, baseline.metrics.requests);
   reviewRequests = 0;
   const cold = await refresh();
   assert.equal(cold.status, 200);
@@ -235,11 +254,16 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   const warm = await refresh(cold.data.refreshTicket);
   t.diagnostic(
     JSON.stringify({
-      baseline: baseline.metrics,
-      cold: cold.metrics,
-      warm: warm.metrics,
+      uncachedFirst: baseline.metrics,
+      uncachedRepeat: baselineRepeat.metrics,
+      ticketFirst: cold.metrics,
+      ticketRepeat: warm.metrics,
     }),
   );
+  assert.equal(cold.metrics.requests, baseline.metrics.requests);
+  assert.ok(warm.metrics.requests < baselineRepeat.metrics.requests);
+  assert.deepEqual(warm.data.quests, baselineRepeat.data.quests);
+  assert.deepEqual(warm.data.forges, baselineRepeat.data.forges);
   assert.equal(warm.status, 200);
   assert.equal(warm.metrics.ticket, 'accepted');
   assert.equal(warm.metrics.repeat, true);
@@ -332,42 +356,53 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
 
   denied = false;
   fullPage = false;
-  const legacy = await refresh();
-  const legacyRepeat = await refresh(legacy.data.refreshTicket);
-  const legacyCalls = [...calls];
   const refreshSplit = (
     ticket: string,
     token = 'Bearer fixture',
     revision?: string,
   ) => refresh(ticket, token, true, true, revision);
-  const migrated = await refreshSplit(
-    legacyRepeat.data.refreshTicket,
-    undefined,
-    'none',
-  );
-  assert.equal(migrated.metrics.ticket, 'accepted');
-  const full = migrated.data.refreshTicket as string;
+  const first = await refreshSplit('', undefined, 'none');
+  const full = first.data.refreshTicket as string;
   assert.match(full, /^v2\./);
-  assert.match(migrated.data.reportRevision, /^[a-f0-9]{64}$/);
-  const renew = await refreshSplit(
-    full,
-    undefined,
-    migrated.data.reportRevision,
-  );
+  assert.match(first.data.reportRevision, /^[a-f0-9]{64}$/);
+
+  // Start both repeat requests with the same ticket, data and cache age.
+  const fullRepeat = await refresh(full, undefined, true, false, 'none');
+  const fullCalls = [...calls];
+  assert.equal(fullRepeat.status, 200);
+  assert.equal(fullRepeat.metrics.ticket, 'accepted');
+  assert.match(fullRepeat.data.refreshTicket, /^v2\./);
+  assert.equal(fullRepeat.data.refreshTicketRenewal, undefined);
+  assert.equal(fullRepeat.data.reportRevision, first.data.reportRevision);
+  assert.deepEqual(fullRepeat.data.quests, first.data.quests);
+  assert.deepEqual(fullRepeat.data.forges, first.data.forges);
+  const renew = await refreshSplit(full, undefined, first.data.reportRevision);
   assert.equal(renew.status, 200);
-  assert.deepEqual(calls, legacyCalls);
-  assert.equal(renew.metrics.requests, legacyRepeat.metrics.requests);
-  assert.deepEqual(renew.usage, legacyRepeat.usage);
+  assert.equal(renew.metrics.ticket, 'accepted');
+  assert.deepEqual(calls, fullCalls);
+  assert.equal(renew.metrics.requests, fullRepeat.metrics.requests);
+  assert.deepEqual(renew.usage, fullRepeat.usage);
   assert.equal(renew.data.refreshTicket, undefined);
   assert.equal(renew.data.reportUnchanged, true);
-  assert.equal(renew.data.reportRevision, migrated.data.reportRevision);
+  assert.equal(renew.data.reportRevision, first.data.reportRevision);
   assert.equal(renew.data.quests, undefined);
   assert.equal(renew.data.forges, undefined);
-  assert.ok(renew.metrics.responseBytes < migrated.metrics.responseBytes);
-  const transfer = (round: typeof renew) =>
-    (round.metrics.requestTicketBytes ?? 0) +
-    (round.metrics.responseTicketBytes ?? 0);
-  assert.ok(transfer(renew) < transfer(legacyRepeat) * 0.75);
+  assert.equal(renew.metrics.requestBytes, fullRepeat.metrics.requestBytes);
+  assert.ok(renew.metrics.responseBytes < fullRepeat.metrics.responseBytes);
+  assert.ok(
+    renew.metrics.responseTicketBytes < fullRepeat.metrics.responseTicketBytes,
+  );
+  const bodyBytes = ({ metrics }: typeof renew) => {
+    assert.notEqual(metrics.requestBytes, undefined);
+    return (metrics.requestBytes ?? 0) + metrics.responseBytes;
+  };
+  assert.ok(bodyBytes(renew) < bodyBytes(fullRepeat));
+  t.diagnostic(
+    JSON.stringify({
+      fullRepeat: { ...fullRepeat.metrics, bodyBytes: bodyBytes(fullRepeat) },
+      compactRepeat: { ...renew.metrics, bodyBytes: bodyBytes(renew) },
+    }),
+  );
 
   const payload = full.split('.')[3];
   const prefix = renew.data.refreshTicketRenewal as string;
@@ -402,11 +437,26 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(revokedSplit.data.refreshTicketRenewal, undefined);
   denied = false;
   now += 2 * 60 * 60_000;
-  const expired = await refreshSplit(latest);
+  const expired = await refreshSplit(latest, undefined, 'none');
   assert.equal(expired.status, 200);
   assert.equal(expired.metrics.ticket, 'expired');
   assert.match(expired.data.refreshTicket, /^v2\./);
   assert.ok(calls.every((c) => c.etag === null));
+
+  limited = true;
+  const rateLimited = await refreshSplit(
+    expired.data.refreshTicket,
+    undefined,
+    expired.data.reportRevision,
+  );
+  assert.equal(rateLimited.metrics.ticket, 'accepted');
+  assert.equal(rateLimited.status, 429);
+  assert.deepEqual(rateLimited.data, {
+    error: 'GitHub API 사용 한도에 도달했습니다.',
+    rateLimited: true,
+    retryAt: now + 90_000,
+  });
+  assert.ok(calls.some((c) => c.path === '/actions/runs' && c.status === 429));
 });
 
 test('refresh tickets retain issue window evidence without extending detail retention', async (t) => {
@@ -553,15 +603,15 @@ test('branch tickets keep bounded projections scoped to the repository and token
   assert.equal(cold.status, 200);
   const ticket = cold.data.refreshTicket;
   assert.ok(ticket);
-  const [, payload] = ticket.split('.');
+  const [, , , payload] = ticket.split('.');
   const { entries } = JSON.parse(
     gunzipSync(Buffer.from(payload, 'base64url')).toString(),
   );
-  assert.deepEqual(entries['/'].body, {
+  assert.deepEqual(entries['/'][0], {
     default_branch: 'main',
     private: true,
   });
-  assert.deepEqual(entries['/branches?per_page=100'].body, [
+  assert.deepEqual(entries['/branches?per_page=100'][0], [
     { name: 'main', commit: { sha } },
   ]);
 
@@ -569,6 +619,24 @@ test('branch tickets keep bounded projections scoped to the repository and token
   assert.equal(warm.status, 200);
   assert.deepEqual(warm.data.branchInventory, cold.data.branchInventory);
   assert.equal(calls.size, 0);
+
+  // A separate module instance owns a fresh signing key, as after a restart.
+  const url = new URL('./refresh-cache.ts?other-instance', import.meta.url);
+  const other: typeof import('./refresh-cache.ts') = await import(url.href);
+  const restarted = await other.withRefreshCache(
+    'example/branch-cache',
+    'Bearer fixture',
+    ticket,
+    async () => {
+      const session = other.refreshCache.getStore();
+      assert.ok(session);
+      assert.deepEqual(session.previous, {});
+      assert.equal(session.previousActivity, undefined);
+      return 'cold load';
+    },
+  );
+  assert.deepEqual(restarted, { result: 'cold load' });
+
   for (const [token, repo] of [
     ['Bearer different', 'example/branch-cache'],
     ['Bearer fixture', 'example/another-repo'],

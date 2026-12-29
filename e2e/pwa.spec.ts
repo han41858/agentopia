@@ -85,18 +85,24 @@ for (const width of [1280, 390]) {
         ['repo', empty],
         ['repo', `~${alpha}`],
       ]);
-      const report = page.waitForRequest((request) => {
-        const url = new URL(request.url());
-        return (
-          url.pathname === '/api/github' &&
-          url.searchParams.get('repo') === empty
-        );
-      });
+      const nextReport = () =>
+        page.waitForRequest((request) => {
+          const url = new URL(request.url());
+          return (
+            url.pathname === '/api/github' &&
+            url.searchParams.get('repo') === empty &&
+            url.searchParams.get('measure') === 'refresh'
+          );
+        });
+      const report = nextReport();
       await openTokenWorld(
         page,
         `/?token=url-token-placeholder&other=1&${repositories}&mode=world#map`,
       );
-      expect((await report).headers().authorization).toBe(`Bearer ${token}`);
+      const first = await report;
+      expect(first.headers().authorization).toBe(`Bearer ${token}`);
+      expect(first.headers()['x-agentopia-refresh-repeat']).toBe('0');
+      expect(first.method()).toBe('GET');
       expect(new URL(page.url()).searchParams.has('token')).toBe(false);
       await expect(page.locator('.kingdom-wall')).toHaveCount(2);
       const palace = page.getByRole('button', { name: 'alpha · 잠든 왕국' });
@@ -129,8 +135,12 @@ for (const width of [1280, 390]) {
       expect(address.searchParams.get('mode')).toBe('simple');
       expect(address.href).not.toContain(token);
 
+      const restoredReport = nextReport();
       await page.goto(`/?${repositories}&mode=simple`);
       await settled(page);
+      const restored = await restoredReport;
+      expect(restored.headers()['x-agentopia-report-revision']).toBe('none');
+      expect(restored.method()).toBe('GET');
       await expect(page.locator('[data-display-mode]')).toHaveAttribute(
         'data-display-mode',
         'simple',

@@ -67,9 +67,9 @@ export function reportCachePath(url: URL, repo: string) {
 }
 
 function ticketSigner(repo: string, token: string) {
-  return (version: 'v1' | 'v2', ...parts: string[]) =>
+  return (metadata: string, payload: string) =>
     createHmac('sha256', signingKey)
-      .update(JSON.stringify([version, repo, token, ...parts]))
+      .update(JSON.stringify(['v2', repo, token, metadata, payload]))
       .digest();
 }
 
@@ -91,40 +91,27 @@ async function restoreTicket(
 ): Promise<Restored | undefined> {
   if (!ticket || ticket.length > maxCacheBytes) return;
   const parts = ticket.split('.', 5);
-  const split = parts[0] === 'v2';
-  if (parts.length !== (split ? 4 : 2)) return;
-  const signature = parts[split ? 1 : 0];
-  const payload = parts[split ? 3 : 1];
-  const metadata = parts[2];
+  if (parts.length !== 4 || parts[0] !== 'v2') return;
+  const [, signature, metadata, payload] = parts;
   if (signature.length !== 43 || !payload) return;
   const received = Buffer.from(signature, 'base64url');
-  const expected = split ? sign('v2', metadata, payload) : sign('v1', payload);
+  const expected = sign(metadata, payload);
   if (
     received.length !== expected.length ||
     !timingSafeEqual(received, expected)
   )
     return;
 
-  const stamps: number[] | undefined = split
-    ? JSON.parse(Buffer.from(metadata, 'base64url').toString())
-    : undefined;
-  if (split && (!Array.isArray(stamps) || !stamps.every(Number.isSafeInteger)))
-    return;
-  if (stamps && !liveTicket(stamps[0])) return;
+  const stamps: number[] = JSON.parse(
+    Buffer.from(metadata, 'base64url').toString(),
+  );
+  if (!Array.isArray(stamps) || !stamps.every(Number.isSafeInteger)) return;
+  if (!liveTicket(stamps[0])) return;
   const raw = (
     await decompress(Buffer.from(payload, 'base64url'), {
       maxOutputLength: maxDecoded,
     })
   ).toString();
-  if (!stamps) {
-    const saved: {
-      at: number;
-      entries: Entries;
-      activity?: PullActivityCache;
-    } = JSON.parse(raw);
-    if (!liveTicket(saved.at)) return;
-    return { previous: saved.entries, previousActivity: saved.activity };
-  }
 
   const saved: PackedTicket = JSON.parse(raw);
   const paths = Object.keys(saved.entries);
@@ -151,11 +138,12 @@ async function restoreTicket(
   };
 }
 
-async function encodeSplitTicket(
+async function encodeTicket(
   entries: Entries,
   activity: PullActivityCache | undefined,
   at: number,
   sign: SignTicket,
+  allowRenewal: boolean,
   snapshot?: Snapshot,
 ): Promise<TicketUpdate | undefined> {
   const packed: PackedTicket = { entries: {} };
@@ -177,11 +165,11 @@ async function encodeSplitTicket(
   const payload =
     reusable?.payload ?? (await compress(raw)).toString('base64url');
   const metadata = Buffer.from(JSON.stringify(stamps)).toString('base64url');
-  const signature = sign('v2', metadata, payload).toString('base64url');
+  const signature = sign(metadata, payload).toString('base64url');
   const prefix = `v2.${signature}.${metadata}`;
   if (prefix.length + 1 + payload.length > maxCacheBytes) return;
   // The renewal authenticates the same payload supplied by this request.
-  return reusable
+  return allowRenewal && reusable
     ? { refreshTicketRenewal: prefix }
     : { refreshTicket: `${prefix}.${payload}` };
 }
@@ -191,7 +179,7 @@ export async function withRefreshCache<T>(
   token: string,
   ticket: string,
   load: () => Promise<T>,
-  split = false,
+  allowRenewal = false,
 ): Promise<{ result: T } & TicketUpdate> {
   const sign = ticketSigner(repo, token);
   recordRefreshTicket(ticket ? 'invalid' : 'empty');
@@ -220,26 +208,18 @@ export async function withRefreshCache<T>(
       session.next[path] = entry;
   }
   if (!Object.keys(session.next).length) return { result };
-  if (split) {
-    const encode = (activity?: PullActivityCache) =>
-      encodeSplitTicket(session.next, activity, at, sign, restored?.snapshot);
-    const update =
-      (await encode(session.nextActivity)) ??
-      (session.nextActivity ? await encode() : undefined);
-    return { result, ...update };
-  }
-  async function encode(activity?: PullActivityCache) {
-    const raw = JSON.stringify({ at, entries: session.next, activity });
-    if (Buffer.byteLength(raw) > maxDecoded) return;
-    const payload = (await compress(raw)).toString('base64url');
-    if (payload.length + 44 <= maxCacheBytes) return payload;
-  }
-  let payload = await encode(session.nextActivity);
+  const encode = (activity?: PullActivityCache) =>
+    encodeTicket(
+      session.next,
+      activity,
+      at,
+      sign,
+      allowRenewal,
+      restored?.snapshot,
+    );
   // Keep REST revalidation available for reports with large review details.
-  if (!payload && session.nextActivity) payload = await encode();
-  if (!payload) return { result };
-  return {
-    result,
-    refreshTicket: sign('v1', payload).toString('base64url') + '.' + payload,
-  };
+  const update =
+    (await encode(session.nextActivity)) ??
+    (session.nextActivity ? await encode() : undefined);
+  return { result, ...update };
 }
