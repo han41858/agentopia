@@ -172,6 +172,74 @@ test('githubResponse surfaces branch warning when readBranches fails in report r
   assert.deepEqual(body.warnings, ['Actions', '브랜치 목록']);
 });
 
+test('report revisions ignore observation time and carry current warnings', async (context) => {
+  context.mock.timers.enable({
+    apis: ['Date'],
+    now: new Date('2026-11-22T03:00:00Z'),
+  });
+  let unavailable = false;
+  let title = 'Before';
+  let runReads = 0;
+  const root = '/repos/example/report-revision';
+  context.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const { pathname } = new URL(input);
+    if (pathname === `${root}/actions/runs`) {
+      runReads++;
+      return unavailable
+        ? Response.json({ message: 'unavailable' }, { status: 500 })
+        : Response.json({ workflow_runs: [] });
+    }
+    if (pathname === `${root}/issues`)
+      return Response.json([
+        {
+          number: 1,
+          title,
+          html_url: 'https://github.com/example/report-revision/issues/1',
+          state: 'open',
+          labels: [],
+          comments: 0,
+          sub_issues_summary: { total: 0 },
+        },
+      ]);
+    if (pathname === `${root}/pulls`) return Response.json([]);
+    throw new Error(`Unexpected fetch: ${pathname}`);
+  });
+  const load = async (revision = 'none', token = 'Bearer revision_fixture') => {
+    const response = await githubResponse(
+      apiUrl('repo=example/report-revision&history=cached&measure=refresh'),
+      'GET',
+      token,
+      undefined,
+      false,
+      revision,
+    );
+    assert.equal(response.status, 200);
+    return parseBody(response);
+  };
+
+  const first = await load();
+  assert.ok(Array.isArray(first.quests));
+  const revision = String(first.reportRevision);
+  assert.match(revision, /^[a-f0-9]{64}$/);
+  context.mock.timers.tick(1000);
+  unavailable = true;
+  assert.deepEqual(await load(revision), {
+    reportRevision: revision,
+    reportUnchanged: true,
+    updatedAt: '2026-11-22T03:00:01.000Z',
+    warnings: ['Actions'],
+  });
+  assert.equal(runReads, 2);
+
+  const otherToken = await load(revision, 'Bearer other_revision_fixture');
+  assert.ok(Array.isArray(otherToken.quests));
+  assert.notEqual(otherToken.reportRevision, revision);
+  title = 'After';
+  const changed = await load(revision);
+  assert.equal((changed.quests as Report['quests'])[0].title, 'After');
+  assert.notEqual(changed.reportRevision, revision);
+});
+
 test('githubResponse reports the plaza backlog, reuses a known count, and warns when the comparison fails', async (context) => {
   const palaceHead = 'a'.repeat(40);
   const plazaHead = 'b'.repeat(40);

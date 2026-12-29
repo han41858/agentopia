@@ -155,6 +155,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
     token = 'Bearer fixture',
     cache = true,
     renew = false,
+    revision?: string,
   ) {
     calls.length = 0;
     const before = upstream.mock.callCount();
@@ -167,6 +168,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
           authorization: token,
           ...(cache ? { 'x-agentopia-cache': '1' } : {}),
           ...(renew ? { 'x-agentopia-cache-renewal': '1' } : {}),
+          ...(revision ? { 'x-agentopia-report-revision': revision } : {}),
           'x-agentopia-refresh-repeat': ticket ? '1' : '0',
         },
       },
@@ -203,7 +205,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
       delete report.refreshTicket;
       delete report.refreshTicketRenewal;
       const reportBytes = Buffer.byteLength(JSON.stringify(report));
-      assert.equal(metrics.reportBytes, reportBytes);
+      assert.equal(metrics.reportBytes, data.reportUnchanged ? 0 : reportBytes);
       assert.equal(
         metrics.responseTicketBytes,
         metrics.responseBytes - reportBytes,
@@ -333,17 +335,35 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   const legacy = await refresh();
   const legacyRepeat = await refresh(legacy.data.refreshTicket);
   const legacyCalls = [...calls];
-  const refreshSplit = (ticket: string, token = 'Bearer fixture') =>
-    refresh(ticket, token, true, true);
-  const migrated = await refreshSplit(legacyRepeat.data.refreshTicket);
+  const refreshSplit = (
+    ticket: string,
+    token = 'Bearer fixture',
+    revision?: string,
+  ) => refresh(ticket, token, true, true, revision);
+  const migrated = await refreshSplit(
+    legacyRepeat.data.refreshTicket,
+    undefined,
+    'none',
+  );
   assert.equal(migrated.metrics.ticket, 'accepted');
   const full = migrated.data.refreshTicket as string;
   assert.match(full, /^v2\./);
-  const renew = await refreshSplit(full);
+  assert.match(migrated.data.reportRevision, /^[a-f0-9]{64}$/);
+  const renew = await refreshSplit(
+    full,
+    undefined,
+    migrated.data.reportRevision,
+  );
+  assert.equal(renew.status, 200);
   assert.deepEqual(calls, legacyCalls);
   assert.equal(renew.metrics.requests, legacyRepeat.metrics.requests);
+  assert.deepEqual(renew.usage, legacyRepeat.usage);
   assert.equal(renew.data.refreshTicket, undefined);
-  assert.deepEqual(renew.data.quests, migrated.data.quests);
+  assert.equal(renew.data.reportUnchanged, true);
+  assert.equal(renew.data.reportRevision, migrated.data.reportRevision);
+  assert.equal(renew.data.quests, undefined);
+  assert.equal(renew.data.forges, undefined);
+  assert.ok(renew.metrics.responseBytes < migrated.metrics.responseBytes);
   const transfer = (round: typeof renew) =>
     (round.metrics.requestTicketBytes ?? 0) +
     (round.metrics.responseTicketBytes ?? 0);
