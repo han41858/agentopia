@@ -98,15 +98,15 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 
 아래 이름은 한글이어도 다른 워크플로, Ruleset, 스크립트, 관측 코드가 참조하는 식별자입니다. 표현을 다듬을 목적으로 바꾸지 않으며, 바꿀 때는 참조하는 곳과 이 목록을 같은 PR에서 함께 갱신합니다. [`test_identifier_names.py`](../.github/scripts/test_identifier_names.py)가 이 목록과 정하는 곳·참조하는 곳의 일치를 검사합니다.
 
-| 종류              | 이름                          | 정하는 곳                                      | 참조하는 곳                                                                                                   |
-| ----------------- | ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| workflow_run 대상 | `Vercel 프리뷰 요청`          | `.github/workflows/vercel-preview-request.yml` | `.github/workflows/vercel-preview.yml`                                                                        |
-| workflow_run 대상 | `CI`                          | `.github/workflows/ci.yml`                     | `.github/workflows/ai-reconcile.yml`                                                                          |
-| workflow_run 대상 | `Vercel 프리뷰 배포`          | `.github/workflows/vercel-preview.yml`         | `.github/workflows/ai-reconcile.yml`                                                                          |
-| workflow_run 대상 | `AI 자동 개발`                | `.github/workflows/ai-development.yml`         | `.github/workflows/ai-reconcile.yml`, `.github/workflows/parent-completion.yml`                               |
-| 필수 검사         | `테스트 및 빌드`              | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
-| 필수 검사         | `UI 테스트`                   | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`, `.github/scripts/ai-completion.py`, `.github/scripts/sequential_development.py` |
-| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>` | `.github/workflows/ai-development.yml`         | `server/model.ts`, `.github/scripts/automation_report.py`                                                     |
+| 종류              | 이름                          | 정하는 곳                                      | 참조하는 곳                                                                     |
+| ----------------- | ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| workflow_run 대상 | `Vercel 프리뷰 요청`          | `.github/workflows/vercel-preview-request.yml` | `.github/workflows/vercel-preview.yml`                                          |
+| workflow_run 대상 | `CI`                          | `.github/workflows/ci.yml`                     | `.github/workflows/ai-reconcile.yml`                                            |
+| workflow_run 대상 | `Vercel 프리뷰 배포`          | `.github/workflows/vercel-preview.yml`         | `.github/workflows/ai-reconcile.yml`                                            |
+| workflow_run 대상 | `AI 자동 개발`                | `.github/workflows/ai-development.yml`         | `.github/workflows/ai-reconcile.yml`, `.github/workflows/parent-completion.yml` |
+| 필수 검사         | `테스트 및 빌드`              | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`                                                    |
+| 필수 검사         | `UI 테스트`                   | `.github/workflows/ci.yml`                     | `.github/rulesets/main.json`                                                    |
+| 실행 제목         | `AI 자동 개발 · 이슈 #<번호>` | `.github/workflows/ai-development.yml`         | `server/model.ts`                                                               |
 
 - workflow_run 대상은 대상 워크플로의 `name`입니다. 이전 이름은 진행 중인 실행을 받기 위해 병기한 것으로, 제거할 때 이 목록에서도 지웁니다.
 - 필수 검사는 CI Job의 `name`이며 Ruleset의 필수 상태 검사와 같아야 합니다.
@@ -270,8 +270,6 @@ Codex 요청은 고정 지침을 `input`의 첫 `developer` 메시지로 보내�
 
 이 값은 두 실행의 관측치이며 다른 이슈의 적중률을 보장하지 않습니다. Claude가 개발을 맡은 실행과 Claude의 최종 결과 강제 요청은 이 표본에 없습니다. 캐싱 적용 전후의 결과 품질을 같은 조건으로 비교한 적은 없으므로 품질 영향은 미확인입니다. 실제 청구액도 확인하지 않았습니다.
 
-모델 통신과 편집 검증 코드 일부는 [Commit Trail](https://github.com/han41858/commit-trail)에서 가져왔으며 해당 폴더에 [원본 MIT 고지](../.github/scripts/ai-development/LICENSE.md)를 포함합니다.
-
 화면에 영향을 줄 수 있는 소스나 테스트를 변경하면 개발자와 리뷰어가 각자 관련 Playwright 테스트 본문을 읽고 역할·접근성 이름·클릭 동작을 대조합니다. 화면 문구·툴팁·조작이 달라지면 이전 동작을 기대하는 검사와 새 동작 검증을 같은 PR에 반영합니다. 수정한 각 spec 본문은 개발자와 리뷰어가 각각 확인합니다. 필요한 테스트 파일을 열지 않고 개발 완료나 리뷰 승인을 제출하면 자동화는 기존 모델·도구 호출 한도 안에서 테스트 읽기와 결과 재제출 기회를 한 번 확보합니다. 수정된 테스트 파일이 있으면 미확인 경로를, 소스만 바뀌었으면 관련 테스트를 고를 수 있는 후보 경로를 안내합니다. 재제출 시에도 소스만 바뀐 변경에서 테스트를 하나도 읽지 않았으면, 자동화가 관련 테스트 구간을 한 번 대신 조회해 같은 대화에 전달하고 결과를 다시 받습니다. 구간은 이슈 본문에 적힌 `e2e/*.spec.ts` 경로의 줄, 변경한 소스가 내보내는 이름이나 한글 문구가 나오는 테스트 순으로 고릅니다. 줄 없이 경로만 적혀 있으면 그 파일에서 이름이나 문구가 나오는 위치를 먼저 찾고, 파일 첫 부분을 그대로 전달하지 않습니다. 첫 테스트보다 위에 있는 import·설정 줄의 일치는 세지 않습니다. 구간을 찾지 못하거나 턴이 남지 않으면 그 사실과 대상 경로를 중단 사유에 남깁니다. 수정된 테스트 파일은 대신 조회하지 않으며, 읽지 않았으면 대상 경로를 중단 사유에 남깁니다.
 
 수동 수정 때문에 멈춘 초안 PR에서는 수정 내용이 `main`에 반영된 뒤 작업 브랜치를 최신 `main`으로 갱신하고 이슈 번호로 수동 재개할 수 있습니다. 기존 승인 커밋과 최신 `main`을 깨끗하게 병합한 파일 트리가 현재 HEAD와 정확히 일치하고 양쪽 이력이 보존된 경우, 기존 승인을 지우고 새 HEAD에서 리뷰와 CI를 진행합니다.
@@ -372,7 +370,7 @@ jq '{environment: "agentopia-preview", vercel: {
 | 모델과 실행 승인           | [이슈에서 AI 초안 PR 만들기](#이슈에서-ai-초안-pr-만들기)의 라벨과 Environment 변수                                           |
 | 자동 머지 대상과 검증 명령 | 개발 승인 라벨이 붙은 이슈의 PR. 게시 전 검사와 필수 CI는 같은 절과 [검증](#검증)                                             |
 
-운영 호출부는 공통 엔진의 세 템플릿을 같은 SHA로 고정합니다. 독립 리뷰의 최신 판정과 검증 상태는 공통 엔진이 작업 PR의 봇 댓글 한 건과 Actions 실행 요약에 표시합니다. 이 댓글은 표시용이며 승인 근거로 읽지 않습니다. 후속 작업 대조와 부모 검증은 이벤트와 수동 실행에서만 시작하며 예약 대조는 없습니다. 정상 진행은 이벤트로 처리하고, 예외 상황은 운영자가 필요할 때 수동으로 처리합니다. 후속 작업 대조는 `ai/issue-*` 작업 PR의 `CI` 완료, `main`의 `AI 자동 개발`·`Vercel 프리뷰 배포` 성공 종료, `main`으로 머지된 PR, 이슈 종료·재개·수정, 저장소 신호(`ai-preview-ready-v1`, `ai-dependencies-changed-v1`)와 수동 실행에서 시작합니다. 이벤트는 확인을 시작하는 신호일 뿐이며, 엔진이 서명 상태·승인 이력·현재 PR HEAD의 필수 검사와 프리뷰 증빙을 다시 읽고 서명 상태의 해시(`checkpoint`)가 그대로일 때만 인계합니다. 프리뷰는 `Vercel 프리뷰 배포`가 현재 HEAD의 배포와 검증 기록을 게시하고 끝난 뒤 인계되므로 CI와 프리뷰의 완료 순서가 바뀌어도 나중에 끝난 쪽에서 다시 확인합니다. 프리뷰 승인은 기존처럼 쓰기 권한자가 `preview` 라벨을 제거해야 합니다. `CI`, `Vercel 프리뷰 배포`, `AI 자동 개발` 워크플로의 `name`을 바꾸면 공통 엔진의 설치 명령으로 호출부를 다시 생성합니다. 기존 엔진 스크립트는 전환 이전 기록 처리와 롤백 검증에 사용합니다. 기존 실행의 결과 집계, PR 진행 댓글 복제, 실패 안내 및 포맷 전용 복구 통계는 기존 형식에 해당합니다. v2에서는 공통 엔진의 이슈 진행 기록과 Actions 결과를 확인합니다. 부모 종료는 Agentopia가 담당하며, 순차 예약의 실행 주체는 공통 엔진입니다. 기본 토큰이 자식을 종료하면 이슈 이벤트가 생략될 수 있으므로, 부모 워크플로는 `main`의 `AI 자동 개발`이 성공 종료하거나 관계 변경 신호(`repository_dispatch`의 `ai-dependencies-changed-v1`)를 받을 때 자식이 모두 완료된 열린 부모를 현재 상태에서 다시 찾아 대조합니다. GitHub 화면에서 하위 이슈를 추가·제거하면 워크플로를 시작하는 이벤트가 없으므로 자동으로 진행되지 않습니다. 이 경우와 이벤트 누락, 실패·중단은 Agentopia에서 상태를 확인한 뒤 아래 수동 실행으로 처리합니다. 신호의 실행 번호와 결과는 근거로 쓰지 않으며, 같은 신호가 중복되거나 늦게 와도 통합 검증 댓글의 표식과 종료 직전 재확인으로 같은 부모를 두 번 처리하지 않습니다. 사람이 닫거나 다시 연 이슈와 라벨 변경은 기존 이슈 이벤트로 처리합니다. 순차 부모는 공통 엔진이 서명한 완료 기록·리뷰·CI·머지와 현재 순서를 다시 검증한 뒤 기존 통합 검증으로 넘깁니다. `ai:tracking-only` 및 `ai:verify-api-queries`의 종료 조건은 부모 워크플로에서 적용합니다.
+운영 호출부는 공통 엔진의 세 템플릿을 같은 SHA로 고정합니다. 독립 리뷰의 최신 판정과 검증 상태는 공통 엔진이 작업 PR의 봇 댓글 한 건과 Actions 실행 요약에 표시합니다. 이 댓글은 표시용이며 승인 근거로 읽지 않습니다. 후속 작업 대조와 부모 검증은 이벤트와 수동 실행에서만 시작하며 예약 대조는 없습니다. 정상 진행은 이벤트로 처리하고, 예외 상황은 운영자가 필요할 때 수동으로 처리합니다. 후속 작업 대조는 `ai/issue-*` 작업 PR의 `CI` 완료, `main`의 `AI 자동 개발`·`Vercel 프리뷰 배포` 성공 종료, `main`으로 머지된 PR, 이슈 종료·재개·수정, 저장소 신호(`ai-preview-ready-v1`, `ai-dependencies-changed-v1`)와 수동 실행에서 시작합니다. 이벤트는 확인을 시작하는 신호일 뿐이며, 엔진이 서명 상태·승인 이력·현재 PR HEAD의 필수 검사와 프리뷰 증빙을 다시 읽고 서명 상태의 해시(`checkpoint`)가 그대로일 때만 인계합니다. 프리뷰는 `Vercel 프리뷰 배포`가 현재 HEAD의 배포와 검증 기록을 게시하고 끝난 뒤 인계되므로 CI와 프리뷰의 완료 순서가 바뀌어도 나중에 끝난 쪽에서 다시 확인합니다. 프리뷰 승인은 기존처럼 쓰기 권한자가 `preview` 라벨을 제거해야 합니다. `CI`, `Vercel 프리뷰 배포`, `AI 자동 개발` 워크플로의 `name`을 바꾸면 공통 엔진의 설치 명령으로 호출부를 다시 생성합니다. 기존 자체 엔진의 실행기는 제거했습니다. 전환 이전 기록의 판정과 표시는 남아 있는 `journal.mjs`·`issue_journal.py`와 `server/model.ts`가 계속 처리하며, 기존 실행기로 롤백하려면 제거 이전 커밋을 복원해야 합니다. 기존 실행의 결과 집계, PR 진행 댓글 복제, 실패 안내 및 포맷 전용 복구 통계는 기존 형식에 해당합니다. v2에서는 공통 엔진의 이슈 진행 기록과 Actions 결과를 확인합니다. 부모 종료는 Agentopia가 담당하며, 순차 예약의 실행 주체는 공통 엔진입니다. 기본 토큰이 자식을 종료하면 이슈 이벤트가 생략될 수 있으므로, 부모 워크플로는 `main`의 `AI 자동 개발`이 성공 종료하거나 관계 변경 신호(`repository_dispatch`의 `ai-dependencies-changed-v1`)를 받을 때 자식이 모두 완료된 열린 부모를 현재 상태에서 다시 찾아 대조합니다. GitHub 화면에서 하위 이슈를 추가·제거하면 워크플로를 시작하는 이벤트가 없으므로 자동으로 진행되지 않습니다. 이 경우와 이벤트 누락, 실패·중단은 Agentopia에서 상태를 확인한 뒤 아래 수동 실행으로 처리합니다. 신호의 실행 번호와 결과는 근거로 쓰지 않으며, 같은 신호가 중복되거나 늦게 와도 통합 검증 댓글의 표식과 종료 직전 재확인으로 같은 부모를 두 번 처리하지 않습니다. 사람이 닫거나 다시 연 이슈와 라벨 변경은 기존 이슈 이벤트로 처리합니다. 순차 부모는 공통 엔진이 서명한 완료 기록·리뷰·CI·머지와 현재 순서를 다시 검증한 뒤 기존 통합 검증으로 넘깁니다. `ai:tracking-only` 및 `ai:verify-api-queries`의 종료 조건은 부모 워크플로에서 적용합니다.
 
 적용하지 않았거나 확인하지 못한 항목은 다음과 같습니다.
 
@@ -389,7 +387,7 @@ jq '{environment: "agentopia-preview", vercel: {
 
 ### 완료 결과 분류
 
-`python3 .github/scripts/automation_report.py --from 2026-12-01 --through 2026-12-03`으로 지정한 UTC 날짜 범위의 AI 자동 개발 실행을 집계합니다. 한국 시간 날짜 범위는 `--kst`를 추가합니다. 두 날짜는 모두 포함하며, `issue_rows`에는 이슈별 결과와 중단 코드가 포함됩니다. `gh` 조회 권한을 사용하며 원격 상태를 변경하지 않습니다. 이슈 완료 분류는 그 기간에 실행된 이슈의 조회 시점 상태입니다. 숨김 이벤트 유형 집계는 해당 이슈의 전체 이력이므로 실행 기간 통계와 별도 필드에 제공합니다. 순차 실행 대기로 개발을 건너뛴 사례, 기록 누락, 조회 실패를 구분합니다. 최종 봇 기록이 중단인데 이슈가 완료된 경우는 `completed_after_recorded_stop`으로 집계합니다. 확인된 수동 머지는 기존 `manual` 분류를 사용합니다.
+이 절의 분류는 공통 엔진으로 전환하기 전의 자체 엔진 기록에 적용됩니다. 공통 엔진의 상태 기록에는 `outcome` 필드가 없어 전환 이후 이슈에는 이 분류가 기록되지 않습니다. 기간별 집계 스크립트(`automation_report.py`)는 공통 엔진의 기록을 읽지 못해 제거했습니다.
 
 자동 머지와 수동 머지 동기화는 이슈 완료를 기록할 때 결과를 함께 판정합니다. 상태 마커의 `outcome`과 완료 이벤트의 `결과:` 문구에 남깁니다.
 

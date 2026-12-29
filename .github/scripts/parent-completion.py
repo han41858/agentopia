@@ -7,9 +7,8 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sequential_development import SEQUENTIAL, can_close_sequence
-
 REPO = "han41858/agentopia"
+SEQUENTIAL = "ai:sequential"
 
 
 def api(path, *args, missing=False):
@@ -64,9 +63,7 @@ def reconcile(number, evidence):
         return
     content, labels, children = first
     if SEQUENTIAL in labels:
-        allowed = (can_close_v2_sequence(number) if os.environ.get("AI_ENGINE_CHECKOUT")
-                   else can_close_sequence(number))
-        if not allowed:
+        if not can_close_v2_sequence(number):
             return
     automatic_check = "ai:verify-api-queries" in labels
     if automatic_check or "ai:tracking-only" not in labels:
@@ -93,7 +90,7 @@ def reconcile(number, evidence):
                 return
             api(f"issues/{number}/comments", "-f", f"body=부모 통합 검증 완료 · {evidence}\n\n{marker}")
     if snapshot(number) == first:
-        if SEQUENTIAL in labels and os.environ.get("AI_ENGINE_CHECKOUT") and not can_close_v2_sequence(number):
+        if SEQUENTIAL in labels and not can_close_v2_sequence(number):
             return
         api(f"issues/{number}", "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
         return True
