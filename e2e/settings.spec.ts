@@ -1806,7 +1806,14 @@ test('공유 주소를 우선하고 기본 주소에서만 레거시 구성을 �
       mode: localStorage.getItem('agentopia.display-mode'),
       settings: JSON.parse(localStorage.getItem('agentopia.github-settings')!),
     })),
-  ).toEqual({ mode: null, settings: { token: replacement, version: 2 } });
+  ).toEqual({
+    mode: null,
+    settings: {
+      token: replacement,
+      version: 2,
+      worldRevision: expect.any(String),
+    },
+  });
 
   await page.goto('/');
   await expect(page.locator('.kingdom-region')).toHaveAccessibleName(

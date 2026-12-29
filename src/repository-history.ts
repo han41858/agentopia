@@ -6,6 +6,10 @@ export const historyKey = 'agentopia.repository-history';
 export const historyLimit = 30;
 const historyVersion = 1;
 
+export function isProtectedRepository(item: object) {
+  return !('private' in item) || item.private !== false;
+}
+
 /** Entries in a valid stored list, most recently used first. */
 export function parseHistory(saved: string | null): Repository[] {
   let stored: unknown;
@@ -33,7 +37,7 @@ export function parseHistory(saved: string | null): Repository[] {
     if (slug && !items.has(slug))
       items.set(slug, {
         slug,
-        private: !('private' in item) || item.private !== false,
+        private: isProtectedRepository(item),
       });
   }
   return [...items.values()].slice(0, historyLimit);

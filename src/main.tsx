@@ -43,10 +43,14 @@ import {
 } from './repository-history.ts';
 import type { GitHubSettings } from './settings.ts';
 import {
+  canRememberWorldAccess,
   cleanWorldAddress,
   currentWorld,
   initializeWorld,
+  rememberCurrentWorld,
+  rememberWorldAccess,
   replaceWorld,
+  resetPwaWorldAuthorization,
 } from './world-url.ts';
 import type { MapEntry } from './map-markers.tsx';
 import { OutLink, Dialog } from './dialog.tsx';
@@ -308,6 +312,7 @@ function App() {
   useEffect(() => {
     function restoreWorld() {
       cleanWorldAddress();
+      rememberCurrentWorld();
       const { token, repositories } = configuration.current.settings;
       const { slugs, sleeping } = currentWorld();
       if (
@@ -342,11 +347,23 @@ function App() {
   // but it still protects an entry whose repository became private.
   const recordedHistory = useRef(new Set<string>());
   useEffect(() => {
+    if (
+      configuration.current.settings !== settings ||
+      !canRememberWorldAccess(token)
+    )
+      return;
     const used: Repository[] = [];
     const hidden: string[] = [];
+    const observed = new Map<string, boolean | 'denied'>();
     for (const repo of repositories) {
-      const report = snapshots[repo.slug]?.report;
+      if (repo.sleeping) continue;
+      const snapshot = snapshots[repo.slug];
+      if (snapshot?.accessDenied) observed.set(repo.slug, 'denied');
+      const report = snapshot?.report;
       if (!report) continue;
+      const visibility = report.branchInventory?.private;
+      if (visibility !== undefined) observed.set(repo.slug, visibility);
+      else if (!token && !repo.private) observed.set(repo.slug, false);
       // Without a token only public repositories can be read.
       const isPrivate =
         repo.private || (report.branchInventory?.private ?? Boolean(token));
@@ -359,7 +376,8 @@ function App() {
     }
     if (used.length) recordHistory(used);
     if (hidden.length) protectHistory(hidden);
-  }, [repositories, snapshots, token]);
+    rememberWorldAccess(token, observed);
+  }, [repositories, settings, snapshots, token]);
 
   function saveRepositories(next: Repository[], observationChanged: boolean) {
     writeRepositoryWorld(next);
@@ -440,6 +458,7 @@ function App() {
       }
     }
     storeToken(value);
+    resetPwaWorldAuthorization(value);
     recordedHistory.current.clear();
     restoreSettings({ token: value, repositories: next });
   }
@@ -515,16 +534,21 @@ function App() {
     });
     next.push(...remaining.values());
     const observationChanged = invalidated.size > 0 || fresh.length > 0;
+    // An explicit add is recorded again even after its entry was deleted.
+    const { token } = configuration.current.settings;
+    if (fresh.length && canRememberWorldAccess(token)) {
+      rememberWorldAccess(
+        token,
+        new Map(fresh.map(({ slug, private: flag }) => [slug, flag])),
+      );
+      for (const { slug } of fresh) recordedHistory.current.add(slug);
+      recordHistory(fresh);
+    }
     if (
       observationChanged ||
       next.some((repo, index) => repo !== repositories[index])
     )
       saveRepositories(next, observationChanged);
-    // An explicit add is recorded again even after its entry was deleted.
-    if (fresh.length) {
-      for (const { slug } of fresh) recordedHistory.current.add(slug);
-      recordHistory(fresh);
-    }
     if (!invalidated.size) return;
     setInspections((current) =>
       current.filter(({ entry }) => !invalidated.has(entry.region.slug)),
