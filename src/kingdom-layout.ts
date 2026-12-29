@@ -1,8 +1,18 @@
 type Size = { width: number; height: number };
 type Placement = Size & { x: number; y: number };
+type FitRange = { minWidth: number; maxWidth: number };
 
 const epsilon = 0.00001;
+const transitionPadding = 4; // Screen pixels on the far side of a fit boundary.
 export const kingdomLayoutChange = 'kingdom-layout-change';
+export const kingdomZoomSettled = 'kingdom-zoom-settled';
+
+function fits(width: number, range?: FitRange, margin = 0) {
+  return (
+    !range ||
+    (width >= range.minWidth - margin && width < range.maxWidth + margin)
+  );
+}
 
 export function packKingdoms(
   sizes: readonly Size[],
@@ -10,8 +20,15 @@ export function packKingdoms(
   columnGap: number,
   rowGap: number,
   prefix: readonly Placement[] = [],
+  ranges?: FitRange[],
 ) {
   const placed = [...prefix];
+  // Each range includes the constraints of the entire prefix through that box.
+  // Callers reusing placements can seed it with those same prefix ranges.
+  let { minWidth, maxWidth } = ranges?.at(-1) ?? {
+    minWidth: 0,
+    maxWidth: Infinity,
+  };
   for (let index = placed.length; index < sizes.length; index++) {
     const size = sizes[index];
     const last = placed.at(-1);
@@ -33,10 +50,17 @@ export function packKingdoms(
         if (x + size.width + columnGap > box.x + epsilon && x < right - epsilon)
           x = right;
       }
+      // The candidate x depends only on earlier placements. An accepted
+      // candidate sets a lower bound; each skipped candidate sets an upper
+      // bound. At x=0 even an oversized kingdom is allowed to start a row.
+      const required = x + size.width - epsilon;
       if (x <= maxX + epsilon) {
+        if (x > epsilon) minWidth = Math.max(minWidth, required);
+        ranges?.push({ minWidth, maxWidth });
         placed.push({ ...size, x, y });
         break;
       }
+      maxWidth = Math.min(maxWidth, required);
       // The available horizontal intervals only change at an obstacle's
       // bottom plus the row gap. Scan those heights from top to bottom.
       y = nextY;
@@ -49,21 +73,28 @@ export function observeKingdomLayout(map: HTMLElement, kingdoms: HTMLElement) {
   let previous:
     | {
         width: number;
+        scale: number;
+        padding: number;
         columnGap: number;
         rowGap: number;
         regions: HTMLElement[];
         boxes: Placement[];
+        ranges: FitRange[];
+        sizes: Map<Element, Size>;
       }
     | undefined;
   let frame: number | undefined;
   let observed = new Set<Element>();
+  let dirty = true;
+  let preview: (() => void) | undefined;
 
   function update() {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
-    if (map.hasAttribute('data-pinching')) return;
+    dirty = false;
 
-    // Read all sizes before writing any positions. The region border box
+    // The caller clears the preview transform before measuring. Read all
+    // sizes before writing any positions. The region border box
     // includes the courtyard and the issue parties outside the wall.
     const regions = Array.from(kingdoms.children).filter(
       (node): node is HTMLElement => node instanceof HTMLElement,
@@ -77,7 +108,11 @@ export function observeKingdomLayout(map: HTMLElement, kingdoms: HTMLElement) {
     }
     observed = current;
 
-    const scale = Number.parseFloat(getComputedStyle(map).zoom) || 1;
+    const mapStyle = getComputedStyle(map);
+    const scale = Number.parseFloat(mapStyle.zoom) || 1;
+    const padding =
+      (Number.parseFloat(mapStyle.paddingLeft) || 0) +
+      (Number.parseFloat(mapStyle.paddingRight) || 0);
     const width = kingdoms.getBoundingClientRect().width / scale;
     const style = getComputedStyle(kingdoms);
     const columnGap = Number.parseFloat(style.columnGap) || 0;
@@ -88,11 +123,9 @@ export function observeKingdomLayout(map: HTMLElement, kingdoms: HTMLElement) {
     });
 
     let prefix: Placement[] | undefined;
-    if (
-      previous?.width === width &&
-      previous.columnGap === columnGap &&
-      previous.rowGap === rowGap
-    ) {
+    let boxes: Placement[] | undefined;
+    let ranges: FitRange[] = [];
+    if (previous?.columnGap === columnGap && previous.rowGap === rowGap) {
       let first = 0;
       while (
         first < regions.length &&
@@ -101,11 +134,30 @@ export function observeKingdomLayout(map: HTMLElement, kingdoms: HTMLElement) {
         Math.abs(sizes[first].height - previous.boxes[first].height) < epsilon
       )
         first++;
-      if (first === regions.length && first === previous.regions.length) return;
-      prefix = previous.boxes.slice(0, first);
+      if (
+        first === regions.length &&
+        first === previous.regions.length &&
+        fits(width, previous.ranges.at(-1))
+      ) {
+        boxes = previous.boxes;
+        ranges = previous.ranges;
+      } else if (previous.width === width) {
+        prefix = previous.boxes.slice(0, first);
+        ranges = previous.ranges.slice(0, first);
+      }
     }
-    const boxes = packKingdoms(sizes, width, columnGap, rowGap, prefix);
-    previous = { width, columnGap, rowGap, regions, boxes };
+    boxes ??= packKingdoms(sizes, width, columnGap, rowGap, prefix, ranges);
+    previous = {
+      width,
+      scale,
+      padding,
+      columnGap,
+      rowGap,
+      regions,
+      boxes,
+      ranges,
+      sizes: new Map(regions.map((region, index) => [region, sizes[index]])),
+    };
 
     let right = 0;
     let bottom = 0;
@@ -130,34 +182,75 @@ export function observeKingdomLayout(map: HTMLElement, kingdoms: HTMLElement) {
   }
 
   function schedule() {
-    if (frame !== undefined || map.hasAttribute('data-pinching')) return;
-    frame = requestAnimationFrame(update);
+    if (frame !== undefined) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      if (preview) preview();
+      else if (dirty) update();
+    });
   }
 
-  let observedWidth: number | undefined;
+  function invalidate() {
+    dirty = true;
+    schedule();
+  }
+
   const resize = new ResizeObserver((entries) => {
+    // ResizeObserver reports untransformed sizes. Ignore height writes to our
+    // own container and notifications for boxes an update already measured.
+    const differs = (actual: number, measured?: number) =>
+      measured === undefined || Math.abs(actual - measured) > 1 / 32;
     for (const entry of entries) {
+      const box = entry.borderBoxSize[0];
+      const width = box?.inlineSize ?? entry.contentRect.width;
       if (entry.target === kingdoms) {
-        const width =
-          entry.borderBoxSize[0]?.inlineSize ?? entry.contentRect.width;
-        if (width === observedWidth) continue;
-        observedWidth = width;
+        if (!differs(width, previous?.width)) continue;
+      } else {
+        if (!observed.has(entry.target)) continue;
+        const size = previous?.sizes.get(entry.target);
+        const height = box?.blockSize ?? entry.contentRect.height;
+        if (!differs(width, size?.width) && !differs(height, size?.height))
+          continue;
       }
-      // Ignore our own container-height writes and batch all other changes.
-      schedule();
+      invalidate();
+      break;
     }
   });
   resize.observe(kingdoms, { box: 'border-box' });
-  const changes = new MutationObserver(schedule);
+  const changes = new MutationObserver(() => {
+    const regions = previous?.regions;
+    if (
+      regions?.length === kingdoms.children.length &&
+      regions.every((region, index) => region === kingdoms.children[index])
+    )
+      return;
+    invalidate();
+  });
   changes.observe(kingdoms, { childList: true });
-  changes.observe(map, { attributeFilter: ['data-pinching'] });
-  window.addEventListener('resize', schedule);
+  window.addEventListener('resize', invalidate);
   return {
     update,
+    invalidate,
+    schedule,
+    setPreview(next?: () => void) {
+      preview = next;
+    },
+    needsRebase(ratio: number) {
+      if (dirty || !previous) return true;
+      const { scale, width, padding, ranges } = previous;
+      // The map fills the same physical grid track. Its padding is in the
+      // map's local units, so project the full track and then subtract it.
+      const targetWidth = (width + padding) / ratio - padding;
+      return !fits(
+        targetWidth,
+        ranges.at(-1),
+        transitionPadding / (scale * ratio),
+      );
+    },
     disconnect() {
       resize.disconnect();
       changes.disconnect();
-      window.removeEventListener('resize', schedule);
+      window.removeEventListener('resize', invalidate);
       if (frame !== undefined) cancelAnimationFrame(frame);
     },
   };

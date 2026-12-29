@@ -171,17 +171,25 @@ export function BranchRoadMap({
     setRegion(area);
     const viewport = area.closest('.map-viewport');
     function measure() {
-      // The roads share the preview transform. Read layout coordinates only
-      // once the preview is gone, including when data arrived mid-gesture.
-      if (!area || viewport?.hasAttribute('data-pinching')) return;
-      const next = measureRoadLayout(area, {
-        palace,
-        plaza,
-        bridge: mode === 'world' && bridge,
-        palaceRoad,
-        visible,
-        roads,
-      });
+      if (!area) return;
+      // Only the existing geometry observers call this. A pure preview
+      // transform scales the SVG and its targets together without a re-read.
+      const previewScale =
+        Number(
+          area.parentElement?.style.getPropertyValue('--map-preview-scale'),
+        ) || 1;
+      const next = measureRoadLayout(
+        area,
+        {
+          palace,
+          plaza,
+          bridge: mode === 'world' && bridge,
+          palaceRoad,
+          visible,
+          roads,
+        },
+        previewScale,
+      );
       const text = JSON.stringify(next);
       if (text === measured.current) return;
       measured.current = text;

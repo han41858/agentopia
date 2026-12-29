@@ -1,4 +1,4 @@
-import { kingdomLayoutChange } from './kingdom-layout.ts';
+import { kingdomLayoutChange, kingdomZoomSettled } from './kingdom-layout.ts';
 
 export function observeLegendClearance(world: HTMLElement) {
   const map = world.querySelector('.map-viewport');
@@ -68,6 +68,13 @@ export function observeLegendClearance(world: HTMLElement) {
       update();
     });
   };
+  const settle = () => {
+    // Include the final clearance in the scroll range before correcting the
+    // anchor. In-flight previews keep the existing clearance and skip scans.
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+    frame = undefined;
+    update();
+  };
   const observer = new ResizeObserver(schedule);
   observer.observe(footer, { box: 'border-box' });
   observer.observe(dock, { box: 'border-box' });
@@ -102,12 +109,14 @@ export function observeLegendClearance(world: HTMLElement) {
   });
   // Repacking can move targets even when the container's height is unchanged.
   kingdoms.addEventListener(kingdomLayoutChange, schedule);
+  kingdoms.addEventListener(kingdomZoomSettled, settle);
   window.addEventListener('resize', schedule);
   update();
   return () => {
     changes.disconnect();
     observer.disconnect();
     kingdoms.removeEventListener(kingdomLayoutChange, schedule);
+    kingdoms.removeEventListener(kingdomZoomSettled, settle);
     window.removeEventListener('resize', schedule);
     if (frame !== undefined) window.cancelAnimationFrame(frame);
   };

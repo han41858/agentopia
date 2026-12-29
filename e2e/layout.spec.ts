@@ -5424,6 +5424,51 @@ for (const [width, deviceScale] of [
           type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
           touchPoints: { x: number; y: number; id: number }[] = [],
         ) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+        // Make two unequal sleeping kingdoms fit up to roughly 120% zoom.
+        await flow.evaluate((node) => {
+          if (!(node instanceof HTMLElement) || !node.parentElement) return;
+          const mapStyle = getComputedStyle(node.parentElement);
+          const scale = parseFloat(mapStyle.zoom);
+          const padding =
+            parseFloat(mapStyle.paddingLeft) +
+            parseFloat(mapStyle.paddingRight);
+          const width = node.getBoundingClientRect().width / scale;
+          const pairWidth =
+            (width + padding) / 1.2 -
+            padding -
+            parseFloat(getComputedStyle(node).columnGap);
+          Array.from(node.children).forEach((region, index) => {
+            if (region instanceof HTMLElement)
+              region.style.width = index
+                ? `${pairWidth * (index % 2 ? 0.56 : 0.44)}px`
+                : '100%';
+          });
+        });
+        await afterKingdomLayout(page);
+        await flow.evaluate((node) => {
+          if (!(node instanceof HTMLElement)) return;
+          const probe = node.children[1];
+          const rect = probe.getBoundingClientRect.bind(probe);
+          let reads = 0;
+          let writes = 0;
+          probe.getBoundingClientRect = () => {
+            node.dataset.pinchReads = String(++reads);
+            return rect();
+          };
+          node.addEventListener('kingdom-layout-change', () => {
+            node.dataset.pinchWrites = String(++writes);
+          });
+        });
+        const packing = () =>
+          flow.evaluate((node) => ({
+            rows: Array.from(node.children).map((child) =>
+              child instanceof HTMLElement
+                ? child.style.getPropertyValue('--kingdom-top')
+                : '',
+            ),
+            reads: Number(node.getAttribute('data-pinch-reads') ?? 0),
+            writes: Number(node.getAttribute('data-pinch-writes') ?? 0),
+          }));
         const box = (await palace.boundingBox())!;
         const center = Math.round(box.x + box.width / 2);
         const baseline = Math.round(box.y + box.height / 2);
@@ -5432,6 +5477,47 @@ for (const [width, deviceScale] of [
           { x: center + radius, y: baseline, id: 1 },
         ];
         const address = page.url();
+        const first = flow.locator(':scope > .kingdom-region').first();
+        const originalBox = (await first.boundingBox())!;
+        const fraction = (baseline - originalBox.y) / originalBox.height;
+        const anchorError = async () => {
+          const region = (await first.boundingBox())!;
+          return Math.abs(region.y + fraction * region.height - baseline);
+        };
+        const original = await packing();
+        await dispatch('touchStart', pair(35));
+        const started = await packing();
+        await dispatch('touchMove', pair(39));
+        await dispatch('touchMove', pair(40));
+        await afterKingdomLayout(page);
+        expect(await packing()).toEqual(started);
+
+        await dispatch('touchMove', pair(44));
+        await expect
+          .poll(async () => (await packing()).writes)
+          .toBe(started.writes + 1);
+        const expanded = await packing();
+        expect(expanded.rows[1]).not.toBe(expanded.rows[2]);
+        expect(expanded.reads - started.reads).toBe(1);
+        expect(await anchorError()).toBeLessThanOrEqual(2);
+        await expect(map).toHaveAttribute('data-map-zoom', '100');
+        expect(page.url()).toBe(address);
+
+        for (const radius of [42, 43, 42]) {
+          await dispatch('touchMove', pair(radius));
+          await afterKingdomLayout(page);
+        }
+        expect(await packing()).toEqual(expanded);
+        await dispatch('touchMove', pair(41));
+        await expect
+          .poll(async () => (await packing()).writes)
+          .toBe(expanded.writes + 1);
+        const contracted = await packing();
+        expect(contracted.rows[1]).toBe(contracted.rows[2]);
+        expect(await anchorError()).toBeLessThanOrEqual(2);
+        await dispatch('touchCancel');
+        await expect(map).not.toHaveAttribute('data-pinching', '');
+        expect((await packing()).rows).toEqual(original.rows);
         async function preview() {
           await dispatch('touchStart', pair(35));
           await dispatch('touchMove', pair(48));
@@ -5462,10 +5548,34 @@ for (const [width, deviceScale] of [
         expect(page.url()).toBe(address);
 
         await preview();
+        await page.evaluate(() =>
+          window.dispatchEvent(new PopStateEvent('popstate')),
+        );
+        await expect(flow).toHaveCSS('transform', 'none');
+        await dispatch('touchEnd');
+        expect(page.url()).toBe(address);
+        expect((await packing()).rows).toEqual(original.rows);
+
+        await preview();
+        await flow
+          .locator(':scope > .kingdom-region')
+          .last()
+          .evaluate((region) => {
+            if (region instanceof HTMLElement) region.style.minHeight = '400px';
+          });
         await dispatch('touchEnd');
         await expect(reset).toHaveText('137%');
         await expect(page).toHaveURL(/zoom=137/);
         await expect(flow).toHaveCSS('transform', 'none');
+        const finalRows = await relativeKingdomBoxes(flow);
+        expectMasonryOrder(finalRows);
+        expect(overlappingPairs(finalRows)).toEqual([]);
+        expect(finalRows.at(-1)!.height).toBeGreaterThan(300);
+        expect((await flow.boundingBox())!.height).toBeCloseTo(
+          finalRows.at(-1)!.y + finalRows.at(-1)!.height,
+          0,
+        );
+        expect(await anchorError()).toBeLessThanOrEqual(2);
         await expect(page.getByRole('dialog')).toHaveCount(0);
         expect(github.calls).toHaveLength(calls);
 

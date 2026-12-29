@@ -13,7 +13,11 @@
   padding: 14px clamp(12px, 4vw, 44px) 18px;
 }
 .map-viewport[data-pinching] {
+  --map-scale: calc(
+    var(--map-device-scale) * var(--map-pinch-scale, var(--map-user-scale, 1))
+  );
   overflow: clip;
+  overflow-anchor: none;
 }
 .map-viewport[data-pinching] > .kingdoms {
   transform: scale(var(--map-preview-scale, 1));

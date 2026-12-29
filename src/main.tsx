@@ -106,7 +106,9 @@ function writeRepositoryWorld(repositories: Repository[]) {
 function App() {
   const mode = useDisplayMode();
   const isSimple = mode === 'simple';
-  const { map, zoom, commitZoom } = useMapZoom();
+  const kingdomLayout =
+    useRef<ReturnType<typeof observeKingdomLayout>>(undefined);
+  const { map, zoom, commitZoom } = useMapZoom(kingdomLayout);
   const [settings, setSettings] = useState(initialSettings);
   const configuration = useRef({ settings: initialSettings, epoch: 0 });
   const repositoryEpoch = configuration.current.epoch;
@@ -144,8 +146,6 @@ function App() {
   }, [worldRegions]);
   const kingdoms = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLElement>(null);
-  const kingdomLayout =
-    useRef<ReturnType<typeof observeKingdomLayout>>(undefined);
   useLayoutEffect(() => {
     const app = world.current?.parentElement;
     if (!map.current || !kingdoms.current || !app) return;
@@ -159,10 +159,10 @@ function App() {
     };
   }, [map]);
   useLayoutEffect(() => {
-    // The zoom hook applies the new scale before this layout effect and
-    // restores the pinch anchor on the next frame.
-    kingdomLayout.current?.update();
-  }, [isSimple, repositories, zoom]);
+    if (map.current?.hasAttribute('data-pinching'))
+      kingdomLayout.current?.invalidate();
+    else kingdomLayout.current?.update();
+  }, [isSimple, map, repositories]);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
   useLayoutEffect(() => {
     if (world.current) return observeLegendClearance(world.current);
