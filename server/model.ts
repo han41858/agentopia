@@ -610,18 +610,19 @@ export function makeQuests(
       assignedReviewer ?? (pull && pullLinks.get(pull.number)?.reviewer);
     // GitHub reopening an issue outdates a record that ended in completion.
     // New work after the reopening writes a status of its own and is read as usual.
-    const reopened =
-      state?.status === 'reopened' ||
-      (issue.state === 'open' &&
-        issue.state_reason === 'reopened' &&
-        (state?.status === 'merged' || state?.status === 'completed'));
+    const outdated =
+      issue.state === 'open' &&
+      issue.state_reason === 'reopened' &&
+      (state?.status === 'merged' || state?.status === 'completed');
+    const reopened = state?.status === 'reopened' || outdated;
     let stage: Stage = reopened
       ? 'idle'
       : state
         ? commonStages[state.status]
         : 'idle';
+    // An outdated record is no longer the current status or reason.
     const automationStatus: Quest['automationStatus'] =
-      state && record
+      state && record && !outdated
         ? {
             title: 'GitHub Actions 상태 기록',
             url: record.comment.html_url,
@@ -634,7 +635,7 @@ export function makeQuests(
       !/[\p{L}\p{N}]/u.test(state.reason ?? '')
         ? '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.'
         : undefined;
-    let reason = fallbackReason ?? state?.reason;
+    let reason = outdated ? undefined : (fallbackReason ?? state?.reason);
     const outcome = run && runStage(run);
     const latestCompletion = completions
       .filter((candidate) => {

@@ -1219,7 +1219,7 @@ test('GitHub reopening outdates a completed record until new work is recorded', 
       [reopened ? { ...issue(2), state_reason: 'reopened' } : issue(2)],
       [merged],
       [run(2, { status: 'completed', conclusion: 'failure' })],
-      [comment(2, status, { pullNumber: pull.number })],
+      [comment(2, status, { pullNumber: pull.number, reason: '기록된 사유' })],
       new Map(),
       [],
     )[0];
@@ -1228,8 +1228,14 @@ test('GitHub reopening outdates a completed record until new work is recorded', 
     const quest = observe(status);
     assert.equal(quest.stage, 'idle', status);
     assert.equal(quest.victory, false, status);
+    // The detail heading reads these: the outdated record is not the current status.
+    assert.equal(quest.automationStatus, undefined, status);
+    assert.equal(quest.evidence, undefined, status);
+    assert.equal(quest.reason, undefined, status);
   }
   // A record written by work after the reopening is read as usual.
+  assert.equal(observe('needs_human').automationStatus?.status, 'needs_human');
+  assert.equal(observe('needs_human').reason, '기록된 사유');
   assert.equal(observe('failed').stage, 'failed');
   assert.equal(observe('needs_human').stage, 'attention');
   // Without the reopening the same record still shows the completion.
