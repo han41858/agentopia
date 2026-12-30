@@ -16,18 +16,14 @@ import { createRoot } from 'react-dom/client';
 import {
   ChevronDown,
   ChevronUp,
-  LibraryBig,
+  ListChecks,
   RefreshCw,
   Ticket,
 } from 'lucide-react';
 import { repositoryRegion } from '../server/model.ts';
 import type { PullQuest, Region, Report, Repository } from '../server/model.ts';
-import {
-  AdventurerGlyph,
-  PartyLeaderGlyph,
-  characterNames,
-  type Character,
-} from './characters.tsx';
+import { PartyRoleGlyph } from './characters.tsx';
+import { partyOrder, partyRoleNames } from './party-display.ts';
 import type { Heritage } from '../server/heritage.ts';
 import { GitHubUsage, useCoreUsage } from './github-usage.tsx';
 import { placeBranchRoads } from './branch-road-map.tsx';
@@ -89,7 +85,6 @@ import { observeMeadowSeason } from './meadow-season.ts';
 import './styles.css';
 
 const initialSettings = initializeWorld();
-const legendCharacters: Character[] = ['codex', 'claude', 'grok', 'gemini'];
 const refreshMessages = {
   unknown: '아직 GitHub 조회 결과를 확인하지 못했습니다.',
   success: 'GitHub 조회를 완료했습니다.',
@@ -811,7 +806,7 @@ function App() {
                   openSettings('repository', event.currentTarget)
                 }
               >
-                <LibraryBig size={19} aria-hidden="true" />
+                <ListChecks size={19} aria-hidden="true" />
               </button>
               <button
                 className="connect ticket-button"
@@ -884,13 +879,10 @@ function App() {
             aria-label={isSimple ? '활동 범례' : '기본 파티 구성'}
             hidden={!showLegend}
           >
-            <li className="actions">
-              <PartyLeaderGlyph /> GitHub
-            </li>
-            {legendCharacters.map((character) => (
-              <li key={character} className={character}>
-                <AdventurerGlyph agent={character} />
-                {characterNames[character]}
+            {partyOrder.map((role) => (
+              <li key={role}>
+                <PartyRoleGlyph role={role} />
+                {partyRoleNames[role]}
               </li>
             ))}
           </ul>

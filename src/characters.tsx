@@ -1,35 +1,21 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { objectSizes, monsterSize } from './object-sizes.ts';
 import { WorldArt, type WorldSprite } from './world-art.tsx';
-import { Hammer, ScrollText, Swords, X } from 'lucide-react';
-import type { Adventurer, AdventurerRole, Agent } from '../server/model.ts';
+import { Hammer, ScrollText, ShieldCheck, Swords, X } from 'lucide-react';
+import { partyMemberLabel } from './party-display.ts';
+import type { DisplayMember, LegendRole } from './party-display.ts';
 
-export const agentNames: Record<Agent, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
+const roleArt: Record<
+  Exclude<LegendRole, 'leader'>,
+  { sprite: WorldSprite; palette: string }
+> = {
+  planner: { sprite: 'adventurerGemini', palette: 'gemini' },
+  developer: { sprite: 'adventurerCodex', palette: 'codex' },
+  reviewer: { sprite: 'adventurerClaude', palette: 'claude' },
+  validator: { sprite: 'adventurerGrok', palette: 'grok' },
 };
 
-// Grok and Gemini have art and a legend entry only; observed work is still
-// attributed to the agents in `Agent`.
-export type Character = Agent | 'grok' | 'gemini';
-
-export const characterNames: Record<Character, string> = {
-  ...agentNames,
-  grok: 'Grok',
-  gemini: 'Gemini',
-};
-
-const adventurerSprites: Record<Character, WorldSprite> = {
-  codex: 'adventurerCodex',
-  claude: 'adventurerClaude',
-  grok: 'adventurerGrok',
-  gemini: 'adventurerGemini',
-};
-
-const roleNames: Record<AdventurerRole, string> = {
-  develop: '개발',
-  review: '리뷰',
-};
+const providerNames = { github: 'GitHub', codex: 'Codex', claude: 'Claude' };
 
 function MonsterRevival() {
   const ref = useRef<HTMLSpanElement>(null);
@@ -108,26 +94,42 @@ export function PartyLeaderGlyph({ className }: PartyGlyphProps) {
   );
 }
 
-export function AdventurerGlyph({
-  agent,
+export function PartyRoleGlyph({
+  role,
   active,
   fallen,
   forge = false,
 }: {
-  agent: Character;
-  active?: AdventurerRole;
+  role: LegendRole;
+  active?: boolean;
   fallen?: boolean;
   forge?: boolean;
 }) {
+  if (role === 'leader')
+    return (
+      <PartyLeaderGlyph
+        className={active ? 'working-party-leader' : 'resting-party-leader'}
+      />
+    );
+
+  const { sprite, palette } = roleArt[role];
+  // Verification reuses the existing inspection poses and pose clock.
+  const pose = role === 'developer' ? 'develop' : 'review';
   const RoleIcon =
-    active === 'develop' ? (forge ? Hammer : Swords) : ScrollText;
+    role === 'developer'
+      ? forge
+        ? Hammer
+        : Swords
+      : role === 'validator'
+        ? ShieldCheck
+        : ScrollText;
   return (
     <span
-      className={`adventurer-glyph ${agent}${active ? ` active ${active}` : ''}${fallen ? ' fallen' : ''}${forge ? ' crafting' : ''}`}
+      className={`adventurer-glyph ${palette}${active ? ` active ${pose}` : ''}${fallen ? ' fallen' : ''}${forge ? ' crafting' : ''}`}
       aria-hidden="true"
     >
       <WorldArt
-        sprite={adventurerSprites[agent]}
+        sprite={sprite}
         size={objectSizes.adventurer}
         className="adventurer-avatar"
       />
@@ -136,80 +138,56 @@ export function AdventurerGlyph({
   );
 }
 
-export function partyLabel(member: Adventurer, resting: string) {
-  const task = member.fallen
-    ? '쓰러짐'
-    : member.active
-      ? `${roleNames[member.active]} 중`
-      : resting;
-  return `${agentNames[member.agent]} · ${task}`;
-}
-
-export function partyLeaderLabel(state: 'active' | 'resting') {
-  return `GitHub · ${state === 'active' ? 'CI' : '대기'}`;
-}
-
 export function AdventurerParty({
   members,
-  resting,
-  detailed = false,
-  leader,
   forge = false,
-  showTitles = true,
 }: {
-  members: Adventurer[];
-  resting: string;
-  detailed?: boolean;
-  leader?: 'active' | 'resting';
+  members: DisplayMember[];
   forge?: boolean;
-  showTitles?: boolean;
 }) {
-  if (!leader && !members.length) return null;
-  const ordered = members.toSorted(
-    (left, right) =>
-      Number(right.roles.includes('develop')) -
-      Number(left.roles.includes('develop')),
-  );
+  if (!members.length) return null;
   return (
-    <span className={`adventurer-party${detailed ? ' detailed' : ''}`}>
-      {leader && (
+    <span className="adventurer-party" aria-hidden="true">
+      {members.map(({ role, active, fallen }) => (
         <span
           className="adventurer"
-          title={showTitles ? partyLeaderLabel(leader) : undefined}
+          key={role}
+          data-party-role={role}
+          data-active={active}
         >
-          <PartyLeaderGlyph
-            className={
-              leader === 'active'
-                ? 'working-party-leader'
-                : 'resting-party-leader'
-            }
-          />
-          {detailed && <strong>{partyLeaderLabel(leader)}</strong>}
-        </span>
-      )}
-      {ordered.map((member) => (
-        <span
-          className="adventurer"
-          key={member.agent}
-          title={showTitles ? partyLabel(member, resting) : undefined}
-        >
-          <AdventurerGlyph
-            agent={member.agent}
-            active={member.fallen ? undefined : member.active}
-            fallen={member.fallen}
+          <PartyRoleGlyph
+            role={role}
+            active={active}
+            fallen={fallen}
             forge={forge}
           />
-          {detailed && (
-            <span>
-              <strong>{partyLabel(member, resting)}</strong>
-              <small>
-                참여 역할{' '}
-                {member.roles.map((role) => roleNames[role]).join(' · ')}
-              </small>
-            </span>
-          )}
         </span>
       ))}
     </span>
+  );
+}
+
+export function PartyDetails({ members }: { members: DisplayMember[] }) {
+  if (!members.length) return null;
+  return (
+    <section aria-label="파티">
+      <h4>파티</h4>
+      <ul>
+        {members.map((member) => {
+          const sources = [
+            ...member.providers.map(({ service, models }) =>
+              [providerNames[service], ...(models ?? [])].join(' · '),
+            ),
+            ...(member.models ?? []),
+          ];
+          return (
+            <li key={member.role}>
+              {partyMemberLabel(member)}
+              {sources.length > 0 && <small> — {sources.join(' / ')}</small>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

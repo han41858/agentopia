@@ -1,18 +1,20 @@
 # SVG 도감
 
-월드맵과 상세 화면은 같은 SVG 원본을 사용합니다. 데스크톱 기준 왕궁은 96px, 개발 광장은 80px, PR 시설은 48px입니다. Codex·Claude·Grok·Gemini는 28px, GitHub 캐릭터는 32px입니다. 연결된 커밋 수에 따라 일반 몬스터는 32~56px, 보스는 64~80px로 자랍니다. 유산은 누적 지표에 따라 40~88px로 성장합니다. 모바일에서는 월드맵 전체에 같은 배율을 적용합니다. 모든 SVG는 `vector-effect: non-scaling-stroke`를 사용해, 표시 크기와 관계없이 외곽선이 1.5px로 그려집니다. 왕궁, 개발 광장, 해자와 다리, 유산은 그 위에 외곽선 없는 면으로 음영과 장식을 더해, 크게 표시될수록 세부가 드러납니다. PR 시설과 캐릭터는 외곽선 위주의 단순한 그림을 유지합니다. 파일명을 누르면 원본을 열 수 있습니다.
+월드맵과 상세 화면은 같은 SVG 원본을 사용합니다. 데스크톱 기준 왕궁은 96px, 개발 광장은 80px, PR 시설은 48px입니다. 모험가는 28px, 파티장은 32px입니다. 연결된 커밋 수에 따라 일반 몬스터는 32~56px, 보스는 64~80px로 자랍니다. 유산은 누적 지표에 따라 40~88px로 성장합니다. 모바일에서는 월드맵 전체에 같은 배율을 적용합니다. 모든 SVG는 `vector-effect: non-scaling-stroke`를 사용해, 표시 크기와 관계없이 외곽선이 1.5px로 그려집니다. 왕궁, 개발 광장, 해자와 다리, 유산은 그 위에 외곽선 없는 면으로 음영과 장식을 더해, 크게 표시될수록 세부가 드러납니다. PR 시설과 캐릭터는 외곽선 위주의 단순한 그림을 유지합니다. 파일명을 누르면 원본을 열 수 있습니다.
 
 ## 캐릭터와 몬스터
 
-| 미리보기                                              | 이름        | 표시 기준                   | 원본                                                                |
-| ----------------------------------------------------- | ----------- | --------------------------- | ------------------------------------------------------------------- |
-| ![GitHub](../assets/characters/party-leader.svg)      | GitHub      | 자동 개발 또는 CI 참여 기록 | [party-leader.svg](../assets/characters/party-leader.svg)           |
-| ![Codex](../assets/characters/adventurer-codex.svg)   | Codex       | 참여가 확인된 Codex         | [adventurer-codex.svg](../assets/characters/adventurer-codex.svg)   |
-| ![Claude](../assets/characters/adventurer-claude.svg) | Claude      | 참여가 확인된 Claude        | [adventurer-claude.svg](../assets/characters/adventurer-claude.svg) |
-| ![Grok](../assets/characters/adventurer-grok.svg)     | Grok        | 범례에만 표시               | [adventurer-grok.svg](../assets/characters/adventurer-grok.svg)     |
-| ![Gemini](../assets/characters/adventurer-gemini.svg) | Gemini      | 범례에만 표시               | [adventurer-gemini.svg](../assets/characters/adventurer-gemini.svg) |
-| ![몬스터](../assets/characters/monster.svg)           | 몬스터      | 일반 이슈                   | [monster.svg](../assets/characters/monster.svg)                     |
-| ![보스 몬스터](../assets/characters/monster-boss.svg) | 보스 몬스터 | 하위 이슈가 있는 상위 이슈  | [monster-boss.svg](../assets/characters/monster-boss.svg)           |
+캐릭터 그림은 작업 역할을 나타냅니다. 확인된 공급자와 모델은 이슈·PR 상세에 표시합니다.
+
+| 미리보기                                              | 이름        | 표시 기준                        | 원본                                                                |
+| ----------------------------------------------------- | ----------- | -------------------------------- | ------------------------------------------------------------------- |
+| ![파티장](../assets/characters/party-leader.svg)      | 파티장      | 준비, PR 게시, 머지 등 작업 진행 | [party-leader.svg](../assets/characters/party-leader.svg)           |
+| ![기획자](../assets/characters/adventurer-gemini.svg) | 기획자      | 범례에 표시                      | [adventurer-gemini.svg](../assets/characters/adventurer-gemini.svg) |
+| ![개발자](../assets/characters/adventurer-codex.svg)  | 개발자      | 개발과 보완 참여                 | [adventurer-codex.svg](../assets/characters/adventurer-codex.svg)   |
+| ![검토자](../assets/characters/adventurer-claude.svg) | 검토자      | 리뷰 참여                        | [adventurer-claude.svg](../assets/characters/adventurer-claude.svg) |
+| ![검증자](../assets/characters/adventurer-grok.svg)   | 검증자      | 로컬 검사와 CI 참여              | [adventurer-grok.svg](../assets/characters/adventurer-grok.svg)     |
+| ![몬스터](../assets/characters/monster.svg)           | 몬스터      | 일반 이슈                        | [monster.svg](../assets/characters/monster.svg)                     |
+| ![보스 몬스터](../assets/characters/monster-boss.svg) | 보스 몬스터 | 하위 이슈가 있는 상위 이슈       | [monster-boss.svg](../assets/characters/monster-boss.svg)           |
 
 ## 왕궁과 유산
 

@@ -1452,14 +1452,14 @@ for (const width of [1280, 390, 320]) {
 
         const addRepository = page.getByRole('button', { name: '저장소 관리' });
         await expect(addRepository).toHaveAttribute('title', '저장소 관리');
-        const repositoryIcon = addRepository.locator('svg.lucide-library-big');
+        const repositoryIcon = addRepository.locator('svg.lucide-list-checks');
         await expect(repositoryIcon).toBeVisible();
         await expect(repositoryIcon).toHaveAttribute('width', '19');
         await expect(repositoryIcon).toHaveAttribute('height', '19');
         await expect(repositoryIcon).toHaveAttribute('aria-hidden', 'true');
         if (mobile) await addRepository.tap();
         else await addRepository.click();
-        const dialog = page.getByRole('dialog');
+        const dialog = page.getByRole('dialog', { name: '저장소 관리' });
         await expect(dialog).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
@@ -2106,7 +2106,7 @@ for (const width of [1280, 411, 390, 320]) {
           await expect(footer).toHaveCSS('background-image', 'none');
           await expect(footer).toHaveCSS('opacity', '1');
           const rows = legendFor(currentMode).getByRole('listitem');
-          const names = ['GitHub', 'Codex', 'Claude', 'Grok', 'Gemini'];
+          const names = ['파티장', '기획자', '개발자', '검토자', '검증자'];
           await expect(rows).toHaveText(names);
           for (const index of names.keys()) {
             const row = rows.nth(index);
@@ -3668,11 +3668,12 @@ for (const width of [1280, 411, 390, 320]) {
     test('단일 도로와 이슈 파티가 두 모드에서 콘텐츠에 맞게 배치된다', async ({
       page,
     }, testInfo) => {
-      const [member] = alphaReport.quests.flatMap(
-        (quest) => quest.adventurers ?? [],
-      );
-      if (!member) throw new Error('배치 테스트에 사용할 참여자가 없습니다.');
-      const party = Array.from({ length: 5 }, () => member);
+      const party: NonNullable<Quest['partyRoles']> = [
+        { role: 'leader', providers: [] },
+        { role: 'developer', providers: [] },
+        { role: 'reviewer', providers: [] },
+        { role: 'validator', providers: [] },
+      ];
       let crowded = 2;
       let fork = false;
       const reversedForkKey = 'e2e-reversed-plaza-fork';
@@ -3712,8 +3713,9 @@ for (const width of [1280, 411, 390, 320]) {
           issueCIStatus: undefined,
           issueRecoveryBadge: undefined,
           activity: undefined,
-          adventurers:
-            number === crowded ? party : number === 10 ? [member] : [],
+          adventurers: [],
+          partyRoles:
+            number === crowded ? party : number === 10 ? [party[1]] : [],
         }));
         const forge: PullQuest = {
           number: 99,

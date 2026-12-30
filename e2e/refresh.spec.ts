@@ -1512,9 +1512,11 @@ for (const width of [360, 1280]) {
       ci.pulls = [];
       const hammer = report.forges!.find(({ number }) => number === 12)!;
       hammer.stage = 'revising';
+      hammer.workActive = true;
       hammer.runs = [];
       const scroll = report.forges!.find(({ number }) => number === 13)!;
       scroll.stage = 'reviewing';
+      scroll.workActive = true;
       await mockGitHub(page);
       await page.route('**/api/github?**', (route) => {
         const params = new URL(route.request().url()).searchParams;
@@ -1537,7 +1539,14 @@ for (const width of [360, 1280]) {
         ['[data-road-issue="1"] .codex .adventurer-role', 'attack'],
         ['[data-road-issue="3"] .claude .adventurer-avatar', 'review-nod'],
         ['[data-road-issue="3"] .claude .adventurer-role', 'read-scroll'],
-        ['[data-road-issue="4"] .working-party-leader', 'forge-test'],
+        [
+          '[data-road-issue="4"] [data-party-role="validator"][data-active] .adventurer-avatar',
+          'review-nod',
+        ],
+        [
+          '[data-road-issue="4"] [data-party-role="validator"][data-active] .adventurer-role',
+          'read-scroll',
+        ],
         ['[data-road-pr="11"] .codex .adventurer-avatar', 'forge-test'],
         ['[data-road-pr="11"] .codex .adventurer-role', 'forge-hammer'],
         ['[data-road-pr="12"] .facility-tool', 'forge-hammer'],
@@ -2078,7 +2087,9 @@ for (const [developer, reviewer] of [
     const marker = page.getByRole('button', { name: /PR #11/ });
     pull.automationParticipated = true;
     for (const reviewing of [false, true, false, true]) {
-      const avatar = marker.locator(`.${reviewer} .adventurer-avatar`);
+      const avatar = marker.locator(
+        '[data-party-role="reviewer"] .adventurer-avatar',
+      );
       pull.stage = reviewing ? 'reviewing' : 'idle';
       pull.adventurers = [
         {
@@ -2095,8 +2106,12 @@ for (const [developer, reviewer] of [
       await expect(leader).toHaveCount(1);
       await expect(leader).toHaveCSS('opacity', '1');
       await expect(leader).toHaveCSS('filter', 'none');
-      await expect(party.nth(1).locator(`.${developer}`)).toHaveCount(1);
-      await expect(party.nth(2).locator(`.${reviewer}`)).toHaveCount(1);
+      await expect(party.nth(1)).toHaveAttribute(
+        'data-party-role',
+        'developer',
+      );
+      await expect(party.nth(2)).toHaveAttribute('data-party-role', 'reviewer');
+      await expect(avatar).toHaveAttribute('data-sprite', 'adventurerClaude');
       const developerAvatar = party.nth(1).locator('.adventurer-avatar');
       await expect(developerAvatar).toHaveCSS('opacity', '1');
       await expect(developerAvatar).toHaveCSS('animation-name', 'none');
