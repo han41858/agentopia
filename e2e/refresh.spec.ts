@@ -2277,34 +2277,50 @@ for (const mode of ['world', 'simple'] as const) {
   });
 }
 
-test('리포트 복구 요청은 같은 갱신 회차를 사용한다', async ({ page }) => {
+test('리포트 복구 요청의 API 소비량은 같은 갱신 회차에 합산한다', async ({
+  page,
+}) => {
   await mockGitHub(page);
   await seedSettings(page, [alpha], 'simple');
-  const cycles: (string | undefined)[] = [];
+  const revisions: (string | undefined)[] = [];
   const version = 'a'.repeat(64);
   await page.route('**/api/github?**', (route) => {
     const request = route.request();
     const params = new URL(request.url()).searchParams;
     if (params.get('measure') !== 'refresh') return route.fallback();
-    cycles.push(request.headers()['x-agentopia-refresh-cycle']);
-    if (cycles.length === 1)
-      return route.fulfill({
-        json: { reportUnchanged: true, reportRevision: version },
-      });
-    return route.fulfill({ json: { ...alphaReport, reportRevision: version } });
+    revisions.push(request.headers()['x-agentopia-report-revision']);
+    expect(request.headers()['x-agentopia-refresh-cycle']).toBeUndefined();
+    const consumed = revisions.length === 1 ? 2 : 3;
+    return route.fulfill({
+      headers: {
+        'X-Agentopia-GitHub-Usage': JSON.stringify({
+          core: { used: 25, limit: 100 },
+          target: 'report',
+          cost: { coreRequests: consumed },
+          refresh: { consumed, limit: 100 },
+        }),
+      },
+      json:
+        revisions.length === 1
+          ? { reportUnchanged: true, reportRevision: version }
+          : { ...alphaReport, reportRevision: version },
+    });
   });
 
   await page.goto('/');
   await expect(page.getByRole('button', { name: /^이슈 #1 · / })).toBeVisible();
   await settled(page);
-  expect(cycles).toHaveLength(2);
-  expect(cycles[0]).toMatch(/^[0-9a-f]{32}$/);
-  expect(cycles[1]).toBe(`${cycles[0]}:recovery`);
+  expect(revisions).toEqual(['none', 'none']);
+  await expect(
+    page.getByRole('button', { name: /^GitHub API 사용량/ }),
+  ).toHaveAccessibleName('GitHub API 사용량 +5.0% · 25.0%');
 
   await page.getByRole('button', { name: '새로 고침' }).click();
-  await expect.poll(() => cycles.length).toBe(3);
-  expect(cycles[2]).toMatch(/^[0-9a-f]{32}$/);
-  expect(cycles[2]).not.toBe(cycles[0]);
+  await settled(page);
+  expect(revisions).toEqual(['none', 'none', version]);
+  await expect(
+    page.getByRole('button', { name: /^GitHub API 사용량/ }),
+  ).toHaveAccessibleName('GitHub API 사용량 +3.0% · 25.0%');
 });
 
 for (const width of [390, 1280]) {

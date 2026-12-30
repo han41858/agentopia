@@ -96,7 +96,7 @@ async function loadOwnerRoute(
     : /^[1-9]\d{0,5}$/;
   if (!owner || (cursor !== null && !cursorPattern.test(cursor)))
     return reply(400, { error: 'GitHub 계정 이름을 확인해 주세요.' });
-  recordUsageTarget(owner, 'repositories');
+  recordUsageTarget('repositories');
   return reply(200, await listRepositories(owner, cursor, authorization));
 }
 
@@ -109,7 +109,7 @@ async function loadSubIssuesRoute(
   const page = url.searchParams.get('page') ?? '1';
   if (!/^[1-9]\d{0,11}$/.test(subIssues) || !/^[1-9]\d{0,5}$/.test(page))
     return reply(400, { error: '조회할 서브 이슈를 확인해 주세요.' });
-  recordUsageTarget(`${region.slug}#${subIssues}`, 'sub-issues');
+  recordUsageTarget('sub-issues');
   return reply(
     200,
     await readSubIssues(region, Number(subIssues), Number(page), authorization),
@@ -137,7 +137,7 @@ async function loadActivitySummaryRoute(
   );
   if (fields?.length !== requested?.length)
     return reply(400, { error: '조회할 GitHub 활동을 확인해 주세요.' });
-  recordUsageTarget(`${region.slug}#${number}`, `summary-${summary}`);
+  recordUsageTarget(`summary-${summary}`);
   return reply(
     200,
     await activitySummary(region, summary, number, authorization, fields),
@@ -160,7 +160,7 @@ async function loadActivityPageRoute(
     !/^[1-9]\d{0,3}$/.test(page)
   )
     return reply(400, { error: '조회할 GitHub 활동을 확인해 주세요.' });
-  recordUsageTarget(`${region.slug}#${number}`, `activity-${activity}`);
+  recordUsageTarget(`activity-${activity}`);
   return reply(
     200,
     await activityPage(region, activity, number, Number(page), authorization),
@@ -181,7 +181,7 @@ async function loadReportRoute(
   const includeHistory =
     !authorization || force || url.searchParams.get('history') !== 'cached';
   const kind = branches ? 'report-with-branches' : 'report';
-  recordUsageTarget(region.slug, includeHistory ? kind : `${kind}-cached`);
+  recordUsageTarget(includeHistory ? kind : `${kind}-cached`);
   const loadReport = () =>
     Promise.all([
       regionReport(region, authorization, force, includeHistory),
@@ -281,7 +281,7 @@ async function loadRepoRoute(
   knownReportRevision?: string,
 ): Promise<RouteResponse> {
   if (url.searchParams.get('heritage') === '1') {
-    recordUsageTarget(region.slug, 'heritage');
+    recordUsageTarget('heritage');
     return reply(200, await repositoryHeritage(region, authorization));
   }
   const subIssues = url.searchParams.get('subIssues');
@@ -297,11 +297,11 @@ async function loadRepoRoute(
   if (pull !== null && !/^[1-9]\d{0,11}$/.test(pull))
     return reply(400, { error: 'PR 번호를 확인해 주세요.' });
   if (url.searchParams.get('repository') === '1') {
-    recordUsageTarget(region.slug, 'repository');
+    recordUsageTarget('repository');
     return reply(200, await repositoryInfo(region, authorization));
   }
   if (pull !== null) {
-    recordUsageTarget(`${region.slug}#${pull}`, 'reviews');
+    recordUsageTarget('reviews');
     return reply(200, await pullReviews(region, pull, authorization));
   }
   return loadReportRoute(

@@ -1,6 +1,8 @@
 import type { Heritage } from '../server/heritage.ts';
 import type { Report } from '../server/model.ts';
 import { publishGitHubUsage } from './github-usage.tsx';
+import { gitHubCostHistory } from './github-cost.ts';
+import type { GitHubCostHistory } from './github-cost.ts';
 import type {
   GitHubDebugSnapshot,
   RefreshConsumption,
@@ -21,12 +23,12 @@ export async function request<T>(
   params: URLSearchParams,
   token: string,
   signal: AbortSignal,
-  onUsage?: (usage?: RefreshConsumption) => void,
+  onReading?: (snapshot?: GitHubDebugSnapshot) => void,
   ticket?: string,
   repeat?: boolean,
   reportRevision?: string,
-  refreshCycle?: string,
 ): Promise<T> {
+  const history = gitHubCostHistory(token);
   const response = await fetch(`/api/github?${params}`, {
     signal,
     method: ticket ? 'POST' : 'GET',
@@ -42,9 +44,6 @@ export async function request<T>(
       ...(reportRevision === undefined
         ? {}
         : { 'X-Agentopia-Report-Revision': reportRevision }),
-      ...(refreshCycle === undefined
-        ? {}
-        : { 'X-Agentopia-Refresh-Cycle': refreshCycle }),
     },
   });
   const header = response.headers.get('X-Agentopia-GitHub-Usage');
@@ -57,8 +56,12 @@ export async function request<T>(
     }
   }
   if (!signal.aborted) {
-    publishGitHubUsage(token, snapshot);
-    onUsage?.(snapshot?.refresh);
+    if (onReading) {
+      publishGitHubUsage(token, snapshot);
+      onReading(snapshot);
+    } else {
+      publishMeasuredUsage(history, params, token, repeat, snapshot);
+    }
   }
   const body = await response.json();
   if (!response.ok)
@@ -69,6 +72,28 @@ export async function request<T>(
       Number.isFinite(body.retryAt) ? body.retryAt : undefined,
     );
   return body as T;
+}
+
+function publishMeasuredUsage(
+  history: GitHubCostHistory,
+  params: URLSearchParams,
+  token: string,
+  repeat: boolean | undefined,
+  snapshot?: GitHubDebugSnapshot,
+) {
+  if (snapshot?.target && snapshot.cost) {
+    publishGitHubUsage(token, {
+      ...snapshot,
+      averageCost: history.record(
+        params,
+        snapshot.target,
+        repeat,
+        snapshot.cost,
+      ),
+    });
+  } else {
+    publishGitHubUsage(token, snapshot);
+  }
 }
 
 export type VersionedReport = { report: Report; revision: string };
@@ -95,9 +120,8 @@ export async function requestRefreshReport(
 ) {
   let usage: RefreshConsumption | undefined;
   let attempted = false;
-  const cycle = Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) =>
-    part.toString(16).padStart(8, '0'),
-  ).join('');
+  let snapshot: GitHubDebugSnapshot | undefined;
+  const history = gitHubCostHistory(token);
   async function load(revision: string) {
     let current: RefreshConsumption | undefined;
     try {
@@ -106,12 +130,12 @@ export async function requestRefreshReport(
         token,
         signal,
         (measured) => {
-          current = measured;
+          snapshot = measured;
+          current = measured?.refresh;
         },
         ticket,
         repeat,
         revision,
-        attempted ? `${cycle}:recovery` : cycle,
       );
     } finally {
       // The recovery request is part of the same refresh round.
@@ -148,6 +172,16 @@ export async function requestRefreshReport(
   ) {
     cached = undefined;
     body = await load('none');
+  }
+  if (!signal.aborted && snapshot && usage) {
+    publishMeasuredUsage(history, params, token, repeat, {
+      ...snapshot,
+      refresh: usage,
+      cost: {
+        coreRequests: usage.consumed,
+        graphqlPoints: usage.graphqlPoints,
+      },
+    });
   }
   const {
     reportRevision: revision,

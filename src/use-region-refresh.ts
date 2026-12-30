@@ -10,6 +10,7 @@ import {
   requestRefreshReport,
 } from './request.ts';
 import type { VersionedReport } from './request.ts';
+import { gitHubCostHistory } from './github-cost.ts';
 import {
   activeStages,
   failedReportSnapshot,
@@ -80,6 +81,7 @@ export function useRegionRefresh({
   // removed repositories and leave retained requests and caches alive.
   useLayoutEffect(() => {
     const controller = new AbortController();
+    gitHubCostHistory(token);
     if (refreshJobs.current.token !== token)
       refreshJobs.current = {
         token,

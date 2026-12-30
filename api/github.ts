@@ -88,16 +88,7 @@ export default async function handler(
     repeatHeader === '0' ? false : repeatHeader === '1' ? true : undefined;
   const refresh = url.searchParams.get('measure') === 'refresh';
   const debugMetrics = githubDebugEnabled() && refresh;
-  const cycleHeader = request.headers['x-agentopia-refresh-cycle'];
-  const cycle =
-    refresh && typeof cycleHeader === 'string'
-      ? /^([0-9a-f]{32})(:recovery)?$/.exec(cycleHeader)
-      : null;
-  const measured = await measureRefresh(load, {
-    scope,
-    repeat,
-    cycle: cycle ? { id: cycle[1], recovery: Boolean(cycle[2]) } : undefined,
-  });
+  const measured = await measureRefresh(load);
   const { result, rejected, requestBytes, requestTicketBytes } =
     measured.result;
   const snapshot: GitHubDebugSnapshot | undefined = rejected
@@ -108,7 +99,6 @@ export default async function handler(
         ...githubDebugSnapshot(scope),
         target: measured.target,
         cost: measured.cost,
-        averageCost: measured.averageCost,
         refresh: refresh
           ? { ...measured.usage, graphqlPoints: measured.cost.graphqlPoints }
           : undefined,

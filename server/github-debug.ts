@@ -12,7 +12,7 @@ export type RefreshConsumption = {
   limit?: number;
   graphqlPoints?: number;
 };
-type RequestCost = { coreRequests?: number; graphqlPoints?: number };
+export type RequestCost = { coreRequests?: number; graphqlPoints?: number };
 type QuotaResource = 'core' | 'graphql';
 type TicketState = 'empty' | 'invalid' | 'expired' | 'accepted';
 type RestMiss =
@@ -40,7 +40,6 @@ export type GitHubDebugSnapshot = {
   graphql?: CoreUsage;
   target?: string;
   cost?: RequestCost;
-  averageCost?: RequestCost;
   metrics?: Omit<RefreshCounters, 'ticket'> & {
     ticket: TicketState | 'bypassed' | 'rejected';
     repeat?: boolean;
@@ -60,31 +59,22 @@ type CostReading = {
   limit?: number;
 };
 type Measurement = Record<QuotaResource, CostReading> & {
-  target?: { subject: string; kind: string };
+  target?: string;
   counters: RefreshCounters;
 };
-type MeasurementScope = {
-  scope: string;
-  repeat?: boolean;
-  cycle?: { id: string; recovery: boolean };
-};
-type CostSample = { cost: RequestCost; cycleId?: string };
-
 const quotas = {
   core: new Map<string, CoreUsage>(),
   graphql: new Map<string, CoreUsage>(),
 };
-const recentCosts = new Map<string, CostSample[]>();
-const costWindow = 8;
 const refresh = new AsyncLocalStorage<Measurement>();
 
 export function githubDebugEnabled() {
   return process.env.AGENTOPIA_GITHUB_DEBUG !== '0';
 }
 
-export function recordUsageTarget(subject: string, kind: string) {
+export function recordUsageTarget(kind: string) {
   const measurement = refresh.getStore();
-  if (measurement) measurement.target = { subject, kind };
+  if (measurement) measurement.target = kind;
 }
 
 export function beginRefreshRequest(resource: QuotaResource) {
@@ -96,59 +86,7 @@ function confirmedCost(reading: CostReading) {
   return reading.pending || reading.uncertain ? undefined : reading.consumed;
 }
 
-function addKnownCosts(first?: number, second?: number) {
-  return first === undefined || second === undefined
-    ? undefined
-    : first + second;
-}
-
-function recordAverage(
-  { scope, repeat, cycle }: MeasurementScope,
-  { subject, kind }: NonNullable<Measurement['target']>,
-  cost: RequestCost,
-): RequestCost | undefined {
-  const key = JSON.stringify([scope, subject, kind, repeat]);
-  const samples = recentCosts.get(key) ?? [];
-  if (cycle?.recovery) {
-    const previous = samples.find((sample) => sample.cycleId === cycle.id);
-    // Do not record a partial round if the original sample is unavailable.
-    if (!previous) return undefined;
-    previous.cost = {
-      coreRequests: addKnownCosts(
-        previous.cost.coreRequests,
-        cost.coreRequests,
-      ),
-      graphqlPoints: addKnownCosts(
-        previous.cost.graphqlPoints,
-        cost.graphqlPoints,
-      ),
-    };
-    previous.cycleId = undefined;
-  } else {
-    samples.push({ cost, cycleId: cycle?.id });
-    if (samples.length > costWindow) samples.shift();
-  }
-  recentCosts.delete(key);
-  if (recentCosts.size >= 512)
-    recentCosts.delete(recentCosts.keys().next().value!);
-  recentCosts.set(key, samples);
-
-  function average(resource: keyof RequestCost) {
-    const known = samples.flatMap((sample) => sample.cost[resource] ?? []);
-    return known.length
-      ? known.reduce((sum, value) => sum + value, 0) / known.length
-      : undefined;
-  }
-  return {
-    coreRequests: average('coreRequests'),
-    graphqlPoints: average('graphqlPoints'),
-  };
-}
-
-export async function measureRefresh<T>(
-  load: () => Promise<T>,
-  scope?: MeasurementScope,
-) {
+export async function measureRefresh<T>(load: () => Promise<T>) {
   const measurement: Measurement = {
     core: { consumed: 0, uncertain: false, pending: 0 },
     graphql: { consumed: 0, uncertain: false, pending: 0 },
@@ -174,10 +112,8 @@ export async function measureRefresh<T>(
   const lookups = requests + cacheHits + coalesced;
   return {
     result,
-    target: target?.kind,
+    target,
     cost,
-    averageCost:
-      scope && target ? recordAverage(scope, target, cost) : undefined,
     usage: {
       consumed: cost.coreRequests,
       limit: core.limit,

@@ -1,3 +1,4 @@
+import { gitHubCostHistory } from '../src/github-cost.ts';
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
@@ -188,19 +189,17 @@ test('measures GraphQL cost and quota independently with debugging off', async (
   cost = 4;
   const next = await read(false);
   assert.equal(next.cost?.graphqlPoints, 4);
-  assert.equal(next.averageCost?.graphqlPoints, 3);
   assert.equal(next.graphql?.used, 120);
+  assert.ok(!('averageCost' in next));
 
   cost = 8;
-  assert.equal((await read(true)).averageCost?.graphqlPoints, 8);
+  assert.equal((await read(true)).cost?.graphqlPoints, 8);
   cost = undefined;
   const unknown = await read(false);
   assert.deepEqual(unknown.cost, { coreRequests: 0 });
-  assert.equal(unknown.averageCost?.graphqlPoints, 3);
-  assert.equal(
-    (await read(false, 'other-owner')).averageCost?.graphqlPoints,
-    undefined,
-  );
+  assert.deepEqual((await read(false, 'other-owner')).cost, {
+    coreRequests: 0,
+  });
 
   now = reset * 1000;
   assert.equal(githubDebugSnapshot(scope).graphql, undefined);
@@ -211,7 +210,7 @@ test('measures GraphQL cost and quota independently with debugging off', async (
   const renewed = await read(true);
   assert.equal(renewed.graphql?.reset, reset);
   assert.equal(renewed.graphql?.remaining, 4999);
-  assert.equal(renewed.averageCost?.graphqlPoints, 4.5);
+  assert.equal(renewed.cost?.graphqlPoints, 1);
   assert.equal(fetch.mock.callCount(), 6);
   assert.equal(log.mock.callCount(), 0);
 });
@@ -241,7 +240,7 @@ async function readUsage(
   return usage;
 }
 
-test('keeps activity averages separate by issue without exposing the target number', async (t) => {
+test('identifies activity type without exposing the repository or issue number', async (t) => {
   t.mock.method(console, 'debug', () => {});
   t.mock.method(Date, 'now', () => 1_800_000_000_000);
   const calls = t.mock.method(globalThis, 'fetch', async () =>
@@ -253,44 +252,49 @@ test('keeps activity averages separate by issue without exposing the target numb
       {},
     );
 
-  assert.equal((await read(91426372)).averageCost?.coreRequests, 1);
+  assert.equal((await read(91426372)).cost?.coreRequests, 1);
   const cached = await read(91426372);
   assert.equal(cached.cost?.coreRequests, 0);
-  assert.equal(cached.averageCost?.coreRequests, 0.5);
+  assert.ok(!('averageCost' in cached));
   const other = await read(91426373);
-  assert.equal(other.averageCost?.coreRequests, 1);
+  assert.equal(other.cost?.coreRequests, 1);
   assert.equal(other.target, 'activity-comments');
   assert.doesNotMatch(JSON.stringify(other), /fixture\/usage-target|91426373/);
   assert.equal(calls.mock.callCount(), 2);
 });
 
-test('records a report recovery as part of one round while preserving request costs', async (t) => {
-  t.mock.method(console, 'debug', () => {});
-  const calls = t.mock.method(globalThis, 'fetch', async (input: string) => {
-    const { pathname } = new URL(input);
-    if (pathname.endsWith('/actions/runs'))
-      return Response.json({ workflow_runs: [] }, { headers });
-    assert.match(pathname, /\/(issues|pulls)$/);
-    return Response.json([], { headers });
-  });
-  const read = (cycle: string) =>
-    readUsage('repo=fixture/usage-recovery&measure=refresh&history=cached', {
-      authorization: 'Bearer usage_recovery_fixture',
-      'x-agentopia-report-revision': 'none',
-      'x-agentopia-refresh-repeat': '1',
-      'x-agentopia-refresh-cycle': cycle,
+test('keeps recent costs in memory within a single browser credential scope', () => {
+  const first = gitHubCostHistory('fixture-first');
+  const issue = new URLSearchParams({ repo: 'fixture/private', number: '1' });
+  const other = new URLSearchParams({ repo: 'fixture/private', number: '2' });
+  const record = (coreRequests?: number, graphqlPoints?: number) =>
+    first.record(issue, 'activity-comments', true, {
+      coreRequests,
+      graphqlPoints,
     });
 
+  assert.deepEqual(record(2, 4), { coreRequests: 2, graphqlPoints: 4 });
+  assert.deepEqual(record(0), { coreRequests: 1, graphqlPoints: 4 });
+  assert.deepEqual(record(undefined, 6), { coreRequests: 1, graphqlPoints: 5 });
   assert.equal(
-    (await read(`${'a'.repeat(32)}:recovery`)).averageCost,
-    undefined,
+    first.record(other, 'activity-comments', true, { coreRequests: 8 })
+      .coreRequests,
+    8,
   );
-  assert.equal((await read('b'.repeat(32))).averageCost?.coreRequests, 3);
-  const cycle = 'c'.repeat(32);
-  assert.equal((await read(cycle)).cost?.coreRequests, 3);
-  const recovery = await read(`${cycle}:recovery`);
-  assert.equal(recovery.cost?.coreRequests, 3);
-  assert.equal(recovery.refresh?.consumed, 3);
-  assert.equal(recovery.averageCost?.coreRequests, 4.5);
-  assert.equal(calls.mock.callCount(), 12);
+  assert.equal(
+    first.record(issue, 'activity-comments', false, { coreRequests: 7 })
+      .coreRequests,
+    7,
+  );
+  for (let i = 0; i < 8; i++) assert.ok(record(10).coreRequests);
+  assert.deepEqual(record(), { coreRequests: 10, graphqlPoints: undefined });
+
+  const switched = gitHubCostHistory('fixture-second');
+  assert.notEqual(switched, first);
+  record(100);
+  assert.deepEqual(switched.record(issue, 'activity-comments', true, {}), {
+    coreRequests: undefined,
+    graphqlPoints: undefined,
+  });
+  assert.notEqual(gitHubCostHistory('fixture-first'), first);
 });
