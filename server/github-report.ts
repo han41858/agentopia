@@ -180,7 +180,8 @@ export async function getReport(
   }
 
   function readHistory() {
-    const needed = includeHistory || round?.historyChanged;
+    const needed =
+      includeHistory || (!round?.deferOptional && round?.historyChanged);
     const authenticatedHistory =
       needed && token
         ? optional('태그', readAuthenticatedHistory(region, token), undefined)
@@ -664,7 +665,9 @@ export async function getReport(
     ),
     releases,
     historyRefreshed:
-      !includeHistory && round?.historyChanged ? true : undefined,
+      !includeHistory && !round?.deferOptional && round?.historyChanged
+        ? true
+        : undefined,
     tags: tags.map(({ name, committedAt }) => ({ name, committedAt })),
     tagsPartial: tagResult?.partial,
     requestFailed:
@@ -781,6 +784,8 @@ export function regionReport(
       warnings: [...report.warnings, 'GitHub API 사용 한도'],
     }));
   }
+  // Core-only reports must not populate the public full-report cache.
+  if (!includeHistory) return getReport(region, undefined, force, false);
   if (
     cached &&
     (cached.pending || (!force && now - cached.requestedAt < publicReportTtl))

@@ -41,6 +41,21 @@ const cached = new Map<string, QueryResponse>();
 const pending = new Map<string, Promise<QueryResponse>>();
 const usage = new Map<string, Usage>();
 const retention = 2 * 60 * 60_000;
+const maxActiveRequests = 6;
+let activeRequests = 0;
+const waiters: (() => void)[] = [];
+
+export async function withGitHubSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeRequests < maxActiveRequests) activeRequests++;
+  else await new Promise<void>((resolve) => waiters.push(resolve));
+  try {
+    return await work();
+  } finally {
+    const next = waiters.shift();
+    if (next) next();
+    else activeRequests--;
+  }
+}
 
 export function observeGitHub(
   repo: string,
@@ -99,6 +114,7 @@ export async function githubGet(
   check: (response: Response) => Promise<void>,
   branchProbe = false,
   checkedSince?: number,
+  beforeFetch?: () => void,
 ) {
   const requestUrl = new URL(url);
   const endpoint =
@@ -262,7 +278,10 @@ export async function githubGet(
     }
     return result;
   };
-  const work = load();
+  const work = withGitHubSlot(() => {
+    beforeFetch?.();
+    return load();
+  });
   requests.set(key, work);
   try {
     return observed(await work);

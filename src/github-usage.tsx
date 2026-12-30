@@ -19,6 +19,13 @@ export type GitHubUsageReading = GitHubDebugSnapshot & {
 type UsageListener = (token: string, snapshot?: GitHubUsageReading) => void;
 const usageListeners = new Set<UsageListener>();
 
+export function subscribeGitHubUsage(listener: UsageListener) {
+  usageListeners.add(listener);
+  return () => {
+    usageListeners.delete(listener);
+  };
+}
+
 export function publishGitHubUsage(
   token: string,
   snapshot?: GitHubUsageReading,
@@ -47,10 +54,7 @@ export function useCoreUsage(token: string) {
         return { token, core: older ? old : (core ?? old) };
       });
     };
-    usageListeners.add(update);
-    return () => {
-      usageListeners.delete(update);
-    };
+    return subscribeGitHubUsage(update);
   }, [token]);
 
   return reading?.token === token ? reading : undefined;
@@ -60,10 +64,12 @@ export function GitHubUsage({
   reading,
   refresh,
   refreshStale = false,
+  progress,
 }: {
   reading: ReturnType<typeof useCoreUsage>;
   refresh?: RefreshConsumption;
   refreshStale?: boolean;
+  progress?: import('./refresh.ts').RefreshWait;
 }) {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
@@ -154,6 +160,19 @@ export function GitHubUsage({
             <dd>{formatNumber(remaining)}</dd>
             <dt>초기화 시각</dt>
             <dd>{resetLabel}</dd>
+            {progress && (
+              <>
+                <dt>적용 대기 시간</dt>
+                <dd>
+                  {formatNumber(
+                    Math.ceil((progress.until - progress.from) / 1000),
+                  )}
+                  초
+                </dd>
+                <dt>조정 사유</dt>
+                <dd>{progress.reason}</dd>
+              </>
+            )}
           </dl>
           {refreshStale && <small>직전 갱신의 소비량은 미확인입니다.</small>}
           {coreStale && <small>한도 초기화 전 마지막 확인값입니다.</small>}

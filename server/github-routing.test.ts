@@ -300,3 +300,36 @@ test('githubResponse reports the plaza backlog, reuses a known count, and warns 
   assert.equal(failed.warnings.includes('미반영 커밋'), true);
   assert.equal(compared, 2);
 });
+
+test('budget-limited reports keep core access checks and defer branch inventory and history', async (context) => {
+  const paths: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const path = new URL(input).pathname;
+    paths.push(path);
+    if (path.endsWith('/actions/runs'))
+      return Response.json({ workflow_runs: [] });
+    if (path.endsWith('/issues') || path.endsWith('/pulls'))
+      return Response.json([]);
+    throw new Error(`Unexpected fetch: ${path}`);
+  });
+
+  for (const [repo, authorization] of [
+    ['example/limited-public', undefined],
+    ['example/limited-authenticated', 'Bearer limited_fixture'],
+  ] as const) {
+    const response = await githubResponse(
+      apiUrl(`repo=${repo}&measure=refresh&limited=1&branches=1`),
+      'GET',
+      authorization,
+    );
+    assert.equal(response.status, 200);
+    const report = parseBody(response);
+    assert.deepEqual(report.warnings, []);
+    assert.equal(report.branchInventory, undefined);
+    assert.deepEqual(paths.splice(0).sort(), [
+      `/repos/${repo}/actions/runs`,
+      `/repos/${repo}/issues`,
+      `/repos/${repo}/pulls`,
+    ]);
+  }
+});
