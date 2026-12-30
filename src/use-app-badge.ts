@@ -1,10 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { attentionCount } from './app-badge.ts';
+import { isActiveWindow } from './refresh-coordination.ts';
 import type { Snapshot } from './snapshot.ts';
-
-function windowActive() {
-  return document.visibilityState === 'visible' && document.hasFocus();
-}
 
 // An unsupported environment or a refused permission is not an error.
 function writeBadge(count: number) {
@@ -33,7 +30,7 @@ export function useAppBadge(
 
     // A window that becomes active applies the count it kept while inactive.
     function apply() {
-      if (windowActive() && latest.current !== undefined)
+      if (isActiveWindow() && latest.current !== undefined)
         writeBadge(latest.current);
     }
 
@@ -59,6 +56,6 @@ export function useAppBadge(
     const count = attentionCount(snapshots.map((snapshot) => snapshot?.report));
     if (latest.current === count) return;
     latest.current = count;
-    if ('setAppBadge' in navigator && windowActive()) writeBadge(count);
+    if ('setAppBadge' in navigator && isActiveWindow()) writeBadge(count);
   }, [snapshots, sleeping]);
 }

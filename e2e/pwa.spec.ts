@@ -651,6 +651,200 @@ test('설치 앱에서 접근 권한을 잃은 왕국은 다음 실행에서 복
   expect(repoParams(page)).toEqual(['']);
 });
 
+test.describe('일반 탭과 설치 앱의 갱신 조율', () => {
+  async function pauseClock(page: Page) {
+    const time = new Date('2026-12-01T00:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+  }
+
+  for (const action of ['닫기', '숨기기', '동결', '활성 유지', '미지원']) {
+    test(`활성 화면 우선 갱신과 독립 월드의 조회 복구: ${action}`, async ({
+      page,
+      context,
+    }) => {
+      await page.addInitScript((unsupported) => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        document.hasFocus = () => true;
+        if (unsupported)
+          Object.defineProperty(navigator, 'locks', { value: undefined });
+      }, action === '미지원');
+      const browserGitHub = await mockGitHub(page);
+      await page.goto(`/?repo=${alpha}`);
+      await expect.poll(() => browserGitHub.count('report', alpha)).toBe(1);
+      await settled(page);
+
+      const app = await context.newPage();
+      await emulateInstalledApp(app);
+      await app.addInitScript((unsupported) => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+        if (unsupported)
+          Object.defineProperty(navigator, 'locks', { value: undefined });
+      }, action === '미지원');
+      await pauseClock(app);
+      const gitHub = await mockGitHub(app);
+      await app.goto(`/?repo=${alpha}&repo=${empty}`);
+      const counts = () => [
+        gitHub.count('report', alpha),
+        gitHub.count('report', empty),
+      ];
+      await expect.poll(counts).toEqual([1, 1]);
+      await settled(app);
+      expect(repoParams(page)).toEqual([alpha]);
+      expect(repoParams(app)).toEqual([alpha, empty]);
+      expect(browserGitHub.count('report', empty)).toBe(0);
+
+      await app.clock.fastForward(180_000);
+      if (action !== '미지원') {
+        await expect(
+          app.locator('.refresh-button'),
+        ).toHaveAccessibleDescription(/다음 자동 갱신까지 약 15초/);
+        expect(counts()).toEqual([1, 1]);
+        if (action === '닫기') await page.close();
+        else if (action === '동결')
+          await page.evaluate(() =>
+            document.dispatchEvent(new Event('freeze')),
+          );
+        else if (action === '숨기기')
+          await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {
+              value: 'hidden',
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        await app.clock.fastForward(15_000);
+      }
+      await expect.poll(counts).toEqual([2, 2]);
+    });
+  }
+
+  test('진행 중인 회차와 겹치지 않고 탭 종료 후 다시 조회한다', async ({
+    page,
+    context,
+  }) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mockGitHub(page);
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      await held;
+      if (!page.isClosed()) await route.fulfill({ json: emptyReport });
+    });
+    try {
+      const started = page.waitForRequest(
+        (request) =>
+          new URL(request.url()).searchParams.get('measure') === 'refresh',
+      );
+      await page.goto(`/?repo=${alpha}`);
+      await started;
+      const app = await context.newPage();
+      await emulateInstalledApp(app);
+      await pauseClock(app);
+      const gitHub = await mockGitHub(app);
+      await app.goto(`/?repo=${alpha}`);
+      await expect(app.locator('.refresh-button')).toHaveAccessibleDescription(
+        /다음 자동 갱신까지 약 1초/,
+      );
+      expect(gitHub.count('report', alpha)).toBe(0);
+      await page.close();
+      await app.clock.fastForward(1_000);
+      await expect.poll(() => gitHub.count('report', alpha)).toBe(1);
+    } finally {
+      release();
+    }
+  });
+
+  test('예산 수치만 공유하고 이전 인증의 제한은 적용하지 않는다', async ({
+    page,
+    context,
+  }) => {
+    await page.addInitScript((token) => {
+      localStorage.setItem(
+        'agentopia.github-settings',
+        JSON.stringify({ token }),
+      );
+    }, token);
+    await mockGitHub(page);
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const core = { limit: 5000, remaining: 0, reset };
+    const graphql = { limit: 5000, remaining: 4000, reset };
+    await page.route('**/api/github?**', (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (
+        params.get('measure') !== 'refresh' ||
+        request.headers().authorization !== `Bearer ${token}`
+      )
+        return route.fallback();
+      return route.fulfill({
+        headers: {
+          'X-Agentopia-GitHub-Usage': JSON.stringify({
+            core: { ...core, repository: alpha },
+            graphql,
+            refresh: { consumed: 1, graphqlPoints: 1 },
+            target: alpha,
+          }),
+        },
+        json: {
+          ...emptyReport,
+          branchInventory: { ...emptyReport.branchInventory, private: true },
+          refreshTicket: 'v2.synthetic.private.ticket',
+        },
+      });
+    });
+    await page.goto(`/?repo=${alpha}`);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          JSON.parse(
+            localStorage.getItem('agentopia.refresh-budget.v1') ?? 'null',
+          ),
+        ),
+      )
+      .toEqual({
+        scope: expect.stringMatching(/^(?:\d{1,10}-){3}\d{1,10}$/),
+        quotas: { core, graphql },
+      });
+
+    const app = await context.newPage();
+    await emulateInstalledApp(app);
+    const gitHub = await mockGitHub(app);
+    await app.goto(`/?repo=${empty}`);
+    await expect(app.locator('.refresh-button')).toHaveAccessibleDescription(
+      /다음 재시도까지/,
+    );
+    expect(gitHub.count('report')).toBe(0);
+    expect(repoParams(app)).toEqual([empty]);
+
+    await page.close();
+    const replacement = 'github_pat_ui_replacement';
+    await app.evaluate((token) => {
+      const worldRevision = crypto
+        .getRandomValues(new Uint32Array(4))
+        .join('-');
+      localStorage.setItem(
+        'agentopia.github-settings',
+        JSON.stringify({ token, worldRevision }),
+      );
+    }, replacement);
+    await app.reload();
+    await expect
+      .poll(() => gitHub.calls.filter(({ kind }) => kind === 'report'))
+      .toContainEqual(
+        expect.objectContaining({
+          repo: empty,
+          authorization: `Bearer ${replacement}`,
+        }),
+      );
+  });
+});
+
 for (const failure of ['손상', '접근 실패']) {
   test(`PWA 복원 저장소 ${failure} 시 기존 기본 월드로 시작한다`, async ({
     page,
