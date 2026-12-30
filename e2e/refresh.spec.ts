@@ -1174,15 +1174,17 @@ for (const [mode, base] of [
     await nextRound(base);
 
     state = 'warning';
-    const warningRound = await nextRound(base * 1.5);
-    expect(warningRound.every(({ unchanged }) => unchanged)).toBe(true);
+    await nextRound(base * 1.5);
+    await expect(refresh).toHaveAttribute('data-status', 'partial');
+    // A repeated warning remains visible but does not pin the wait to base.
+    await nextRound(base);
     await expect(refresh).toHaveAttribute('data-status', 'partial');
     state = 'quiet';
-    await nextRound(base);
+    await nextRound(base * 1.5);
     await expect(refresh).toHaveAttribute('data-status', 'success');
 
     state = 'failure';
-    await nextRound(base * 1.5);
+    await nextRound(base * 2.25);
     await expect(refresh).toHaveAttribute('data-status', 'partial');
     state = 'quiet';
     await nextRound(base);

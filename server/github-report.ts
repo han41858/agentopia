@@ -12,6 +12,7 @@ import {
   type BranchWorkflows,
 } from './palace-health.ts';
 import { observeGitHub } from './github-query.ts';
+import { refreshRound } from './github-refresh.ts';
 import {
   makeForges,
   makeQuests,
@@ -122,7 +123,8 @@ async function readReportPullActivity(
   if (
     !force &&
     cached?.revision === revision &&
-    Date.now() - cached.checkedAt < 120_000
+    Date.now() - cached.checkedAt <
+      (refreshRound.getStore()?.periods.pullActivity ?? 120_000)
   ) {
     session.nextActivity = cached;
     observeGitHub(region.slug, 'graphql/pull-activity', 'hit');
@@ -150,49 +152,74 @@ export async function getReport(
   includeHistory = true,
 ): Promise<Report> {
   const get = client(region, token, force);
+  const round = refreshRound.getStore();
   const warnings = new Set<string>();
   const unverifiedIssues = new Set<number>();
   const unverifiedPulls = new Set<number>();
   async function optional<T>(label: string, load: Promise<T>, fallback: T) {
     try {
       return await load;
-    } catch {
+    } catch (error) {
+      // Slow public lists may have been reused; do not serve them after a denial.
+      if (
+        round &&
+        !token &&
+        label === 'Actions' &&
+        error instanceof GitHubError &&
+        !error.rateLimited &&
+        [401, 403, 404].includes(error.status)
+      )
+        throw error;
       warnings.add(label);
       return fallback;
     }
   }
 
-  const authenticatedHistory =
-    includeHistory && token
-      ? optional('태그', readAuthenticatedHistory(region, token), undefined)
-      : undefined;
-  const restReleases = (fallback: GitHubRelease[] = []) =>
-    optional(
-      '릴리스',
-      get<GitHubRelease[]>('/releases?per_page=30', undefined, 45_000),
-      fallback,
+  function readHistory() {
+    const needed = includeHistory || round?.historyChanged;
+    const authenticatedHistory =
+      needed && token
+        ? optional('태그', readAuthenticatedHistory(region, token), undefined)
+        : undefined;
+    const restReleases = (fallback: GitHubRelease[] = []) =>
+      optional(
+        '릴리스',
+        get<GitHubRelease[]>('/releases?per_page=30', undefined, 45_000),
+        fallback,
+      );
+    const history = authenticatedHistory
+      ? authenticatedHistory.then((result) => {
+          if (result?.tagsFailed) warnings.add('태그');
+          if (result && !result.releasesFailed && !result.releasesTruncated)
+            return result.releases;
+          // Keep the REST window if an older draft was published more recently.
+          return restReleases(result?.releases);
+        })
+      : needed
+        ? restReleases()
+        : Promise.resolve([]);
+    const latestPublishedTag = history.then(
+      (rows) =>
+        rows
+          .filter((row) => !row.draft && row.published_at)
+          .sort((a, b) => b.published_at!.localeCompare(a.published_at!))[0]
+          ?.tag_name,
     );
-  const history = authenticatedHistory
-    ? authenticatedHistory.then((result) => {
-        if (result?.tagsFailed) warnings.add('태그');
-        if (result && !result.releasesFailed && !result.releasesTruncated)
-          return result.releases;
-        // Preserve the REST window when the creation-ordered page is cut off.
-        // An older draft may have been published more recently than this page.
-        return restReleases(result?.releases);
-      })
-    : includeHistory
-      ? restReleases()
-      : Promise.resolve([]);
-  const latestPublishedTag = history.then(
-    (rows) =>
-      rows
-        .filter((row) => !row.draft && row.published_at)
-        .sort((a, b) => b.published_at!.localeCompare(a.published_at!))[0]
-        ?.tag_name,
-  );
+    const tagsTask =
+      authenticatedHistory ??
+      (needed
+        ? optional(
+            '태그',
+            readTags(region, force, latestPublishedTag),
+            undefined,
+          )
+        : undefined);
+    return { history, tagsTask };
+  }
+
+  const parallelHistory = round && !force ? undefined : readHistory();
   const listTtl = token ? 60_000 : 0;
-  const current = Promise.all([
+  const [issuePage, pullPage, workflow] = await Promise.all([
     get<Issue[]>(
       `/issues${recent}&state=all&sort=updated&direction=desc`,
       undefined,
@@ -217,12 +244,6 @@ export async function getReport(
       { workflow_runs: [] },
     ),
   ]);
-  const tagsTask =
-    authenticatedHistory ??
-    (includeHistory
-      ? optional('태그', readTags(region, force, latestPublishedTag), undefined)
-      : undefined);
-  const [issuePage, pullPage, workflow] = await current;
   const runs = [...workflow.workflow_runs].sort((a, b) => b.id - a.id);
   const issues = new Map(
     issuePage
@@ -244,6 +265,7 @@ export async function getReport(
     pulls.push(...open.filter(({ number }) => !seen.has(number)));
     pulls.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
+  const { history, tagsTask } = parallelHistory ?? readHistory();
   const canReadActivity = pulls.some(
     ({ state, merged_at }) => state === 'open' || merged_at,
   );
@@ -256,6 +278,7 @@ export async function getReport(
       [],
     );
   const recentComments =
+    round?.commentsChanged ||
     issuePage.some((issue) => issue.comments !== 0) ||
     runs.some((run) => runIssue(run) !== undefined)
       ? readComments()
@@ -636,6 +659,8 @@ export async function getReport(
       listTtl,
     ),
     releases,
+    historyRefreshed:
+      !includeHistory && round?.historyChanged ? true : undefined,
     tags: tags.map(({ name, committedAt }) => ({ name, committedAt })),
     tagsPartial: tagResult?.partial,
     updatedAt: new Date().toISOString(),

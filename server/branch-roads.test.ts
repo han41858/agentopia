@@ -386,7 +386,7 @@ test('branch rounds revalidate the ticket without changing palace and plaza resu
   const unchanged = await refresh();
   assert.deepEqual(calls, [
     [listPath, '"v1"'],
-    ['/branches/main', null],
+    ['/branches/main', '"v1"'],
   ]);
   assert.deepEqual(unchanged.branchInventory, cold.branchInventory);
   assert.deepEqual(unchanged.plazaBacklog, cold.plazaBacklog);
