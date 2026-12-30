@@ -145,7 +145,9 @@ GitHub Releases에는 이 워크플로가 발행한 최신 성공 릴리스 하�
 
 ### 자동 개발 실행 한도
 
-[설치 예제](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/examples/automatic/ai-development.json)에 맞춰 개발 12턴, 리뷰 10턴, 요청당 입력 350,000바이트·출력 8,192토큰, 무응답 90초·요청 300초로 설정합니다. 요청 160회, 전체 보완 6회, 단계별 보완 3회, 기준 갱신 2회, 시도 10회, Job 처리 65분을 상한으로 둡니다. 편집은 한 번에 바뀌는 범위를 제한하기 위해 기존 25건을 유지합니다. 누적 요청·보완 상한이 커져 최대 비용이 늘 수 있습니다. 실제 모델 사용량은 실행 요약과 서명된 누계를 확인합니다.
+[설치 예제](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/examples/automatic/ai-development.json)에 맞춰 누적 요청 160회, 전체 보완 6회, 단계별 보완 3회를 상한으로 둡니다. 누적 상한이 커져 최대 비용이 늘 수 있습니다. 실제 모델 사용량은 실행 요약과 서명된 누계를 확인합니다.
+
+Agentopia에서는 입력·출력과 턴 한도로 개발이 중단된 이력([#537](https://github.com/han41858/agentopia/pull/537), [#585](https://github.com/han41858/agentopia/pull/585), [#654](https://github.com/han41858/agentopia/pull/654))을 반영해 개발 24턴, 리뷰 15턴, 요청당 입력 900,000바이트·출력 32,000토큰, 무응답 120초·요청 900초를 유지합니다. 편집 25건, 기준 갱신 2회, 시도 10회, Job 처리 65분도 유지합니다.
 
 ### 순차 서브 이슈 실행
 
@@ -166,6 +168,8 @@ GitHub Native 상위에 `ai:sequential`을 붙이고 개발 승인 전에 검증
 - 이전 상태는 새 승인으로 전환하지 않습니다. [전환과 복귀](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/docs/v3-transition.md) 전 신규 승인을 멈추고 실행·대기열·미게시 후보·열린 PR·미확정 쓰기와 사용량을 확인합니다. 미결 건을 정리한 뒤 관련 설정과 세 호출부를 함께 교체하거나 복원합니다. 상태 댓글을 지우거나 라벨을 반복 부여하지 않습니다.
 
 ### 상태 기록 공통 필드
+
+[journal.mjs](../.github/scripts/ai-development/journal.mjs)는 [상태 기록 회귀 테스트](../server/state-record.test.ts)에서 자체 엔진 시절의 댓글 형식을 재현할 때만 사용합니다. 현재 운영 기록은 공통 엔진이 작성합니다.
 
 [서명 상태](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/docs/v3-checkpoint.md)는 v3 내부 기록과 외부 표시용 `common.version: 1`을 구분합니다. Agentopia는 [상태 기록의 구분](github.md#상태-기록의-구분)에 따라 이전 v2와 v3의 공통 필드를 읽습니다. 표시용 댓글이나 배지는 머지·재개 증빙으로 사용하지 않습니다. [상태 판정](../server/model.ts)의 `limitReasons`에 있는 `reasonCode`만 한도 경고로 표시합니다. 예를 들어 `input_limit`은 모델 요청 크기 상한, `budget_exhausted`는 자동 처리 한도 소진입니다.
 
