@@ -2136,6 +2136,8 @@ for (const width of [1280, 411, 390, 320]) {
             };
           });
 
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await afterKingdomLayout(page);
         const before = await measure();
         await page.evaluate(() => {
           window.scrollTo(0, document.documentElement.scrollHeight);
