@@ -1,4 +1,4 @@
-import { indexPulls, pullIssue } from './pull-index.ts';
+import { hasRunningPartyCI, indexPulls, pullIssue } from './pull-index.ts';
 export { linkedPullIssues, pullIssue } from './pull-index.ts';
 import type {
   BranchInventory,
@@ -9,8 +9,18 @@ import type { BranchWorkflows } from './palace-health.ts';
 import { summarizeActivity } from './activity.ts';
 import type { ActivityProfile, PullActivity } from './activity.ts';
 import {
+  blocksPartyActivity,
+  latestWorkflowAttempts,
+  Party,
+  recordPullParticipants,
+  runningAttempt,
+} from './party.ts';
+import type { PartyMember } from './party.ts';
+import {
   automationCommit,
+  checkpointPartyRole,
   commonStages,
+  recordCheckpointParty,
   selectIssueAutomation,
   stateMatchesRun,
 } from './state-record.ts';
@@ -160,6 +170,14 @@ export type Quest = {
   stateReason?: Issue['state_reason'];
   released?: boolean;
   victory?: boolean;
+  partyRoles?: PartyMember[];
+  // Internal projection; stripped before publishing the report.
+  partyWork?: {
+    number: number;
+    head: string;
+    members: PartyMember[];
+    blockCI: boolean;
+  };
   adventurers?: Adventurer[];
   issueLeader?: 'active' | 'resting';
   issueAutomationRun?: Source & { label: string };
@@ -203,6 +221,7 @@ export type PullQuest = Source & {
   cancelled?: boolean;
   finishedAt?: string;
   issues?: number[];
+  partyRoles?: PartyMember[];
   adventurers?: Adventurer[];
   quality?: Stage;
   recoveryBadge?: RecoveryBadge;
@@ -496,6 +515,11 @@ export function makeQuests(
   );
   const byIssue = selectIssueAutomation(region, runs, comments);
   const completions = runs.filter(completionWorkflow);
+  const latestAttempts = latestWorkflowAttempts(runs);
+  const currentAttemptRunning = (run?: Run) =>
+    run !== undefined &&
+    latestAttempts.get(run.id)?.run_attempt === run.run_attempt &&
+    runningAttempt(run);
 
   const pullsByIssue = new Map<number, Pull[]>();
   for (const pull of pulls) {
@@ -663,36 +687,36 @@ export function makeQuests(
         : undefined;
     let reason = outdated ? undefined : (fallbackReason ?? state?.reason);
     const outcome = run && runStage(run);
-    const latestCompletion = completions
-      .filter((candidate) => {
-        if (
-          (run && candidate.id < run.id) ||
-          (state && candidate.id < state.runId) ||
-          (checkpointPull?.state === 'open' && !recordedPull)
-        )
-          return false;
-        const target = completionIssue(candidate);
-        if (target !== undefined && target !== issue.number) return false;
-        if (candidate.pull_requests.length)
-          return (
-            recordedPull &&
-            candidate.head_sha === recordedPull.head.sha &&
-            candidate.pull_requests.some(
-              ({ number }) => number === recordedPull.number,
-            )
-          );
-        return target === issue.number;
-      })
-      .reduce<Run | undefined>(
-        (latest, candidate) =>
-          !latest ||
-          candidate.id > latest.id ||
-          (candidate.id === latest.id &&
-            candidate.run_attempt > latest.run_attempt)
-            ? candidate
-            : latest,
-        undefined,
-      );
+    const findCompletion = (targetPull?: Pull) =>
+      completions
+        .filter((candidate) => {
+          if (
+            (run && candidate.id < run.id) ||
+            (state && candidate.id < state.runId) ||
+            (checkpointPull?.state === 'open' && !recordedPull)
+          )
+            return false;
+          const target = completionIssue(candidate);
+          if (target !== undefined && target !== issue.number) return false;
+          if (candidate.pull_requests.length)
+            return (
+              targetPull &&
+              candidate.head_sha === targetPull.head.sha &&
+              referencesPull(candidate, targetPull)
+            );
+          return target === issue.number;
+        })
+        .reduce<Run | undefined>(
+          (latest, candidate) =>
+            !latest ||
+            candidate.id > latest.id ||
+            (candidate.id === latest.id &&
+              candidate.run_attempt > latest.run_attempt)
+              ? candidate
+              : latest,
+          undefined,
+        );
+    const latestCompletion = findCompletion(recordedPull);
     if (
       run &&
       (outcome === 'failed' || outcome === 'attention') &&
@@ -1164,6 +1188,131 @@ export function makeQuests(
           ? 'active'
           : 'resting';
 
+    const issueRecoveryBadge = completing
+      ? undefined
+      : stopBadge
+        ? stopOnPull
+          ? undefined
+          : stopBadge
+        : ((transition?.onPull ? undefined : transition?.badge) ?? queuedBadge);
+
+    // Roles are additive report data and do not drive existing badges.
+    const party = new Party();
+    const pullParty = new Party();
+    const exactCheckpointPull =
+      checkpointPull?.head.sha === state?.head ? checkpointPull : undefined;
+    const checkpointRun = state && latestAttempts.get(state.runId);
+    // Follow-ups can lack an issue number; only an exact checkpoint can
+    // identify the phase of such a run, not a checkpoint from a prior attempt.
+    const partyRun =
+      run ??
+      (checkpointRun?.event === 'workflow_run' ? checkpointRun : undefined);
+    const phaseState =
+      state && partyRun && stateMatchesRun(state, partyRun) ? state : undefined;
+    const namedPulls = partyRun?.pull_requests.length
+      ? issuePulls.filter(
+          (item) =>
+            referencesPull(partyRun, item) &&
+            partyRun.head_sha === item.head.sha,
+        )
+      : [];
+    const namedWork = namedPulls.length === 1 ? namedPulls[0] : undefined;
+    const priorWork =
+      pendingRetry &&
+      issuePulls.find(
+        (item) =>
+          item.number === pendingRetry.pullNumber &&
+          item.head.sha === pendingRetry.head,
+      );
+    const partyPull = partyRun?.pull_requests.length
+      ? namedWork
+      : (exactCheckpointPull ?? priorWork);
+    const partyCompletion = partyPull?.merged_at
+      ? findCompletion(partyPull)
+      : latestCompletion;
+
+    if (
+      automationRuns.length ||
+      (partyCompletion && automationRunParticipated(partyCompletion))
+    )
+      party.record('leader', 'github');
+    for (const item of issuePulls) {
+      if (index.get(item.number)!.ciHistory.length)
+        party.record('validator', 'github');
+      recordPullParticipants(party, item, pullLinks.get(item.number));
+    }
+    for (const { state: previous } of checkpoints) {
+      recordCheckpointParty(party, previous);
+      if (partyPull && previous.pullNumber === partyPull.number)
+        recordCheckpointParty(pullParty, previous);
+    }
+    if (branch && developer && actionsParticipated)
+      party.record('developer', developer);
+
+    const stalePartyState =
+      state?.pullNumber !== undefined
+        ? !exactCheckpointPull ||
+          Boolean(partyPull && partyPull !== exactCheckpointPull)
+        : Boolean(
+            pull?.state === 'open' &&
+            state?.head &&
+            state.head !== pull.head.sha,
+          );
+    const status = state?.status ?? '';
+    const waiting =
+      (partyRun && runStage(partyRun) === 'queued') ||
+      (!stalePartyState &&
+        [
+          'queued',
+          'waiting_dependency',
+          'waiting_merge',
+          'awaiting_preview',
+        ].includes(status));
+    const held = ['stopped', 'needs_human', 'failed'].includes(status);
+    const closing = !stalePartyState && currentAttemptRunning(partyCompletion);
+    const available =
+      actionsAvailable &&
+      issue.state === 'open' &&
+      !reopened &&
+      !manuallyStopped &&
+      !waiting;
+    const allowed =
+      available &&
+      !blocksPartyActivity(pullBadge) &&
+      (!blocksPartyActivity(issueRecoveryBadge) ||
+        (closing && victory && issueRecoveryBadge?.kind === 'waiting'));
+    const role = phaseState && checkpointPartyRole(phaseState);
+    if (allowed && !held && !stalePartyState) {
+      if (closing) {
+        party.record('leader', 'github').active = true;
+        if (partyPull?.state === 'open')
+          pullParty.record('leader', 'github').active = true;
+      } else if (
+        currentAttemptRunning(partyRun) &&
+        (!partyRun?.pull_requests.length || namedWork) &&
+        (!partyPull || partyPull.state === 'open') &&
+        !['ready', 'waiting_ci', 'ci_failed', 'merged', 'completed'].includes(
+          status,
+        )
+      ) {
+        if (!role || role === 'leader') party.record('leader', 'github');
+        party.activate(role ?? 'leader');
+        // Unknown phase uses the issue's leader fallback, not a PR role.
+        if (role && partyPull) {
+          if (phaseState) recordCheckpointParty(pullParty, phaseState);
+          pullParty.activate(role);
+        }
+      }
+    }
+    if (
+      allowed &&
+      (!held || currentCIReplacesStop) &&
+      pull?.state === 'open' &&
+      !pull.merged_at &&
+      hasRunningPartyCI(ciHistory, pull.head.sha, latestAttempts)
+    )
+      party.record('validator', 'github').active = true;
+
     const quest: Quest = {
       number: issue.number,
       title: issue.title,
@@ -1191,14 +1340,14 @@ export function makeQuests(
           ? (recordedPull ?? retryPull)?.number
           : undefined,
       recoveryBadge,
-      issueRecoveryBadge: completing
-        ? undefined
-        : stopBadge
-          ? stopOnPull
-            ? undefined
-            : stopBadge
-          : ((transition?.onPull ? undefined : transition?.badge) ??
-            queuedBadge),
+      issueRecoveryBadge,
+      partyRoles: party.members,
+      partyWork: partyPull && {
+        number: partyPull.number,
+        head: partyPull.head.sha,
+        members: pullParty.members,
+        blockCI: !allowed || Boolean(held && !currentCIReplacesStop),
+      },
       pullRecovery:
         pull && pullBadge
           ? { number: pull.number, badge: pullBadge }

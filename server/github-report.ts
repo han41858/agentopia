@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { branchListCachePath, refreshCache } from './refresh-cache.ts';
 import { indexPulls } from './pull-index.ts';
+import { incompletePartyLookup, restingParty } from './party.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
 import { backlogBranches, preferredPalaceBranches } from './branch-roads.ts';
 import type { BranchInventory, PlazaBacklog } from './branch-roads.ts';
@@ -565,11 +566,8 @@ export async function getReport(
     if (quest.pulls.some(({ number }) => unverifiedPulls.has(number)))
       unverifiedIssues.add(quest.number);
   }
-  if (
-    ['Actions', 'PR', '열린 PR', 'AI 상태 기록', 'PR 이슈 연결 및 리뷰'].some(
-      (warning) => warnings.has(warning),
-    )
-  ) {
+  const partyLookupFailed = incompletePartyLookup(warnings);
+  if (partyLookupFailed) {
     for (const issue of issues.values()) {
       if (
         automation.has(issue.number) ||
@@ -593,8 +591,12 @@ export async function getReport(
       ? { issues: [...unverifiedIssues], pulls: [...unverifiedPulls] }
       : undefined;
   return {
-    quests: quests.map((quest) => ({
+    quests: quests.map(({ partyWork: _, ...quest }) => ({
       ...quest,
+      partyRoles:
+        partyLookupFailed || unverifiedIssues.has(quest.number)
+          ? restingParty(quest.partyRoles)
+          : quest.partyRoles,
       reopened:
         quest.state === 'open' && reopened.has(quest.number)
           ? true
@@ -607,7 +609,11 @@ export async function getReport(
             : 1,
       },
     })),
-    forges,
+    forges: forges.map((forge) =>
+      partyLookupFailed || unverifiedPulls.has(forge.number)
+        ? { ...forge, partyRoles: restingParty(forge.partyRoles) }
+        : forge,
+    ),
     branchPulls: pulls.flatMap((pull) =>
       (pull.state === 'open' || pull.merged_at) &&
       pull.base?.ref &&

@@ -1,5 +1,6 @@
 import { branchIssueNumber } from './branch-roads.ts';
 import { runStage } from './forge.ts';
+import { runningAttempt } from './party.ts';
 import type { Region, Pull, PullLinks, Run, Stage } from './model.ts';
 
 export function pullIssue(pull: Pull, region: Region) {
@@ -76,6 +77,21 @@ function currentCheck(history: Run[], head: string): Run | undefined {
     }
   }
   return result;
+}
+
+export function hasRunningPartyCI(
+  history: Run[],
+  head: string,
+  latestAttempts: ReadonlyMap<number, Run>,
+) {
+  return runningAttempt(
+    currentCheck(
+      history.filter(
+        (run) => latestAttempts.get(run.id)?.run_attempt === run.run_attempt,
+      ),
+      head,
+    ),
+  );
 }
 
 export function indexPulls(

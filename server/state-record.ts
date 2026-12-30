@@ -1,5 +1,6 @@
 import { runIssue } from './model.ts';
 import type { Agent, Comment, Region, Run, Stage } from './model.ts';
+import type { Party, PartyRole } from './party.ts';
 
 export type AutomationState = {
   issue: number;
@@ -8,6 +9,7 @@ export type AutomationState = {
   status: string;
   developer?: Agent;
   reviewer?: Agent;
+  model?: string;
   pullNumber?: number;
   phase?: string;
   reviewInProgress?: string;
@@ -122,9 +124,68 @@ function readCommonState(common: unknown): AutomationState | undefined {
     phase: state.phase,
     developer: state.developer,
     reviewer: state.reviewer,
+    model: state.model,
     reasonCode: state.reasonCode,
     reason: state.reason,
   };
+}
+
+// A waiting checkpoint can name its next phase without running it.
+export function checkpointPartyRole(
+  state: AutomationState,
+): PartyRole | undefined {
+  const { status, phase } = state;
+  switch (status) {
+    case 'reviewing':
+      return (!phase || phase === 'review') && state.reviewInProgress
+        ? 'reviewer'
+        : undefined;
+    case 'merging':
+      return !phase || phase === 'merge' ? 'leader' : undefined;
+    case 'recovering_base':
+      return phase === 'base_refresh' ? 'leader' : undefined;
+    case 'repairing_ci':
+      return !phase || phase === 'ci_repair' ? 'developer' : undefined;
+    case 'developing':
+    case 'revising':
+    case 'recovering':
+      switch (phase) {
+        case 'preflight':
+        case 'publication':
+        case 'base_refresh':
+          return 'leader';
+        case 'validation':
+          return 'validator';
+        case 'development':
+        case 'revision':
+        case 'ci_repair':
+          return 'developer';
+      }
+  }
+}
+
+export function recordCheckpointParty(party: Party, state: AutomationState) {
+  const role = checkpointPartyRole(state);
+  if (state.status !== 'queued') party.record('leader', 'github');
+  if (role === 'validator') party.record('validator', 'github');
+  if (role === 'developer')
+    party.record('developer', state.developer, state.model);
+  else if (
+    state.developer &&
+    [
+      'developing',
+      'revising',
+      'reviewing',
+      'ready',
+      'merging',
+      'merged',
+      'completed',
+    ].includes(state.status) &&
+    (!state.phase || !['preflight', 'publication'].includes(state.phase))
+  )
+    party.record('developer', state.developer);
+  if (role === 'reviewer')
+    party.record('reviewer', state.reviewer, state.model);
 }
 
 export type StateReading =
