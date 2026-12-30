@@ -3,6 +3,7 @@ import type {
   CoreUsage,
   GitHubDebugSnapshot,
   RefreshConsumption,
+  RequestCost,
 } from '../server/github-debug.ts';
 
 const formatNumber = (value?: number) => value?.toLocaleString('ko-KR') ?? '—';
@@ -12,12 +13,15 @@ const resetTime = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
 });
 
-type UsageListener = (token: string, snapshot?: GitHubDebugSnapshot) => void;
+export type GitHubUsageReading = GitHubDebugSnapshot & {
+  averageCost?: RequestCost;
+};
+type UsageListener = (token: string, snapshot?: GitHubUsageReading) => void;
 const usageListeners = new Set<UsageListener>();
 
 export function publishGitHubUsage(
   token: string,
-  snapshot?: GitHubDebugSnapshot,
+  snapshot?: GitHubUsageReading,
 ) {
   for (const listener of usageListeners) listener(token, snapshot);
 }

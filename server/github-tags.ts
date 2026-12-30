@@ -1,4 +1,9 @@
-import { client, githubGraphqlResult, GitHubError } from './github-client.ts';
+import {
+  client,
+  githubGraphqlResult,
+  graphqlCostField,
+  GitHubError,
+} from './github-client.ts';
 import type { Region } from './model.ts';
 
 type TagRecord = { name: string; sha?: string; committedAt?: string };
@@ -35,6 +40,7 @@ export async function readAuthenticatedHistory(region: Region, token: string) {
     } | null;
   }>(
     `query($owner: String!, $name: String!) {
+      ${graphqlCostField}
       repository(owner: $owner, name: $name) {
         refs(refPrefix: "refs/tags/", first: 30, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
           nodes { name target { ... on Commit { oid committedDate } ... on Tag { target { ... on Commit { oid committedDate } } } } }

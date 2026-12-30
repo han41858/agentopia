@@ -1,6 +1,8 @@
 import type { Heritage } from '../server/heritage.ts';
 import type { Report } from '../server/model.ts';
 import { publishGitHubUsage } from './github-usage.tsx';
+import { gitHubCostHistory } from './github-cost.ts';
+import type { GitHubCostHistory } from './github-cost.ts';
 import type {
   GitHubDebugSnapshot,
   RefreshConsumption,
@@ -21,11 +23,12 @@ export async function request<T>(
   params: URLSearchParams,
   token: string,
   signal: AbortSignal,
-  onUsage?: (usage?: RefreshConsumption) => void,
+  onReading?: (snapshot?: GitHubDebugSnapshot) => void,
   ticket?: string,
   repeat?: boolean,
   reportRevision?: string,
 ): Promise<T> {
+  const history = gitHubCostHistory(token);
   const response = await fetch(`/api/github?${params}`, {
     signal,
     method: ticket ? 'POST' : 'GET',
@@ -53,8 +56,12 @@ export async function request<T>(
     }
   }
   if (!signal.aborted) {
-    publishGitHubUsage(token, snapshot);
-    onUsage?.(snapshot?.refresh);
+    if (onReading) {
+      publishGitHubUsage(token, snapshot);
+      onReading(snapshot);
+    } else {
+      publishMeasuredUsage(history, params, token, repeat, snapshot);
+    }
   }
   const body = await response.json();
   if (!response.ok)
@@ -65,6 +72,28 @@ export async function request<T>(
       Number.isFinite(body.retryAt) ? body.retryAt : undefined,
     );
   return body as T;
+}
+
+function publishMeasuredUsage(
+  history: GitHubCostHistory,
+  params: URLSearchParams,
+  token: string,
+  repeat: boolean | undefined,
+  snapshot?: GitHubDebugSnapshot,
+) {
+  if (snapshot?.target && snapshot.cost) {
+    publishGitHubUsage(token, {
+      ...snapshot,
+      averageCost: history.record(
+        params,
+        snapshot.target,
+        repeat,
+        snapshot.cost,
+      ),
+    });
+  } else {
+    publishGitHubUsage(token, snapshot);
+  }
 }
 
 export type VersionedReport = { report: Report; revision: string };
@@ -89,16 +118,52 @@ export async function requestRefreshReport(
   repeat: boolean,
   previous?: VersionedReport,
 ) {
-  const load = (revision: string) =>
-    request<RefreshReportResponse>(
-      params,
-      token,
-      signal,
-      onUsage,
-      ticket,
-      repeat,
-      revision,
-    );
+  let usage: RefreshConsumption | undefined;
+  let attempted = false;
+  let snapshot: GitHubDebugSnapshot | undefined;
+  const history = gitHubCostHistory(token);
+  async function load(revision: string) {
+    let current: RefreshConsumption | undefined;
+    try {
+      return await request<RefreshReportResponse>(
+        params,
+        token,
+        signal,
+        (measured) => {
+          snapshot = measured;
+          current = measured?.refresh;
+        },
+        ticket,
+        repeat,
+        revision,
+      );
+    } finally {
+      // The recovery request is part of the same refresh round.
+      if (attempted) {
+        const limit = usage?.limit ?? current?.limit;
+        usage = {
+          consumed:
+            usage?.consumed !== undefined &&
+            current?.consumed !== undefined &&
+            (usage.limit === undefined ||
+              current.limit === undefined ||
+              usage.limit === current.limit)
+              ? usage.consumed + current.consumed
+              : undefined,
+          limit,
+          graphqlPoints:
+            usage?.graphqlPoints !== undefined &&
+            current?.graphqlPoints !== undefined
+              ? usage.graphqlPoints + current.graphqlPoints
+              : undefined,
+        };
+      } else {
+        usage = current;
+      }
+      attempted = true;
+      onUsage(usage);
+    }
+  }
   let cached = previous;
   let body = await load(cached?.revision ?? 'none');
   if (
@@ -107,6 +172,16 @@ export async function requestRefreshReport(
   ) {
     cached = undefined;
     body = await load('none');
+  }
+  if (!signal.aborted && snapshot && usage) {
+    publishMeasuredUsage(history, params, token, repeat, {
+      ...snapshot,
+      refresh: usage,
+      cost: {
+        coreRequests: usage.consumed,
+        graphqlPoints: usage.graphqlPoints,
+      },
+    });
   }
   const {
     reportRevision: revision,

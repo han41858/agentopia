@@ -1,4 +1,5 @@
 import {
+  beginRefreshRequest,
   githubDebugEnabled,
   recordCoreUsage,
   recordRefreshEtagRequest,
@@ -152,8 +153,10 @@ export async function githubGet(
       undefined,
       Number(requestUrl.searchParams.get('page')) > 1,
     );
+    const core = !requestUrl.pathname.startsWith('/search/');
     const send = async () => {
       if (conditional) recordRefreshEtagRequest();
+      if (core) beginRefreshRequest('core');
       const response = await fetch(url, {
         headers,
         redirect: branchProbe ? 'manual' : 'error',
@@ -161,11 +164,13 @@ export async function githubGet(
       }).catch((error) => {
         if (previous && conditional)
           recordRefreshRestOutcome('revalidationFailed');
-        recordRefreshResponse(undefined, Boolean(token));
+        if (core) recordRefreshResponse(undefined, Boolean(token), conditional);
         throw error;
       });
-      recordRefreshResponse(response, Boolean(token));
-      recordCoreUsage(scope, response.headers);
+      if (core) {
+        recordRefreshResponse(response, Boolean(token), conditional);
+        recordCoreUsage(scope, response.headers);
+      }
       observeGitHub(repo, endpoint, 'response', response);
       return response;
     };

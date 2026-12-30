@@ -2277,6 +2277,52 @@ for (const mode of ['world', 'simple'] as const) {
   });
 }
 
+test('리포트 복구 요청의 API 소비량은 같은 갱신 회차에 합산한다', async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await seedSettings(page, [alpha], 'simple');
+  const revisions: (string | undefined)[] = [];
+  const version = 'a'.repeat(64);
+  await page.route('**/api/github?**', (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (params.get('measure') !== 'refresh') return route.fallback();
+    revisions.push(request.headers()['x-agentopia-report-revision']);
+    expect(request.headers()['x-agentopia-refresh-cycle']).toBeUndefined();
+    const consumed = revisions.length === 1 ? 2 : 3;
+    return route.fulfill({
+      headers: {
+        'X-Agentopia-GitHub-Usage': JSON.stringify({
+          core: { used: 25, limit: 100 },
+          target: 'report',
+          cost: { coreRequests: consumed },
+          refresh: { consumed, limit: 100 },
+        }),
+      },
+      json:
+        revisions.length === 1
+          ? { reportUnchanged: true, reportRevision: version }
+          : { ...alphaReport, reportRevision: version },
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /^이슈 #1 · / })).toBeVisible();
+  await settled(page);
+  expect(revisions).toEqual(['none', 'none']);
+  await expect(
+    page.getByRole('button', { name: /^GitHub API 사용량/ }),
+  ).toHaveAccessibleName('GitHub API 사용량 +5.0% · 25.0%');
+
+  await page.getByRole('button', { name: '새로 고침' }).click();
+  await settled(page);
+  expect(revisions).toEqual(['none', 'none', version]);
+  await expect(
+    page.getByRole('button', { name: /^GitHub API 사용량/ }),
+  ).toHaveAccessibleName('GitHub API 사용량 +3.0% · 25.0%');
+});
+
 for (const width of [390, 1280]) {
   test(`${width}px: 갱신 실패를 확인 중으로 표시하고 다음 성공에서 복구한다`, async ({
     page,

@@ -1,7 +1,7 @@
 import { onePerPageCount, verifiedCount } from './heritage.ts';
 import type { Heritage, HeritageMetric } from './heritage.ts';
 import type { Region } from './model.ts';
-import { client, githubGraphql } from './github-client.ts';
+import { client, githubGraphql, graphqlCostField } from './github-client.ts';
 
 export const heritageTtl = 30 * 60_000;
 
@@ -59,6 +59,7 @@ export async function repositoryHeritage(
       };
     }>(
       `query($owner: String!, $name: String!) {
+        ${graphqlCostField}
         repository(owner: $owner, name: $name) {
           mergedPulls: pullRequests(states: MERGED) { totalCount }
           pulls: pullRequests(first: 50) {

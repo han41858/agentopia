@@ -10,6 +10,7 @@ import {
   requestRefreshReport,
 } from './request.ts';
 import type { VersionedReport } from './request.ts';
+import { gitHubCostHistory } from './github-cost.ts';
 import {
   activeStages,
   failedReportSnapshot,
@@ -80,6 +81,7 @@ export function useRegionRefresh({
   // removed repositories and leave retained requests and caches alive.
   useLayoutEffect(() => {
     const controller = new AbortController();
+    gitHubCostHistory(token);
     if (refreshJobs.current.token !== token)
       refreshJobs.current = {
         token,
@@ -202,12 +204,17 @@ export function useRegionRefresh({
           usages.every((usage) => usage?.consumed !== undefined)
             ? usages.reduce((sum, usage) => sum + (usage?.consumed ?? 0), 0)
             : undefined;
+        const graphqlPoints = usages.every(
+          (usage) => usage?.graphqlPoints !== undefined,
+        )
+          ? usages.reduce((sum, usage) => sum + (usage?.graphqlPoints ?? 0), 0)
+          : undefined;
         setRefreshUsage((previous) => {
           const last = previous?.token === token ? previous.usage : undefined;
           if (consumed === undefined)
             return {
               token,
-              usage: last ?? {},
+              usage: { ...last, graphqlPoints },
               stale: last?.consumed !== undefined,
             };
           return {
@@ -216,6 +223,7 @@ export function useRegionRefresh({
               consumed,
               limit:
                 limits.size === 1 ? limits.values().next().value : last?.limit,
+              graphqlPoints,
             },
             stale: false,
           };

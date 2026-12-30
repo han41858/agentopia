@@ -1,6 +1,11 @@
 import { repositorySlug } from './model.ts';
 import type { Region, Repository, RepositoryPage } from './model.ts';
-import { GitHubError, client, githubGraphql } from './github-client.ts';
+import {
+  GitHubError,
+  client,
+  githubGraphql,
+  graphqlCostField,
+} from './github-client.ts';
 
 export type ListedRepository = {
   slug: string;
@@ -44,6 +49,7 @@ export async function listRepositories(
       } | null;
     }>(
       `query($owner: String!, $cursor: String) {
+        ${graphqlCostField}
         repositoryOwner(login: $owner) {
           repositories(first: 50, after: $cursor, isArchived: false, orderBy: {field: UPDATED_AT, direction: DESC}) {
             nodes { nameWithOwner isPrivate visibility }
