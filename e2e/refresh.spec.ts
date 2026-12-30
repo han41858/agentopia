@@ -2520,10 +2520,12 @@ test('제한 상태에서 시작하지 않은 왕국을 연기하고 다음 회�
   await mockGitHub(page);
   await seedSettings(page, [alpha, empty, added], 'world');
   const reports: string[] = [];
+  const limitedQueries: URLSearchParams[] = [];
   await page.route('**/api/github?**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     if (params.get('measure') !== 'refresh') return route.fallback();
     reports.push(params.get('repo')!);
+    if (params.has('limited')) limitedQueries.push(params);
     return route.fulfill({
       headers: {
         'X-Agentopia-GitHub-Usage': JSON.stringify({
@@ -2552,6 +2554,9 @@ test('제한 상태에서 시작하지 않은 왕국을 연기하고 다음 회�
   await expect.poll(() => reports.length).toBe(3);
   await settled(page);
   expect(new Set(reports)).toEqual(new Set([alpha, empty, added]));
+  expect(limitedQueries).toHaveLength(1);
+  expect(limitedQueries[0].has('branches')).toBe(false);
+  expect(limitedQueries[0].get('history')).toBe('cached');
 });
 
 test('Retry-After를 기다리며 양수 잔여량과 수동 갱신 제한을 유지한다', async ({

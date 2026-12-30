@@ -13,11 +13,13 @@ export function newRefreshRound(
   saving: boolean,
   force: boolean,
   branchRetry: string | null,
+  deferOptional = false,
 ) {
   return {
     repo,
     force,
     branchRetry,
+    deferOptional,
     periods: refreshPeriods(saving),
     commentsChanged: false,
     branchesChanged: false,

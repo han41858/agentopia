@@ -187,20 +187,24 @@ async function loadReportRoute(
   knownReportRevision?: string,
 ): Promise<RouteResponse> {
   const force = url.searchParams.get('refresh') === '1';
-  const branches = url.searchParams.get('branches') === '1';
+  const measuredRefresh = url.searchParams.get('measure') === 'refresh';
+  const deferOptional =
+    measuredRefresh && !force && url.searchParams.get('limited') === '1';
+  const branches = !deferOptional && url.searchParams.get('branches') === '1';
   const includeHistory =
-    !authorization || force || url.searchParams.get('history') !== 'cached';
+    !deferOptional &&
+    (!authorization || force || url.searchParams.get('history') !== 'cached');
   const kind = branches ? 'report-with-branches' : 'report';
   recordUsageTarget(includeHistory ? kind : `${kind}-cached`);
-  const round =
-    url.searchParams.get('measure') === 'refresh'
-      ? newRefreshRound(
-          region.slug,
-          !authorization || url.searchParams.get('economy') === '1',
-          force,
-          branches ? url.searchParams.get('branchRetry') : null,
-        )
-      : undefined;
+  const round = measuredRefresh
+    ? newRefreshRound(
+        region.slug,
+        !authorization || url.searchParams.get('economy') === '1',
+        force,
+        branches ? url.searchParams.get('branchRetry') : null,
+        deferOptional,
+      )
+    : undefined;
   const loadBranches = () =>
     readBranchReport(
       region,
@@ -225,7 +229,9 @@ async function loadReportRoute(
       if (force && branches) return parallel();
       const report = await load();
       const branch =
-        branches || round.branchesChanged ? await loadBranches() : undefined;
+        branches || (!deferOptional && round.branchesChanged)
+          ? await loadBranches()
+          : undefined;
       return [report, branch] as const;
     });
   };
@@ -271,8 +277,8 @@ async function loadReportRoute(
             JSON.stringify([
               region.slug,
               credentialScope(authorization),
-              url.searchParams.get('branches') === '1',
-              !force && url.searchParams.get('history') === 'cached',
+              branches,
+              includeHistory,
               displayData,
             ]),
           )

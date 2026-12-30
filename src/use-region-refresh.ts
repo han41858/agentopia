@@ -500,23 +500,26 @@ export function useRegionRefresh({
             state.interval >= refreshPeriods(true).actions));
       const periods = refreshPeriods(economy);
       const startedAt = Date.now();
-      const optionalSpacing = mode === 'limited' ? 2 : 1;
+      const limited = mode === 'limited';
       const retryBranches =
-        !force && mode !== 'limited' ? previous?.branchRetry : undefined;
+        !force && !limited ? previous?.branchRetry : undefined;
       const checkBranches =
-        force ||
-        Boolean(retryBranches) ||
-        startedAt - (previous?.branchCheckedAt ?? -Infinity) >=
-          periods.branches * optionalSpacing ||
-        startedAt - (previous?.backlogCheckedAt ?? -Infinity) >=
-          periods.backlog * optionalSpacing;
+        !limited &&
+        (force ||
+          Boolean(retryBranches) ||
+          startedAt - (previous?.branchCheckedAt ?? -Infinity) >=
+            periods.branches ||
+          startedAt - (previous?.backlogCheckedAt ?? -Infinity) >=
+            periods.backlog);
       const cachedHistory =
-        token &&
-        !force &&
-        startedAt - (previous?.historyCheckedAt ?? -Infinity) <
-          periods.history * optionalSpacing
+        limited ||
+        (Boolean(token) &&
+          !force &&
+          startedAt - (previous?.historyCheckedAt ?? -Infinity) <
+            periods.history)
           ? previous?.report
           : undefined;
+      const deferHistory = limited || Boolean(cachedHistory);
       let usage: RefreshConsumption | undefined;
       let timeout: number | undefined;
       let timedOut = false;
@@ -534,6 +537,7 @@ export function useRegionRefresh({
         const params = new URLSearchParams({ repo: slug, measure: 'refresh' });
         if (force) params.set('refresh', '1');
         if (economy && token) params.set('economy', '1');
+        if (limited) params.set('limited', '1');
         if (checkBranches) params.set('branches', '1');
         if (retryBranches) params.set('branchRetry', retryBranches);
         // An observed change can also trigger an unscheduled branch read.
@@ -543,9 +547,9 @@ export function useRegionRefresh({
             'backlog',
             [...counted.revisions, counted.commits].join(','),
           );
-        if (cachedHistory) params.set('history', 'cached');
+        if (deferHistory) params.set('history', 'cached');
         const ticket = token ? (previous?.ticket ?? '') : undefined;
-        const shape = `${checkBranches}:${Boolean(cachedHistory)}`;
+        const shape = `${checkBranches}:${deferHistory}`;
         const {
           report: fetched,
           revision,
@@ -601,11 +605,12 @@ export function useRegionRefresh({
         const historyFailed = report.warnings.some((label) =>
           ['릴리스', '태그', '태그 커밋 시각', '릴리스 커밋'].includes(label),
         );
-        const historyCheckedAt = skippedHistory
-          ? previous?.historyCheckedAt
-          : historyFailed
-            ? undefined
-            : startedAt;
+        const historyCheckedAt =
+          limited || skippedHistory
+            ? previous?.historyCheckedAt
+            : historyFailed
+              ? undefined
+              : startedAt;
         const branchRetry =
           refreshFailure === 'list' || refreshFailure === 'backlog'
             ? refreshFailure
@@ -635,7 +640,7 @@ export function useRegionRefresh({
             readBranches && !branchRetry
               ? startedAt
               : previous?.backlogCheckedAt,
-          branchRetry,
+          branchRetry: limited ? previous?.branchRetry : branchRetry,
           historyCheckedAt,
           // Rounds that skip the branches or fail to compare keep the last
           // count; the server only reuses it for the same two heads.
