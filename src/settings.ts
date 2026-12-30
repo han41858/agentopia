@@ -58,6 +58,16 @@ export function readWorldAuthorization(
   }
 }
 
+export function readRefreshScope(token: string, ensureRevision = false) {
+  let auth = readWorldAuthorization();
+  if (auth?.token !== token) return;
+  if (!token) return 'anonymous';
+  if (!auth.revision && ensureRevision) auth = readWorldAuthorization(true);
+  // Only the existing random authorization revision can name a shared scope.
+  if (auth?.token === token && /^(?:\d{1,10}-){3}\d{1,10}$/.test(auth.revision))
+    return auth.revision;
+}
+
 export function storeToken(token: string) {
   let currentRevision: string | undefined;
   try {

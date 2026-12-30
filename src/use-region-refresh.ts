@@ -33,6 +33,12 @@ import type { VersionedReport } from './request.ts';
 import { gitHubCostHistory } from './github-cost.ts';
 import { publishGitHubUsage, subscribeGitHubUsage } from './github-usage.tsx';
 import {
+  createRefreshCoordination,
+  isActiveWindow,
+  refreshBudgetKeys,
+} from './refresh-coordination.ts';
+import { settingsKey } from './settings.ts';
+import {
   activeStages,
   failedReportSnapshot,
   partyStates,
@@ -70,6 +76,8 @@ export type RefreshJobs = {
   >;
 };
 const refreshTimeout = 120_000;
+const backgroundRefresh = 15 * 60_000;
+const foregroundRecheck = 15_000;
 
 export type RefreshProgress = RefreshWait & { retry: boolean };
 
@@ -107,6 +115,10 @@ export function useRegionRefresh({
   // removed repositories and leave retained requests and caches alive.
   useLayoutEffect(() => {
     const controller = new AbortController();
+    const coordination = createRefreshCoordination(token);
+    let lifecycle = new AbortController();
+    let coordinating = false;
+    let reschedule = false;
     gitHubCostHistory(token);
     if (refreshJobs.current.token !== token)
       refreshJobs.current = {
@@ -163,12 +175,13 @@ export function useRegionRefresh({
     ) {
       running++;
       setLoading(true);
+      const signal = lifecycle.signal;
       try {
         const reading = await requestRefreshQuota(
           token,
-          AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
         );
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         const now = Date.now();
         const confirmed: RefreshQuotas = {};
         for (const key of quotaResources) {
@@ -202,7 +215,7 @@ export function useRegionRefresh({
           reason: 'API 예산 확인 후 점진적 복귀',
         };
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         const now = Date.now();
         quotaRetryDelay = Math.min(300_000, quotaRetryDelay * 2);
         quotaRetryAt = Math.max(
@@ -230,9 +243,66 @@ export function useRegionRefresh({
       if (changed && !running) schedule();
     });
 
+    function mergeShared(reading?: RefreshQuotas) {
+      if (!reading) return;
+      for (const key of quotaResources)
+        quotas[key] = mergeQuota(quotas[key], reading[key]);
+    }
+
     function schedule() {
+      if (controller.signal.aborted || lifecycle.signal.aborted) return;
+      if (coordinating) {
+        reschedule = true;
+        return;
+      }
       window.clearTimeout(timer);
-      if (controller.signal.aborted || running) return;
+      const shared = slugs.size ? coordination.read() : undefined;
+      mergeShared(shared?.quotas);
+      if (nextAction(shared?.retryAt)) void coordinate();
+      else state.forceRequested = false;
+    }
+
+    async function coordinate() {
+      coordinating = true;
+      setLoading(true);
+      const cycle = lifecycle.signal;
+      let performed = false;
+      try {
+        const available = await coordination.run(
+          cycle,
+          state.waitFrom !== undefined && !state.forceRequested,
+          async (shared, foreground) => {
+            if (cycle.aborted) return;
+            // Replan inside the lock: a peer may have spent the budget.
+            mergeShared(shared?.quotas);
+            const action = nextAction(shared?.retryAt, foreground);
+            state.forceRequested = false;
+            if (!action) return;
+            performed = true;
+            await action();
+            if (cycle.aborted) return;
+            const retryAt = Math.max(state.rateLimit?.until ?? 0, quotaRetryAt);
+            return {
+              quotas,
+              retryAt: retryAt > Date.now() ? retryAt : undefined,
+            };
+          },
+        );
+        if (!available && !cycle.aborted) {
+          const now = Date.now();
+          wait(now, now + 1_000, false, '다른 화면의 갱신 완료 대기');
+          reschedule = false;
+        }
+      } finally {
+        coordinating = false;
+        if (performed || reschedule || cycle.aborted) {
+          reschedule = false;
+          schedule();
+        }
+      }
+    }
+
+    function nextAction(sharedRetryAt = 0, foreground = false) {
       if (!slugs.size) {
         state.waitFrom = undefined;
         state.interval = refreshInterval;
@@ -249,10 +319,18 @@ export function useRegionRefresh({
       let from: number;
       let until: number;
       let reason = plan.reason;
-      const retry = Boolean(plan.check || state.rateLimit || quotaRetryAt);
+      const peerRetry =
+        sharedRetryAt >
+        Math.max(now, state.rateLimit?.until ?? 0, quotaRetryAt);
+      const retry = Boolean(
+        peerRetry || plan.check || state.rateLimit || quotaRetryAt,
+      );
       const force = state.forceRequested;
-      state.forceRequested = false;
-      if (plan.check || quotaRetryAt) {
+      if (peerRetry) {
+        from = now;
+        until = sharedRetryAt;
+        reason = 'GitHub API 재시도 제한';
+      } else if (plan.check || quotaRetryAt) {
         from = quotaWaitFrom ??= now;
         const checkAt = plan.check?.at ?? from + 60_000;
         until = Math.max(checkAt, quotaRetryAt, state.rateLimit?.until ?? 0);
@@ -261,8 +339,7 @@ export function useRegionRefresh({
             plan.check?.resources.filter(
               (key) => (quotaReset(quotas[key]) ?? 0) <= now,
             ) ?? [];
-          void recheckQuota(resources);
-          return;
+          return () => recheckQuota(resources);
         }
         if (!plan.check) reason = 'API 잔여량 확인 재시도 대기';
       } else if (state.rateLimit) {
@@ -273,12 +350,14 @@ export function useRegionRefresh({
             canSpend(quotas, cost(slug), now),
           );
           if (slug)
-            void syncBatch(
-              [slug],
-              canSpend(quotas, cost(slug, true), now),
-              false,
-              plan,
-            );
+            return () =>
+              syncBatch(
+                [slug],
+                canSpend(quotas, cost(slug, true), now),
+                false,
+                plan,
+              );
+          setLoading(false);
           return;
         }
       } else {
@@ -292,8 +371,7 @@ export function useRegionRefresh({
             now,
           )
         ) {
-          void syncBatch(members, true, true, plan);
-          return;
+          return () => syncBatch(members, true, true, plan);
         }
         const hidden = document.visibilityState !== 'visible';
         const waitFrom = state.waitFrom;
@@ -301,7 +379,14 @@ export function useRegionRefresh({
           waitFrom === undefined
             ? now
             : refreshDue(waitFrom, plan.interval, hidden);
-        if (due <= now) {
+        const backgroundDue = (waitFrom ?? now) + backgroundRefresh;
+        const defer =
+          foreground &&
+          !isActiveWindow() &&
+          waitFrom !== undefined &&
+          due <= now &&
+          now < backgroundDue;
+        if (due <= now && !defer) {
           const candidates = ordered(members);
           const batch =
             plan.mode === 'limited'
@@ -309,17 +394,15 @@ export function useRegionRefresh({
                   .filter((slug) => canSpend(quotas, cost(slug), now))
                   .slice(0, 1)
               : candidates;
-          void syncBatch(batch, false, true, plan);
-          return;
+          return () => syncBatch(batch, false, true, plan);
         }
         const added = members.filter((slug) => !jobs.has(slug));
-        if (added.length && plan.mode === 'normal') {
-          void syncBatch(added, false, false, plan);
-          return;
-        }
-        from = waitFrom ?? now;
+        if (added.length && plan.mode === 'normal')
+          return () => syncBatch(added, false, false, plan);
+        from = defer ? now : (waitFrom ?? now);
+        if (defer) reason = '활성 화면 우선 갱신';
         until = Math.min(
-          due,
+          defer ? Math.min(backgroundDue, now + foregroundRecheck) : due,
           ...quotaResources.map((key) => {
             const reset = quotaReset(quotas[key]);
             return reset !== undefined &&
@@ -330,7 +413,15 @@ export function useRegionRefresh({
           }),
         );
       }
-      timer = window.setTimeout(schedule, Math.min(until - now, 2_147_483_647));
+      wait(from, until, retry, reason);
+    }
+
+    function wait(from: number, until: number, retry: boolean, reason: string) {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        schedule,
+        Math.min(Math.max(0, until - Date.now()), 2_147_483_647),
+      );
       setProgress((previous) =>
         previous?.from === from &&
         previous.until === until &&
@@ -349,6 +440,7 @@ export function useRegionRefresh({
       plan: RefreshPlan,
     ) {
       running++;
+      const cycle = lifecycle.signal;
       const probe = state.rateLimit;
       if (fullRound) previousPlan = plan;
       const scopes = batch.map((slug) => slugs.get(slug)!);
@@ -357,7 +449,8 @@ export function useRegionRefresh({
         setLoading(true);
         const results: Result[] = [];
         for (let offset = 0; offset < batch.length;) {
-          if (controller.signal.aborted || state.rateLimit !== probe) break;
+          if (cycle.aborted) return;
+          if (state.rateLimit !== probe) break;
           const current = offset ? budget([...slugs.keys()], Date.now()) : plan;
           if (
             offset &&
@@ -393,7 +486,7 @@ export function useRegionRefresh({
               sync(slug, waveForce, scope, mode, allowRecovery),
             ),
           );
-          if (controller.signal.aborted) return;
+          if (cycle.aborted) return;
           const spent: RefreshCost = { ...zeroCost };
           settled.forEach((result, index) => {
             const { scope, estimate } = wave[index];
@@ -735,12 +828,42 @@ export function useRegionRefresh({
       state.forceRequested = true;
       schedule();
     };
-    function syncVisibility() {
+    function syncPresence() {
+      coordination.setActive(
+        !lifecycle.signal.aborted && slugs.size > 0 && isActiveWindow(),
+      );
+    }
+    function syncWindow() {
       setDocumentVisible(document.visibilityState === 'visible');
+      syncPresence();
       schedule();
     }
+    function storageChanged(event: StorageEvent) {
+      if (event.key === settingsKey || event.key === null) syncPresence();
+      else if (refreshBudgetKeys.some((key) => key === event.key)) schedule();
+    }
+    function suspend() {
+      coordination.setActive(false);
+      window.clearTimeout(timer);
+      lifecycle.abort();
+      for (const scope of slugs.values()) scope.abort();
+    }
+    function resume() {
+      if (lifecycle.signal.aborted) {
+        lifecycle = new AbortController();
+        for (const slug of slugs.keys()) slugs.set(slug, new AbortController());
+      }
+      syncWindow();
+    }
     setDocumentVisible(document.visibilityState === 'visible');
-    document.addEventListener('visibilitychange', syncVisibility);
+    document.addEventListener('visibilitychange', syncWindow);
+    document.addEventListener('freeze', suspend);
+    document.addEventListener('resume', resume);
+    window.addEventListener('focus', syncWindow);
+    window.addEventListener('blur', syncWindow);
+    window.addEventListener('storage', storageChanged);
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', resume);
     updateMembership.current = (regions) => {
       const next = new Set(regions.map(({ slug }) => slug));
       for (const [slug, scope] of slugs) {
@@ -752,16 +875,23 @@ export function useRegionRefresh({
       for (const slug of next) {
         if (!slugs.has(slug)) slugs.set(slug, new AbortController());
       }
+      syncPresence();
       schedule();
     };
     return () => {
       refresh.current = null;
       updateMembership.current = null;
       unsubscribe();
-      document.removeEventListener('visibilitychange', syncVisibility);
-      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', syncWindow);
+      document.removeEventListener('freeze', suspend);
+      document.removeEventListener('resume', resume);
+      window.removeEventListener('focus', syncWindow);
+      window.removeEventListener('blur', syncWindow);
+      window.removeEventListener('storage', storageChanged);
+      window.removeEventListener('pagehide', suspend);
+      window.removeEventListener('pageshow', resume);
       controller.abort();
-      for (const scope of slugs.values()) scope.abort();
+      suspend();
     };
   }, [token, refreshInterval, setDocumentVisible]);
 
