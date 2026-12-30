@@ -76,8 +76,7 @@ export type RefreshJobs = {
   >;
 };
 const refreshTimeout = 120_000;
-const backgroundRefresh = 15 * 60_000;
-const foregroundRecheck = 15_000;
+const foregroundGrace = 15_000;
 
 export type RefreshProgress = RefreshWait & { retry: boolean };
 
@@ -379,7 +378,9 @@ export function useRegionRefresh({
           waitFrom === undefined
             ? now
             : refreshDue(waitFrom, plan.interval, hidden);
-        const backgroundDue = (waitFrom ?? now) + backgroundRefresh;
+        // An active peer might be watching a different world. Give it one
+        // short head start without postponing this world's own observations.
+        const backgroundDue = due + foregroundGrace;
         const defer =
           foreground &&
           !isActiveWindow() &&
@@ -402,7 +403,7 @@ export function useRegionRefresh({
         from = defer ? now : (waitFrom ?? now);
         if (defer) reason = '활성 화면 우선 갱신';
         until = Math.min(
-          defer ? Math.min(backgroundDue, now + foregroundRecheck) : due,
+          defer ? backgroundDue : due,
           ...quotaResources.map((key) => {
             const reset = quotaReset(quotas[key]);
             return reset !== undefined &&

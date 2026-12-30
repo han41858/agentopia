@@ -658,7 +658,7 @@ test.describe('일반 탭과 설치 앱의 갱신 조율', () => {
     await page.clock.pauseAt(new Date(time.getTime() + 1_000));
   }
 
-  for (const action of ['닫기', '숨기기', '동결', '미지원']) {
+  for (const action of ['닫기', '숨기기', '동결', '활성 유지', '미지원']) {
     test(`활성 화면 우선 갱신과 독립 월드의 조회 복구: ${action}`, async ({
       page,
       context,
@@ -708,7 +708,7 @@ test.describe('일반 탭과 설치 앱의 갱신 조율', () => {
           await page.evaluate(() =>
             document.dispatchEvent(new Event('freeze')),
           );
-        else
+        else if (action === '숨기기')
           await page.evaluate(() => {
             Object.defineProperty(document, 'visibilityState', {
               value: 'hidden',
