@@ -1094,7 +1094,8 @@ for (const [mode, base] of [
         },
       ],
     };
-    let state: 'active' | 'quiet' | 'warning' | 'failure' = 'active';
+    let state: 'active' | 'quiet' | 'warning' | 'requestFailure' | 'failure' =
+      'active';
     const calls: { repo: string; forced: boolean; unchanged: boolean }[] = [];
     await mockGitHub(page);
     await page.route('**/api/github?**', (route) => {
@@ -1109,8 +1110,12 @@ for (const [mode, base] of [
 
       const active = repo === alpha && state === 'active';
       const failed = repo === alpha && state === 'failure';
+      const requestFailed = repo === alpha && state === 'requestFailure';
       const report = active ? activeReport : emptyReport;
-      const warnings = repo === alpha && state === 'warning' ? ['Actions'] : [];
+      const warnings =
+        (repo === alpha && state === 'warning') || requestFailed
+          ? ['Actions']
+          : [];
       // 같은 왕국과 브랜치·이력 조회 범위의 이전 본문에만 변경 없음을 보냅니다.
       const variant = active ? 'a' : repo === alpha ? 'b' : 'c';
       const branches = params.has('branches');
@@ -1128,6 +1133,9 @@ for (const [mode, base] of [
         });
       const { updatedAt } = report;
       return route.fulfill({
+        ...(requestFailed
+          ? { headers: { 'X-Agentopia-Refresh-Failure': 'request' } }
+          : {}),
         json: unchanged
           ? { reportUnchanged: true, reportRevision, updatedAt, warnings }
           : { ...report, reportRevision, warnings },
@@ -1185,6 +1193,16 @@ for (const [mode, base] of [
 
     state = 'failure';
     await nextRound(base * 2.25);
+    await expect(refresh).toHaveAttribute('data-status', 'partial');
+    state = 'quiet';
+    await nextRound(base);
+    await expect(refresh).toHaveAttribute('data-status', 'success');
+
+    // 경고 문구가 같아도 실제 실패가 반복되면 기본 간격으로 재시도합니다.
+    state = 'requestFailure';
+    await nextRound(base * 1.5);
+    await expect(refresh).toHaveAttribute('data-status', 'partial');
+    await nextRound(base);
     await expect(refresh).toHaveAttribute('data-status', 'partial');
     state = 'quiet';
     await nextRound(base);

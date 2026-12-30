@@ -966,12 +966,15 @@ test('economy rounds invalidate related observations before their normal expiry'
   );
   const paths: string[] = [];
   let changed = false;
+  let actionHead = 'a'.repeat(40);
+  let actionsFailed = false;
   let commentsFailed = false;
   t.mock.method(globalThis, 'fetch', async (input: string) => {
     const path = new URL(input).pathname.replace(`/repos/${slug}`, '');
     paths.push(path);
     switch (path) {
       case '/actions/runs':
+        if (actionsFailed) return Response.json({}, { status: 500 });
         return Response.json({
           workflow_runs: changed
             ? ['push', 'release', 'workflow_dispatch'].map((event, index) => ({
@@ -987,7 +990,7 @@ test('economy rounds invalidate related observations before their normal expiry'
                 updated_at: '2026-11-01T00:00:00Z',
                 html_url: `https://github.com/${slug}/actions/runs/${index + 1}`,
                 head_branch: 'main',
-                head_sha: 'a'.repeat(40),
+                head_sha: actionHead,
                 pull_requests: [],
               }))
             : [],
@@ -1039,7 +1042,7 @@ test('economy rounds invalidate related observations before their normal expiry'
     const data = JSON.parse(response.body);
     assert.ok(data.refreshTicket);
     ticket = data.refreshTicket;
-    return data;
+    return { ...data, refreshFailure: response.refreshFailure };
   }
   const cold = await load();
   assert.deepEqual(cold.warnings, []);
@@ -1049,6 +1052,7 @@ test('economy rounds invalidate related observations before their normal expiry'
   assert.deepEqual(paths, ['/actions/runs']);
   assert.deepEqual(skipped.quests, cold.quests);
   assert.deepEqual(skipped.warnings, []);
+  assert.equal(skipped.refreshFailure, undefined);
 
   now++;
   changed = true;
@@ -1063,6 +1067,7 @@ test('economy rounds invalidate related observations before their normal expiry'
   assert.equal(partial.historyRefreshed, true);
   assert.deepEqual(partial.branchInventory, cold.branchInventory);
   assert.ok(partial.warnings.includes('AI 상태 기록'));
+  assert.equal(partial.refreshFailure, 'request');
 
   now++;
   commentsFailed = false;
@@ -1076,4 +1081,26 @@ test('economy rounds invalidate related observations before their normal expiry'
   now++;
   await load();
   assert.deepEqual(paths.toSorted(), ['/actions/runs', '/issues/comments']);
+
+  now++;
+  actionsFailed = true;
+  actionHead = 'b'.repeat(40);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await load();
+    assert.equal(failed.refreshFailure, 'request');
+    assert.ok(failed.warnings.includes('Actions'));
+    assert.deepEqual(paths, ['/actions/runs']);
+    now++;
+  }
+  actionsFailed = false;
+  const restored = await load();
+  assert.equal(restored.refreshFailure, undefined);
+  assert.deepEqual(restored.warnings, []);
+  assert.equal(restored.historyRefreshed, true);
+  assert.deepEqual(paths.toSorted(), [
+    '/actions/runs',
+    '/branches',
+    '/graphql',
+    '/issues/comments',
+  ]);
 });

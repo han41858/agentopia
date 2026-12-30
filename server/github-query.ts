@@ -14,6 +14,7 @@ import {
 } from './refresh-cache.ts';
 import { compactReportBody } from './report-fields.ts';
 import {
+  actionsPath,
   observeRefreshChange,
   refreshResourceTtl,
   refreshRound,
@@ -265,6 +266,18 @@ export async function githubGet(
   requests.set(key, work);
   try {
     return observed(await work);
+  } catch (error) {
+    // Keep the comparison baseline without advancing its age or serving it.
+    // Authenticated Actions reads still revalidate on every refresh round.
+    if (
+      session &&
+      !session.denied &&
+      resource === actionsPath &&
+      refreshTtl === 0 &&
+      previous
+    )
+      session.next[resource] = previous;
+    throw error;
   } finally {
     if (requests.get(key) === work) requests.delete(key);
   }

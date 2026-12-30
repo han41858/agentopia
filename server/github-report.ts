@@ -44,9 +44,11 @@ import type { GitHubRelease } from './github-tags.ts';
 import { nativePullLinks } from './github-pull-links.ts';
 import { readSubIssuePage, subIssueEntry } from './github-sub-issues.ts';
 
+type LoadedReport = Report & { requestFailed?: boolean };
+
 export const publicReports = new Map<
   string,
-  { requestedAt: number; pending: boolean; value: Promise<Report> }
+  { requestedAt: number; pending: boolean; value: Promise<LoadedReport> }
 >();
 
 export const pageSize = 50;
@@ -150,16 +152,18 @@ export async function getReport(
   token?: string,
   force = false,
   includeHistory = true,
-): Promise<Report> {
+): Promise<LoadedReport> {
   const get = client(region, token, force);
   const round = refreshRound.getStore();
   const warnings = new Set<string>();
   const unverifiedIssues = new Set<number>();
   const unverifiedPulls = new Set<number>();
+  let requestFailed = false;
   async function optional<T>(label: string, load: Promise<T>, fallback: T) {
     try {
       return await load;
     } catch (error) {
+      requestFailed = true;
       // Slow public lists may have been reused; do not serve them after a denial.
       if (
         round &&
@@ -663,6 +667,8 @@ export async function getReport(
       !includeHistory && round?.historyChanged ? true : undefined,
     tags: tags.map(({ name, committedAt }) => ({ name, committedAt })),
     tagsPartial: tagResult?.partial,
+    requestFailed:
+      requestFailed || partial || tagResult?.dateLookupFailed || undefined,
     updatedAt: new Date().toISOString(),
     warnings: [...warnings].sort(),
     unverified,

@@ -38,6 +38,8 @@ export type RefreshJobs = {
       ticket?: string;
       restricted?: boolean;
       branchCheckedAt?: number;
+      backlogCheckedAt?: number;
+      branchRetry?: 'list' | 'backlog';
       historyCheckedAt?: number;
       // Last plaza comparison, sent back so unchanged heads are not compared.
       backlog?: Report['plazaBacklog'];
@@ -249,10 +251,14 @@ export function useRegionRefresh({
         !token || (!force && state.interval >= refreshPeriods(true).actions);
       const periods = refreshPeriods(economy);
       const startedAt = Date.now();
+      const retryBranches = !force ? previous?.branchRetry : undefined;
       const checkBranches =
         force ||
+        Boolean(retryBranches) ||
         startedAt - (previous?.branchCheckedAt ?? -Infinity) >=
-          periods.branches;
+          periods.branches ||
+        startedAt - (previous?.backlogCheckedAt ?? -Infinity) >=
+          periods.backlog;
       const cachedHistory =
         token &&
         !force &&
@@ -277,6 +283,7 @@ export function useRegionRefresh({
         if (force) params.set('refresh', '1');
         if (economy && token) params.set('economy', '1');
         if (checkBranches) params.set('branches', '1');
+        if (retryBranches) params.set('branchRetry', retryBranches);
         // An observed change can also trigger an unscheduled branch read.
         const counted = previous?.backlog;
         if ((checkBranches || token) && counted?.revisions)
@@ -292,6 +299,7 @@ export function useRegionRefresh({
           revision,
           refreshTicket,
           refreshTicketRenewal,
+          refreshFailure,
         } = await requestRefreshReport(
           params,
           token,
@@ -345,9 +353,10 @@ export function useRegionRefresh({
           : historyFailed
             ? undefined
             : startedAt;
-        const branchCheckedAt = readBranches
-          ? startedAt
-          : previous?.branchCheckedAt;
+        const branchRetry =
+          refreshFailure === 'list' || refreshFailure === 'backlog'
+            ? refreshFailure
+            : undefined;
         const newWarning = report.warnings.some(
           (label) => !previous?.report?.warnings.includes(label),
         );
@@ -361,7 +370,15 @@ export function useRegionRefresh({
           ticket:
             refreshTicket ?? renewRefreshTicket(ticket, refreshTicketRenewal),
           restricted: fetched.branchInventory?.private ?? previous?.restricted,
-          branchCheckedAt,
+          branchCheckedAt:
+            readBranches && branchRetry !== 'list'
+              ? startedAt
+              : previous?.branchCheckedAt,
+          backlogCheckedAt:
+            readBranches && !branchRetry
+              ? startedAt
+              : previous?.backlogCheckedAt,
+          branchRetry,
           historyCheckedAt,
           // Rounds that skip the branches or fail to compare keep the last
           // count; the server only reuses it for the same two heads.
@@ -374,7 +391,7 @@ export function useRegionRefresh({
             : { ...current, [slug]: snapshot };
         });
         return {
-          needsBase: active || changed || newWarning,
+          needsBase: active || changed || newWarning || Boolean(refreshFailure),
           usage,
         };
       } catch (cause) {
@@ -415,6 +432,8 @@ export function useRegionRefresh({
           ticket: denied ? undefined : previous?.ticket,
           restricted: previous?.restricted,
           branchCheckedAt: denied ? undefined : previous?.branchCheckedAt,
+          backlogCheckedAt: denied ? undefined : previous?.backlogCheckedAt,
+          branchRetry: denied ? undefined : previous?.branchRetry,
           historyCheckedAt: denied ? undefined : previous?.historyCheckedAt,
           backlog: denied ? undefined : previous?.backlog,
         });

@@ -6,12 +6,18 @@ import { refreshPeriods } from './refresh-policy.ts';
 const issuesPath = '/issues?per_page=50&state=all&sort=updated&direction=desc';
 const allPulls = '/pulls?per_page=50&state=all&sort=updated&direction=desc';
 const openPulls = '/pulls?per_page=50&state=open&sort=updated&direction=desc';
-const actionsPath = '/actions/runs?per_page=100';
+export const actionsPath = '/actions/runs?per_page=100';
 
-export function newRefreshRound(repo: string, saving: boolean, force: boolean) {
+export function newRefreshRound(
+  repo: string,
+  saving: boolean,
+  force: boolean,
+  branchRetry: string | null,
+) {
   return {
     repo,
     force,
+    branchRetry,
     periods: refreshPeriods(saving),
     commentsChanged: false,
     branchesChanged: false,
@@ -29,21 +35,23 @@ export function refreshResourceTtl(
   path: string,
   authenticated: boolean,
 ) {
-  const { periods, force } = round;
+  const { periods, force, branchRetry } = round;
+  const retryList = branchRetry === 'list';
   if (path === actionsPath) {
     // Keep upstream access verification on every authenticated report round.
     return force || authenticated ? 0 : periods.actions;
   }
   if (path === issuesPath || path === allPulls || path === openPulls)
     return force ? 0 : periods.lists;
-  if (path === '/') return force ? 0 : periods.repository;
+  if (path === '/') return force || retryList ? 0 : periods.repository;
   if (
     path === '/branches?per_page=100' ||
     /^\/branches\/(main|master)$/.test(path)
   )
-    return force || round.branchesChanged ? 0 : periods.branches;
+    return force || retryList || round.branchesChanged ? 0 : periods.branches;
+  if (branchRetry === 'backlog' && path.startsWith('/compare/')) return 0;
   if (/^\/compare\/(main|master)\.\.\.dev\?per_page=1&page=2$/.test(path))
-    return force || round.branchesChanged ? 0 : periods.backlog;
+    return force || retryList || round.branchesChanged ? 0 : periods.backlog;
   if (
     path === '/tags?per_page=30' ||
     path === '/releases?per_page=30' ||

@@ -27,6 +27,7 @@ export type RouteResponse = {
   body: string;
   reportTicketBytes?: number;
   reportUnchanged?: boolean;
+  refreshFailure?: 'request' | 'list' | 'backlog';
 };
 
 function reply(status: number, data: unknown): RouteResponse {
@@ -86,6 +87,7 @@ function isRefreshCacheRequest(
         'history',
         'economy',
         'backlog',
+        'branchRetry',
       ].includes(key),
     )
   );
@@ -195,6 +197,7 @@ async function loadReportRoute(
           region.slug,
           !authorization || url.searchParams.get('economy') === '1',
           force,
+          branches ? url.searchParams.get('branchRetry') : null,
         )
       : undefined;
   const loadBranches = () =>
@@ -250,8 +253,9 @@ async function loadReportRoute(
   const warnings = branchWarning
     ? [...new Set([...result.warnings, branchWarning])].sort()
     : result.warnings;
+  const { requestFailed, ...data } = result;
   const report = {
-    ...result,
+    ...data,
     warnings,
     branchInventory: branchResult?.branchInventory,
     plazaBacklog: branchResult?.plazaBacklog,
@@ -275,6 +279,15 @@ async function loadReportRoute(
       : undefined;
   const reportUnchanged =
     reportRevision !== undefined && reportRevision === knownReportRevision;
+  const refreshFailure = !round
+    ? undefined
+    : branchResult?.branchFailed
+      ? 'list'
+      : branchResult?.backlogFailed
+        ? 'backlog'
+        : requestFailed
+          ? 'request'
+          : undefined;
   return {
     ...reply(200, {
       ...(reportUnchanged
@@ -284,6 +297,7 @@ async function loadReportRoute(
       refreshTicket,
       refreshTicketRenewal,
     }),
+    refreshFailure,
     reportUnchanged,
     // Only one ASCII ticket field is sent; count it with its leading comma.
     reportTicketBytes: refreshTicket
