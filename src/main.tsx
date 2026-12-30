@@ -168,14 +168,25 @@ function App() {
     else kingdomLayout.current?.update();
   }, [isSimple, map, repositories]);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
-  // The lock follows what was confirmed: this refresh's answer for an awake
-  // kingdom, and the flag recorded earlier for a sleeping one.
+  // The lock needs a confirmation made with the current token on this page.
+  // The stored flag also protects unconfirmed entries, so it is not used.
+  const confirmedPrivate = useRef({ token, slugs: new Map<string, boolean>() });
+  if (confirmedPrivate.current.token !== token)
+    confirmedPrivate.current = { token, slugs: new Map() };
+  for (const repo of repositories) {
+    if (repo.sleeping) continue;
+    const snapshot = snapshots[repo.slug];
+    if (snapshot?.accessDenied)
+      confirmedPrivate.current.slugs.delete(repo.slug);
+    else if (snapshot?.private !== undefined)
+      confirmedPrivate.current.slugs.set(repo.slug, snapshot.private);
+  }
   const privateKingdoms = new Set(
     repositories
       .filter((repo) =>
         repo.sleeping
-          ? repo.private
-          : snapshots[repo.slug]?.report?.branchInventory?.private === true,
+          ? confirmedPrivate.current.slugs.get(repo.slug) === true
+          : snapshots[repo.slug]?.private === true,
       )
       .map(({ slug }) => slug),
   );

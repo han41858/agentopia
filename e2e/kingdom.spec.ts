@@ -2821,55 +2821,80 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
     }) => {
       await page.setViewportSize({ width, height: 800 });
       await mockGitHub(page);
+      let branchesFail = false;
       await page.route('**/api/github?**', async (route) => {
         const params = new URL(route.request().url()).searchParams;
+        const repo = params.get('repo');
         const report =
-          params.get('repo') === alpha &&
+          (repo === alpha || repo === empty) &&
           !['owner', 'heritage', 'summary', 'activity', 'repository'].some(
             (key) => params.has(key),
           );
         if (!report) {
+          // noplaza의 응답에는 공개 여부가 없어 미확인으로 남습니다.
           await route.fallback();
           return;
         }
+        if (repo === empty) {
+          await route.fulfill({
+            json: {
+              ...emptyReport,
+              branchInventory: {
+                ...emptyReport.branchInventory,
+                private: true,
+              },
+            },
+          });
+          return;
+        }
+        const { branchInventory, ...rest } = alphaReport;
         await route.fulfill({
           json: {
-            ...alphaReport,
-            branchInventory: { ...alphaReport.branchInventory, private: true },
+            ...rest,
+            ...(branchesFail
+              ? { warnings: ['브랜치 목록'] }
+              : { branchInventory: { ...branchInventory, private: true } }),
             branchWorkflows: [
               { branch: 'main', failures: [failedRun], pending: [] },
             ],
           },
         });
       });
-      await page.addInitScript(
-        ({ empty }) => {
-          if (localStorage.getItem('agentopia.github-settings')) return;
-          localStorage.setItem(
-            'agentopia.github-settings',
-            JSON.stringify({
-              version: 2,
-              token: 'synthetic-token',
-              repositories: [],
-            }),
-          );
-          // 잠든 왕국의 비공개 속성은 이전에 확인해 둔 이력에서 옵니다.
-          localStorage.setItem(
-            'agentopia.repository-history',
-            JSON.stringify({
-              version: 1,
-              items: [{ slug: empty, private: true }],
-            }),
-          );
-        },
-        { empty },
-      );
+      await page.addInitScript(() => {
+        if (localStorage.getItem('agentopia.github-settings')) return;
+        localStorage.setItem(
+          'agentopia.github-settings',
+          JSON.stringify({
+            version: 2,
+            token: 'synthetic-token',
+            repositories: [],
+          }),
+        );
+      });
       const world = new URLSearchParams([
         ['repo', alpha],
         ['repo', noPlaza],
-        ['repo', `~${empty}`],
+        ['repo', empty],
       ]);
       await page.goto(`/?${world}`);
+      await settled(page);
+
+      const tools = page.getByRole('button', { name: '상단 도구 열기' });
+      // 깨어 있을 때 비공개로 확인된 왕국과 미확인 왕국을 함께 잠재웁니다.
+      await expect(
+        page
+          .getByRole('region', { name: 'empty', exact: true })
+          .locator('[data-sprite="palaceLock"]'),
+      ).toHaveCount(1);
+      if (await tools.isVisible()) await tools.click();
+      await page.getByRole('button', { name: '저장소 관리' }).click();
+      const settings = page.getByRole('dialog', { name: '저장소 관리' });
+      for (const slug of [noPlaza, empty])
+        await settings
+          .getByRole('button', { name: `${slug} 왕국 잠들기` })
+          .click();
+      await settings.getByRole('button', { name: '저장', exact: true }).click();
+      await expect(settings).toBeHidden();
       await settled(page);
 
       const mode = page.locator('[data-display-mode]');
@@ -2889,6 +2914,13 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
       async function expectLocks(art: 'svg' | 'img') {
         // 공개 왕국과 비공개로 확인되지 않은 왕국은 기존 그대로입니다.
         await expect(lock('noplaza')).toHaveCount(0);
+        // 토큰 연결 중 미확인이라 보호용으로만 비공개 처리된 잠든 왕국입니다.
+        await expect(
+          region('noplaza').getByRole('button', {
+            name: 'noplaza · 잠든 왕국',
+            exact: true,
+          }),
+        ).toBeVisible();
         await expect(
           region('noplaza').locator('button.kingdom'),
         ).not.toHaveAttribute('data-private');
@@ -2916,17 +2948,12 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
         await expect(region('alpha').getByRole('button')).toHaveCount(
           await region('alpha').locator('button').count(),
         );
-        expect((await palace.boundingBox())?.width).toBe(
-          (await region('noplaza').locator('button.kingdom').boundingBox())
-            ?.width,
-        );
       }
 
       await expect(mode).toHaveAttribute('data-display-mode', 'world');
       await expectLocks('svg');
       await expect(lock('alpha')).not.toHaveAttribute('srcset');
 
-      const tools = page.getByRole('button', { name: '상단 도구 열기' });
       if (await tools.isVisible()) await tools.click();
       await page.getByRole('button', { name: '간단 모드' }).click();
       await expect(mode).toHaveAttribute('data-display-mode', 'simple');
@@ -2978,6 +3005,35 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
       }
+
+      // 브랜치 조회에 실패한 갱신은 비공개를 확인하지 못하므로 자물쇠를 걷고,
+      // 다시 확인되면 돌려놓습니다. 이미 잠든 왕국의 확인 이력은 그대로입니다.
+      const refresh = async () => {
+        if (await tools.isVisible()) await tools.click();
+        await page.getByRole('button', { name: '새로 고침' }).click();
+        await settled(page);
+      };
+      branchesFail = true;
+      await refresh();
+      await expect(lock('alpha')).toHaveCount(0);
+      await expect(
+        region('alpha').locator('button.kingdom'),
+      ).not.toHaveAttribute('data-private');
+      await expect(lock('empty')).toHaveCount(1);
+      branchesFail = false;
+      await refresh();
+      await expect(lock('alpha')).toHaveCount(1);
+
+      // 토큰을 해제하면 비공개 왕국이 지도에서 빠지고 자물쇠도 남지 않습니다.
+      if (await tools.isVisible()) await tools.click();
+      await page.getByRole('button', { name: '토큰 접근 확인됨' }).click();
+      await page
+        .getByRole('dialog', { name: 'GitHub 연결' })
+        .getByRole('button', { name: '현재 토큰 연결 해제' })
+        .click();
+      await settled(page);
+      await expect(page.locator('[data-sprite="palaceLock"]')).toHaveCount(0);
+      await expect(page.locator('[data-private]')).toHaveCount(0);
     });
   }
 });

@@ -65,8 +65,8 @@ export const KingdomRegion = memo(function KingdomRegion({
   const report = snapshot?.report;
   const forges = reportForges(report);
   const cracked = palaceWorkflowFailures(report).length > 0;
-  // Only a report that read the repository as private shows the lock.
-  const restricted = report?.branchInventory?.private === true;
+  // Only a confirmed private repository shows the lock.
+  const restricted = snapshot?.private === true;
   const palaceTitle = [
     placement?.palace && `왕궁 · ${placement.palace}`,
     restricted && privateLabel,
