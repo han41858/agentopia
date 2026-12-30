@@ -10,7 +10,11 @@ const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 export const maxCacheBytes = 256 * 1024;
 const maxDecoded = 1024 * 1024;
-const signingKey = randomBytes(32);
+const configuredKey = process.env.AGENTOPIA_REFRESH_CACHE_KEY;
+const signingKey =
+  configuredKey?.length === 64 && /^[0-9a-f]+$/i.test(configuredKey)
+    ? Buffer.from(configuredKey, 'hex')
+    : randomBytes(32);
 const lifetime = 2 * 60 * 60_000;
 type Entries = Record<string, QueryResponse>;
 export const repositoryCachePath = '/';
@@ -61,7 +65,13 @@ export function reportCachePath(url: URL, repo: string) {
     path === '/actions/runs?per_page=100' ||
     path === '/issues/comments?per_page=100&sort=updated&direction=desc' ||
     path === '/pulls?per_page=50&state=open&sort=updated&direction=desc' ||
-    /^\/issues\/[1-9]\d*(?:\/sub_issues\?per_page=100)?$/.test(path)
+    /^\/issues\/[1-9]\d*(?:\/sub_issues\?per_page=100)?$/.test(path) ||
+    /^\/issues\/[1-9]\d*\/comments\?per_page=100&since=\d{4}-\d{2}-\d{2}T\d{2}%3A\d{2}%3A\d{2}(?:\.\d+)?Z$/.test(
+      path,
+    ) ||
+    /^\/commits\/[a-f0-9]{40}\/check-runs\?check_name=Vercel%20Preview&filter=latest&per_page=30$/.test(
+      path,
+    )
   )
     return path;
 }

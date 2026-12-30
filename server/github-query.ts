@@ -195,14 +195,18 @@ export async function githubGet(
         try {
           await check(response);
         } catch (error) {
+          // Preview checks can be unavailable without losing repository access.
+          const previewCheck = resource && resource.startsWith('/commits/');
           if (
             session &&
             resource &&
             error instanceof Error &&
             (response.status === 401 ||
-              (response.status === 403 &&
-                !('rateLimited' in error && error.rateLimited)) ||
-              (response.status === 404 && !/^\/issues\/\d/.test(resource)))
+              (!previewCheck &&
+                ((response.status === 403 &&
+                  !('rateLimited' in error && error.rateLimited)) ||
+                  (response.status === 404 &&
+                    !/^\/issues\/\d/.test(resource)))))
           )
             session.denied = error;
           throw error;
