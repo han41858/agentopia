@@ -20,12 +20,14 @@ import { repositoryHeritage } from './github-heritage.ts';
 import { readSubIssues } from './github-sub-issues.ts';
 
 import { withRefreshCache } from './refresh-cache.ts';
+import { newRefreshRound, refreshRound } from './github-refresh.ts';
 
 export type RouteResponse = {
   status: number;
   body: string;
   reportTicketBytes?: number;
   reportUnchanged?: boolean;
+  refreshFailure?: 'request' | 'list' | 'backlog';
 };
 
 function reply(status: number, data: unknown): RouteResponse {
@@ -76,10 +78,17 @@ function isRefreshCacheRequest(
     ticket !== undefined &&
     Boolean(authorization) &&
     url.searchParams.get('measure') === 'refresh' &&
-    [...url.searchParams.keys()].every(
-      (key) =>
-        ['repo', 'measure', 'branches', 'refresh', 'history'].includes(key) ||
-        (key === 'backlog' && url.searchParams.get('branches') === '1'),
+    [...url.searchParams.keys()].every((key) =>
+      [
+        'repo',
+        'measure',
+        'branches',
+        'refresh',
+        'history',
+        'economy',
+        'backlog',
+        'branchRetry',
+      ].includes(key),
     )
   );
 }
@@ -182,26 +191,43 @@ async function loadReportRoute(
     !authorization || force || url.searchParams.get('history') !== 'cached';
   const kind = branches ? 'report-with-branches' : 'report';
   recordUsageTarget(includeHistory ? kind : `${kind}-cached`);
-  const loadReport = () =>
-    Promise.all([
-      regionReport(region, authorization, force, includeHistory),
-      branches
-        ? readBranchReport(
-            region,
-            authorization,
-            force,
-            parseKnownBacklog(url.searchParams.get('backlog')),
-          ).then(
-            (branches) => ({ ...branches, branchFailed: false }),
-            () => ({
-              branchInventory: undefined,
-              plazaBacklog: undefined,
-              backlogFailed: false,
-              branchFailed: true,
-            }),
-          )
-        : undefined,
-    ]);
+  const round =
+    url.searchParams.get('measure') === 'refresh'
+      ? newRefreshRound(
+          region.slug,
+          !authorization || url.searchParams.get('economy') === '1',
+          force,
+          branches ? url.searchParams.get('branchRetry') : null,
+        )
+      : undefined;
+  const loadBranches = () =>
+    readBranchReport(
+      region,
+      authorization,
+      force,
+      parseKnownBacklog(url.searchParams.get('backlog')),
+    ).then(
+      (data) => ({ ...data, branchFailed: false }),
+      () => ({
+        branchInventory: undefined,
+        plazaBacklog: undefined,
+        backlogFailed: false,
+        branchFailed: true,
+      }),
+    );
+  const load = () => regionReport(region, authorization, force, includeHistory);
+  const loadReport = () => {
+    const parallel = () =>
+      Promise.all([load(), branches ? loadBranches() : undefined] as const);
+    if (!round) return parallel();
+    return refreshRound.run(round, async () => {
+      if (force && branches) return parallel();
+      const report = await load();
+      const branch =
+        branches || round.branchesChanged ? await loadBranches() : undefined;
+      return [report, branch] as const;
+    });
+  };
   const {
     result: [result, branchResult],
     refreshTicket,
@@ -227,8 +253,9 @@ async function loadReportRoute(
   const warnings = branchWarning
     ? [...new Set([...result.warnings, branchWarning])].sort()
     : result.warnings;
+  const { requestFailed, ...data } = result;
   const report = {
-    ...result,
+    ...data,
     warnings,
     branchInventory: branchResult?.branchInventory,
     plazaBacklog: branchResult?.plazaBacklog,
@@ -252,6 +279,15 @@ async function loadReportRoute(
       : undefined;
   const reportUnchanged =
     reportRevision !== undefined && reportRevision === knownReportRevision;
+  const refreshFailure = !round
+    ? undefined
+    : branchResult?.branchFailed
+      ? 'list'
+      : branchResult?.backlogFailed
+        ? 'backlog'
+        : requestFailed
+          ? 'request'
+          : undefined;
   return {
     ...reply(200, {
       ...(reportUnchanged
@@ -261,6 +297,7 @@ async function loadReportRoute(
       refreshTicket,
       refreshTicketRenewal,
     }),
+    refreshFailure,
     reportUnchanged,
     // Only one ASCII ticket field is sent; count it with its leading comma.
     reportTicketBytes: refreshTicket

@@ -22,6 +22,10 @@ export const branchListCachePath = '/branches?per_page=100';
 export const branchCachePaths: readonly string[] = [
   repositoryCachePath,
   branchListCachePath,
+  '/branches/main',
+  '/branches/master',
+  '/compare/main...dev?per_page=1&page=2',
+  '/compare/master...dev?per_page=1&page=2',
 ];
 type PullActivityCache = {
   revision: string;
@@ -61,7 +65,7 @@ export function reportCachePath(url: URL, repo: string) {
     /^\/(issues|pulls)\?per_page=50&state=all&sort=updated&direction=desc$/.test(
       path,
     ) ||
-    path === branchListCachePath ||
+    branchCachePaths.includes(path) ||
     path === '/actions/runs?per_page=100' ||
     path === '/issues/comments?per_page=100&sort=updated&direction=desc' ||
     path === '/pulls?per_page=50&state=open&sort=updated&direction=desc' ||

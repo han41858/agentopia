@@ -418,6 +418,16 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
             : {}),
         };
       }
+      if (
+        warnings.has('하위 Issue') &&
+        quest.subIssues?.nextPage === 1 &&
+        !quest.subIssues.items.length &&
+        old?.subIssues?.items.length
+      )
+        quest = {
+          ...quest,
+          subIssues: { items: old.subIssues.items, nextPage: 1 },
+        };
       quest = {
         ...quest,
         adventurers: retainObservedParticipants(

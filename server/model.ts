@@ -265,6 +265,8 @@ export type Report = {
   tags?: { name: string; committedAt?: string }[];
   tagsPartial?: boolean;
   releases: Release[];
+  // An observed change overrode the tab's request to reuse history.
+  historyRefreshed?: true;
   updatedAt: string;
   unverified?: { issues: number[]; pulls: number[] };
   warnings: string[];

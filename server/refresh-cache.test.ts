@@ -443,7 +443,16 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(cold.metrics.requestBytes, 0);
   assert.ok(cold.metrics.responseTicketBytes > 0);
   assert.equal(cold.metrics.etagResponses, 6);
-  const warm = await refresh(cold.data.refreshTicket);
+  now += 19_999;
+  const skipped = await refresh(cold.data.refreshTicket);
+  assert.deepEqual(
+    calls.map(({ path }) => path),
+    ['/actions/runs'],
+  );
+  assert.deepEqual(skipped.data.quests, cold.data.quests);
+  assert.deepEqual(skipped.data.warnings, cold.data.warnings);
+  now++;
+  const warm = await refresh(skipped.data.refreshTicket);
   t.diagnostic(
     JSON.stringify({
       uncachedFirst: baseline.metrics,
@@ -459,7 +468,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(warm.status, 200);
   assert.equal(warm.metrics.ticket, 'accepted');
   assert.equal(warm.metrics.repeat, true);
-  const uploadBytes = Buffer.byteLength(cold.data.refreshTicket);
+  const uploadBytes = Buffer.byteLength(skipped.data.refreshTicket);
   assert.equal(warm.metrics.requestBytes, uploadBytes);
   assert.equal(warm.metrics.requestTicketBytes, uploadBytes);
   assert.equal(warm.metrics.etagRequests, 2);
@@ -480,6 +489,7 @@ test('authenticated reports reuse slow lists and refresh activity on change or e
   assert.equal(unchanged.data.forges[0].activities.reviews, 0);
   assert.equal(reviewRequests, 1);
   version++;
+  now += 20_000;
   const edited = await refresh(unchanged.data.refreshTicket);
   assert.equal(edited.data.forges[0].activities.reviews, 1);
   assert.equal(reviewRequests, 2);
@@ -942,6 +952,155 @@ test('responses of a busy repository still fit in the refresh ticket', async (t)
     (await githubResponse(url, 'POST', 'Bearer fixture', cold.refreshTicket))
       .body,
   );
-  assert.deepEqual(statuses, [304, 304]);
+  assert.deepEqual(statuses, [304]);
   assert.deepEqual(warm.quests, cold.quests);
+  assert.deepEqual(warm.warnings, cold.warnings);
+});
+
+test('economy rounds invalidate related observations before their normal expiry', async (t) => {
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const slug = 'example/economy-round';
+  const url = new URL(
+    `https://app.test/api/github?repo=${slug}&measure=refresh&economy=1&history=cached&branches=1`,
+  );
+  const paths: string[] = [];
+  let changed = false;
+  let actionHead = 'a'.repeat(40);
+  let actionsFailed = false;
+  let commentsFailed = false;
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname.replace(`/repos/${slug}`, '');
+    paths.push(path);
+    switch (path) {
+      case '/actions/runs':
+        if (actionsFailed) return Response.json({}, { status: 500 });
+        return Response.json({
+          workflow_runs: changed
+            ? ['push', 'release', 'workflow_dispatch'].map((event, index) => ({
+                event,
+                id: index + 1,
+                run_attempt: 1,
+                name: 'CI',
+                display_title: 'AI 자동 개발 · 이슈 #1',
+                path: '.github/workflows/ai-development.yml',
+                status: 'completed',
+                conclusion: 'success',
+                created_at: '2026-11-01T00:00:00Z',
+                updated_at: '2026-11-01T00:00:00Z',
+                html_url: `https://github.com/${slug}/actions/runs/${index + 1}`,
+                head_branch: 'main',
+                head_sha: actionHead,
+                pull_requests: [],
+              }))
+            : [],
+        });
+      case '/issues':
+        return Response.json([
+          {
+            number: 1,
+            title: 'Issue',
+            html_url: `https://github.com/${slug}/issues/1`,
+            state: 'open',
+            comments: 1,
+            labels: [],
+          },
+        ]);
+      case '/issues/comments':
+        return commentsFailed
+          ? Response.json({}, { status: 500 })
+          : Response.json([]);
+      case '/pulls':
+        return Response.json([]);
+      case '':
+        return Response.json({ default_branch: 'main' });
+      case '/branches':
+        return Response.json([{ name: 'main' }]);
+      case '/graphql':
+        return Response.json({
+          data: {
+            repository: {
+              refs: { nodes: [] },
+              releases: { nodes: [], pageInfo: { hasNextPage: false } },
+            },
+          },
+        });
+      default:
+        throw new Error(`Unexpected request: ${path}`);
+    }
+  });
+  let ticket = '';
+  async function load() {
+    paths.length = 0;
+    const response = await githubResponse(
+      url,
+      ticket ? 'POST' : 'GET',
+      'Bearer economy_fixture',
+      ticket,
+    );
+    assert.equal(response.status, 200);
+    const data = JSON.parse(response.body);
+    assert.ok(data.refreshTicket);
+    ticket = data.refreshTicket;
+    return { ...data, refreshFailure: response.refreshFailure };
+  }
+  const cold = await load();
+  assert.deepEqual(cold.warnings, []);
+  url.searchParams.delete('branches');
+  now += 19_999;
+  const skipped = await load();
+  assert.deepEqual(paths, ['/actions/runs']);
+  assert.deepEqual(skipped.quests, cold.quests);
+  assert.deepEqual(skipped.warnings, []);
+  assert.equal(skipped.refreshFailure, undefined);
+
+  now++;
+  changed = true;
+  commentsFailed = true;
+  const partial = await load();
+  assert.deepEqual(paths.toSorted(), [
+    '/actions/runs',
+    '/branches',
+    '/graphql',
+    '/issues/comments',
+  ]);
+  assert.equal(partial.historyRefreshed, true);
+  assert.deepEqual(partial.branchInventory, cold.branchInventory);
+  assert.ok(partial.warnings.includes('AI 상태 기록'));
+  assert.equal(partial.refreshFailure, 'request');
+
+  now++;
+  commentsFailed = false;
+  const recovered = await load();
+  assert.deepEqual(paths.toSorted(), ['/actions/runs', '/issues/comments']);
+  assert.deepEqual(recovered.warnings, []);
+
+  now += 59_999;
+  await load();
+  assert.deepEqual(paths, ['/actions/runs']);
+  now++;
+  await load();
+  assert.deepEqual(paths.toSorted(), ['/actions/runs', '/issues/comments']);
+
+  now++;
+  actionsFailed = true;
+  actionHead = 'b'.repeat(40);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await load();
+    assert.equal(failed.refreshFailure, 'request');
+    assert.ok(failed.warnings.includes('Actions'));
+    assert.deepEqual(paths, ['/actions/runs']);
+    now++;
+  }
+  actionsFailed = false;
+  const restored = await load();
+  assert.equal(restored.refreshFailure, undefined);
+  assert.deepEqual(restored.warnings, []);
+  assert.equal(restored.historyRefreshed, true);
+  assert.deepEqual(paths.toSorted(), [
+    '/actions/runs',
+    '/branches',
+    '/graphql',
+    '/issues/comments',
+  ]);
 });

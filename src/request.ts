@@ -23,7 +23,10 @@ export async function request<T>(
   params: URLSearchParams,
   token: string,
   signal: AbortSignal,
-  onReading?: (snapshot?: GitHubDebugSnapshot) => void,
+  onReading?: (
+    snapshot: GitHubDebugSnapshot | undefined,
+    refreshFailure: string | null,
+  ) => void,
   ticket?: string,
   repeat?: boolean,
   reportRevision?: string,
@@ -58,7 +61,7 @@ export async function request<T>(
   if (!signal.aborted) {
     if (onReading) {
       publishGitHubUsage(token, snapshot);
-      onReading(snapshot);
+      onReading(snapshot, response.headers.get('X-Agentopia-Refresh-Failure'));
     } else {
       publishMeasuredUsage(history, params, token, repeat, snapshot);
     }
@@ -121,6 +124,7 @@ export async function requestRefreshReport(
   let usage: RefreshConsumption | undefined;
   let attempted = false;
   let snapshot: GitHubDebugSnapshot | undefined;
+  let refreshFailure: string | null = null;
   const history = gitHubCostHistory(token);
   async function load(revision: string) {
     let current: RefreshConsumption | undefined;
@@ -129,9 +133,10 @@ export async function requestRefreshReport(
         params,
         token,
         signal,
-        (measured) => {
+        (measured, failure) => {
           snapshot = measured;
           current = measured?.refresh;
+          refreshFailure = failure;
         },
         ticket,
         repeat,
@@ -189,7 +194,12 @@ export async function requestRefreshReport(
     refreshTicketRenewal,
     ...data
   } = body;
-  const transport = { revision, refreshTicket, refreshTicketRenewal };
+  const transport = {
+    revision,
+    refreshTicket,
+    refreshTicketRenewal,
+    refreshFailure,
+  };
   if (data.reportUnchanged) {
     if (!cached || revision !== cached.revision)
       throw new RequestError('이전 GitHub 리포트를 복구할 수 없습니다.', 502);

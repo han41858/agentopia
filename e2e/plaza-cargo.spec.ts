@@ -11,7 +11,11 @@ function backlog(commits: number): Report['plazaBacklog'] {
 }
 
 /** alpha 왕국의 갱신 응답만 `next()`가 주는 보고서로 바꿉니다. */
-async function serveAlpha(page: Page, next: () => Partial<Report>) {
+async function serveAlpha(
+  page: Page,
+  next: () => Partial<Report>,
+  failure?: () => 'list' | 'backlog' | undefined,
+) {
   const queries: URLSearchParams[] = [];
   await mockGitHub(page);
   await page.route('**/api/github?**', async (route) => {
@@ -26,7 +30,11 @@ async function serveAlpha(page: Page, next: () => Partial<Report>) {
       return;
     }
     queries.push(params);
-    await route.fulfill({ json: { ...alphaReport, ...next() } });
+    const failed = failure?.();
+    await route.fulfill({
+      ...(failed ? { headers: { 'X-Agentopia-Refresh-Failure': failed } } : {}),
+      json: { ...alphaReport, ...next() },
+    });
   });
   return queries;
 }
@@ -236,18 +244,23 @@ test.describe('광장의 미반영 커밋 짐', () => {
   });
 
   /** 시계를 멈춘 채 열고, 브랜치를 읽지 않는 갱신에는 실제 서버처럼 브랜치 정보를 뺍니다. */
-  async function openTimed(page: Page, next: () => Partial<Report>) {
+  async function openTimed(
+    page: Page,
+    next: () => Partial<Report>,
+    failure?: () => 'list' | 'backlog' | undefined,
+  ) {
     const time = new Date('2026-11-22T03:00:00Z');
     await page.clock.install({ time });
     await page.clock.pauseAt(new Date(time.getTime() + 1_000));
     await page.setViewportSize({ width: 1280, height: 900 });
-    const queries = await serveAlpha(page, () => next());
+    const queries = await serveAlpha(page, next, failure);
     await page.route('**/api/github?**', async (route) => {
       const params = new URL(route.request().url()).searchParams;
       if (
         params.get('repo') !== alpha ||
         params.get('measure') !== 'refresh' ||
-        params.has('branches')
+        params.has('branches') ||
+        failure?.()
       )
         return route.fallback();
       queries.push(params);
@@ -361,4 +374,44 @@ test.describe('광장의 미반영 커밋 짐', () => {
     while (!checked.has('branches')) checked = await auto();
     await expect(note).toHaveText(synced);
   });
+
+  for (const kind of ['list', 'backlog'] as const) {
+    test(`앞당긴 브랜치 조회의 ${kind} 실패는 다음 회차에 재시도한다`, async ({
+      page,
+    }) => {
+      let failed = false;
+      const { auto } = await openTimed(
+        page,
+        () =>
+          failed
+            ? {
+                branchInventory:
+                  kind === 'list' ? undefined : alphaReport.branchInventory,
+                warnings: [kind === 'list' ? '브랜치 목록' : '미반영 커밋'],
+              }
+            : { plazaBacklog: backlog(7) },
+        () => (failed ? kind : undefined),
+      );
+      const cargo = page.locator('.plaza-cargo');
+      await expect(cargo).toHaveAttribute('data-sprite', 'plazaCargo2');
+      await page.locator('[data-road-role="plaza"]').click();
+      const note = page
+        .getByRole('dialog', { name: '개발 광장' })
+        .locator('.plaza-backlog');
+
+      failed = true;
+      expect((await auto()).has('branches')).toBe(false);
+      await expect(note).toContainText('마지막으로 확인한 값');
+      await expect(cargo).toHaveAttribute('data-sprite', 'plazaCargo2');
+      expect((await auto()).get('branchRetry')).toBe(kind);
+      await expect(note).toContainText('마지막으로 확인한 값');
+
+      failed = false;
+      const retry = await auto();
+      expect(retry.get('branches')).toBe('1');
+      expect(retry.get('branchRetry')).toBe(kind);
+      await expect(note).not.toContainText('마지막으로 확인한 값');
+      expect((await auto()).has('branches')).toBe(false);
+    });
+  }
 });

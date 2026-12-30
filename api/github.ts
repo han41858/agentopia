@@ -126,6 +126,9 @@ export default async function handler(
       : 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...(rejected ? {} : { 'Referrer-Policy': 'no-referrer' }),
+    ...(result.refreshFailure
+      ? { 'X-Agentopia-Refresh-Failure': result.refreshFailure }
+      : {}),
     ...(snapshot
       ? { 'X-Agentopia-GitHub-Usage': JSON.stringify(snapshot) }
       : {}),

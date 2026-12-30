@@ -13,6 +13,12 @@ import {
   refreshCache,
 } from './refresh-cache.ts';
 import { compactReportBody } from './report-fields.ts';
+import {
+  actionsPath,
+  observeRefreshChange,
+  refreshResourceTtl,
+  refreshRound,
+} from './github-refresh.ts';
 import { createHash } from 'node:crypto';
 
 export type QueryResponse = {
@@ -102,6 +108,16 @@ export async function githubGet(
   const scope = credentialScope(token);
   const key = `${branchProbe ? 'branch-probe:' : ''}${scope}:${url}`;
   const now = Date.now();
+  const round = refreshRound.getStore();
+  const prefix = '/repos/' + repo;
+  const path =
+    (requestUrl.pathname.slice(prefix.length) || '/') + requestUrl.search;
+  const refreshTtl =
+    round?.repo === repo &&
+    (requestUrl.pathname === prefix ||
+      requestUrl.pathname.startsWith(prefix + '/'))
+      ? refreshResourceTtl(round, path, Boolean(token))
+      : undefined;
   const session = token ? refreshCache.getStore() : undefined;
   const resource = session && reportCachePath(requestUrl, repo);
   const branchResource = resource && branchCachePaths.includes(resource);
@@ -123,7 +139,7 @@ export async function githubGet(
     entry && now - entry.checkedAt < retention ? entry : undefined;
   if (
     previous &&
-    (now - previous.checkedAt < ttl ||
+    (now - previous.checkedAt < (refreshTtl ?? ttl) ||
       (checkedSince !== undefined && previous.checkedAt >= checkedSince))
   ) {
     if (session && resource) session.next[resource] = previous;
@@ -131,11 +147,22 @@ export async function githubGet(
     return previous;
   }
 
+  function observed(result: QueryResponse) {
+    if (
+      round &&
+      refreshTtl !== undefined &&
+      previous &&
+      previous.body !== result.body
+    )
+      observeRefreshChange(round, path, previous.body, result.body);
+    return result;
+  }
+
   const requests = session?.pending ?? pending;
   const inFlight = requests.get(key);
   if (inFlight) {
     observeGitHub(repo, endpoint, 'coalesced');
-    return inFlight;
+    return inFlight.then(observed);
   }
 
   const load = async () => {
@@ -195,14 +222,15 @@ export async function githubGet(
         try {
           await check(response);
         } catch (error) {
-          // Preview checks can be unavailable without losing repository access.
-          const previewCheck = resource && resource.startsWith('/commits/');
+          // A preview or comparison can fail independently of repo access.
+          const optionalResource =
+            resource && /^\/(commits|compare)\//.test(resource);
           if (
             session &&
             resource &&
             error instanceof Error &&
             (response.status === 401 ||
-              (!previewCheck &&
+              (!optionalResource &&
                 ((response.status === 403 &&
                   !('rateLimited' in error && error.rateLimited)) ||
                   (response.status === 404 &&
@@ -221,7 +249,11 @@ export async function githubGet(
         checkedAt: Date.now(),
       };
     }
-    if (session && resource && (branchResource || result.etag || ttl > 0))
+    if (
+      session &&
+      resource &&
+      (branchResource || result.etag || ttl > 0 || refreshTtl !== undefined)
+    )
       session.next[resource] = result;
     if (!token) {
       if (!cached.has(key) && cached.size >= 512)
@@ -233,7 +265,19 @@ export async function githubGet(
   const work = load();
   requests.set(key, work);
   try {
-    return await work;
+    return observed(await work);
+  } catch (error) {
+    // Keep the comparison baseline without advancing its age or serving it.
+    // Authenticated Actions reads still revalidate on every refresh round.
+    if (
+      session &&
+      !session.denied &&
+      resource === actionsPath &&
+      refreshTtl === 0 &&
+      previous
+    )
+      session.next[resource] = previous;
+    throw error;
   } finally {
     if (requests.get(key) === work) requests.delete(key);
   }

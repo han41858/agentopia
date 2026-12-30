@@ -134,12 +134,14 @@ function comment(value: unknown) {
 export function compactReportBody(path: string, body: unknown) {
   if (path === repositoryCachePath)
     return pick(body, ['default_branch', 'private']);
-  if (path === branchListCachePath)
-    return list(body, (value) => {
-      const result = pick(value, ['name', 'commit']);
-      nested(result, 'commit', (commit) => pick(commit, ['sha']));
-      return result;
-    });
+  const branchHead = (value: unknown) => {
+    const result = pick(value, ['name', 'commit']);
+    nested(result, 'commit', (commit) => pick(commit, ['sha']));
+    return result;
+  };
+  if (path === branchListCachePath) return list(body, branchHead);
+  if (path.startsWith('/branches/')) return branchHead(body);
+  if (path.startsWith('/compare/')) return pick(body, ['ahead_by']);
   if (path.includes('/comments?')) return list(body, comment);
   if (path.startsWith('/commits/')) {
     const result = pick(body, ['check_runs']);
