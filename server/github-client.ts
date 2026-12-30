@@ -225,6 +225,11 @@ async function fetchGraphqlResult<T>(
   recordRefreshGraphqlCost(
     response.ok ? body?.data?.agentopiaRateLimit?.cost : undefined,
   );
+  // Cost-field errors are optional; requested-data errors remain actionable.
+  if (body?.data && body.errors)
+    body.errors = body.errors.filter(
+      ({ path }) => path?.[0] !== 'agentopiaRateLimit',
+    );
   const limited =
     response.status === 429 ||
     body?.errors?.some(({ type }) => type === 'RATE_LIMITED') ||
@@ -235,11 +240,6 @@ async function fetchGraphqlResult<T>(
   if (!response.ok || limited)
     throw rememberRateLimit(responseError(response, Boolean(limited)));
   if (!body) throw new GitHubError(502);
-  // An error in the optional cost field must not invalidate the requested data.
-  if (body.errors && body.data)
-    body.errors = body.errors.filter(
-      ({ path }) => path?.[0] !== 'agentopiaRateLimit',
-    );
   return body as GraphqlResult<T>;
 }
 

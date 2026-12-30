@@ -101,9 +101,7 @@ export default async function handler(
         cost: measured.cost,
         averageCost: measured.averageCost,
         refresh: refresh
-          ? result.status === 200
-            ? { ...measured.usage, graphqlPoints: measured.cost.graphqlPoints }
-            : {}
+          ? { ...measured.usage, graphqlPoints: measured.cost.graphqlPoints }
           : undefined,
       };
   if (snapshot && debugMetrics) {
