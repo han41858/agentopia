@@ -25,6 +25,7 @@ export async function request<T>(
   ticket?: string,
   repeat?: boolean,
   reportRevision?: string,
+  refreshCycle?: string,
 ): Promise<T> {
   const response = await fetch(`/api/github?${params}`, {
     signal,
@@ -41,6 +42,9 @@ export async function request<T>(
       ...(reportRevision === undefined
         ? {}
         : { 'X-Agentopia-Report-Revision': reportRevision }),
+      ...(refreshCycle === undefined
+        ? {}
+        : { 'X-Agentopia-Refresh-Cycle': refreshCycle }),
     },
   });
   const header = response.headers.get('X-Agentopia-GitHub-Usage');
@@ -91,6 +95,9 @@ export async function requestRefreshReport(
 ) {
   let usage: RefreshConsumption | undefined;
   let attempted = false;
+  const cycle = Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) =>
+    part.toString(16).padStart(8, '0'),
+  ).join('');
   async function load(revision: string) {
     let current: RefreshConsumption | undefined;
     try {
@@ -104,6 +111,7 @@ export async function requestRefreshReport(
         ticket,
         repeat,
         revision,
+        attempted ? `${cycle}:recovery` : cycle,
       );
     } finally {
       // The recovery request is part of the same refresh round.

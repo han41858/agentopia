@@ -109,7 +109,7 @@ async function loadSubIssuesRoute(
   const page = url.searchParams.get('page') ?? '1';
   if (!/^[1-9]\d{0,11}$/.test(subIssues) || !/^[1-9]\d{0,5}$/.test(page))
     return reply(400, { error: '조회할 서브 이슈를 확인해 주세요.' });
-  recordUsageTarget(region.slug, 'sub-issues');
+  recordUsageTarget(`${region.slug}#${subIssues}`, 'sub-issues');
   return reply(
     200,
     await readSubIssues(region, Number(subIssues), Number(page), authorization),
@@ -137,7 +137,7 @@ async function loadActivitySummaryRoute(
   );
   if (fields?.length !== requested?.length)
     return reply(400, { error: '조회할 GitHub 활동을 확인해 주세요.' });
-  recordUsageTarget(region.slug, `summary-${summary}`);
+  recordUsageTarget(`${region.slug}#${number}`, `summary-${summary}`);
   return reply(
     200,
     await activitySummary(region, summary, number, authorization, fields),
@@ -160,7 +160,7 @@ async function loadActivityPageRoute(
     !/^[1-9]\d{0,3}$/.test(page)
   )
     return reply(400, { error: '조회할 GitHub 활동을 확인해 주세요.' });
-  recordUsageTarget(region.slug, `activity-${activity}`);
+  recordUsageTarget(`${region.slug}#${number}`, `activity-${activity}`);
   return reply(
     200,
     await activityPage(region, activity, number, Number(page), authorization),
@@ -301,7 +301,7 @@ async function loadRepoRoute(
     return reply(200, await repositoryInfo(region, authorization));
   }
   if (pull !== null) {
-    recordUsageTarget(region.slug, 'reviews');
+    recordUsageTarget(`${region.slug}#${pull}`, 'reviews');
     return reply(200, await pullReviews(region, pull, authorization));
   }
   return loadReportRoute(

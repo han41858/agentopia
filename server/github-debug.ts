@@ -63,13 +63,18 @@ type Measurement = Record<QuotaResource, CostReading> & {
   target?: { subject: string; kind: string };
   counters: RefreshCounters;
 };
-type MeasurementScope = { scope: string; repeat?: boolean };
+type MeasurementScope = {
+  scope: string;
+  repeat?: boolean;
+  cycle?: { id: string; recovery: boolean };
+};
+type CostSample = { cost: RequestCost; cycleId?: string };
 
 const quotas = {
   core: new Map<string, CoreUsage>(),
   graphql: new Map<string, CoreUsage>(),
 };
-const recentCosts = new Map<string, RequestCost[]>();
+const recentCosts = new Map<string, CostSample[]>();
 const costWindow = 8;
 const refresh = new AsyncLocalStorage<Measurement>();
 
@@ -91,22 +96,45 @@ function confirmedCost(reading: CostReading) {
   return reading.pending || reading.uncertain ? undefined : reading.consumed;
 }
 
+function addKnownCosts(first?: number, second?: number) {
+  return first === undefined || second === undefined
+    ? undefined
+    : first + second;
+}
+
 function recordAverage(
-  { scope, repeat }: MeasurementScope,
+  { scope, repeat, cycle }: MeasurementScope,
   { subject, kind }: NonNullable<Measurement['target']>,
   cost: RequestCost,
-): RequestCost {
+): RequestCost | undefined {
   const key = JSON.stringify([scope, subject, kind, repeat]);
   const samples = recentCosts.get(key) ?? [];
-  samples.push(cost);
-  if (samples.length > costWindow) samples.shift();
+  if (cycle?.recovery) {
+    const previous = samples.find((sample) => sample.cycleId === cycle.id);
+    // Do not record a partial round if the original sample is unavailable.
+    if (!previous) return undefined;
+    previous.cost = {
+      coreRequests: addKnownCosts(
+        previous.cost.coreRequests,
+        cost.coreRequests,
+      ),
+      graphqlPoints: addKnownCosts(
+        previous.cost.graphqlPoints,
+        cost.graphqlPoints,
+      ),
+    };
+    previous.cycleId = undefined;
+  } else {
+    samples.push({ cost, cycleId: cycle?.id });
+    if (samples.length > costWindow) samples.shift();
+  }
   recentCosts.delete(key);
   if (recentCosts.size >= 512)
     recentCosts.delete(recentCosts.keys().next().value!);
   recentCosts.set(key, samples);
 
   function average(resource: keyof RequestCost) {
-    const known = samples.flatMap((sample) => sample[resource] ?? []);
+    const known = samples.flatMap((sample) => sample.cost[resource] ?? []);
     return known.length
       ? known.reduce((sum, value) => sum + value, 0) / known.length
       : undefined;

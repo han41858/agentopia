@@ -215,3 +215,82 @@ test('measures GraphQL cost and quota independently with debugging off', async (
   assert.equal(fetch.mock.callCount(), 6);
   assert.equal(log.mock.callCount(), 0);
 });
+
+async function readUsage(
+  query: string,
+  requestHeaders: Record<string, string>,
+) {
+  let usage: GitHubDebugSnapshot | undefined;
+  await handler(
+    {
+      method: 'GET',
+      url: `/api/github?${query}`,
+      headers: requestHeaders,
+    } as unknown as IncomingMessage,
+    {
+      writeHead(status: number, responseHeaders: Record<string, string>) {
+        assert.equal(status, 200);
+        usage = JSON.parse(
+          responseHeaders['X-Agentopia-GitHub-Usage'],
+        ) as GitHubDebugSnapshot;
+      },
+      end() {},
+    } as unknown as ServerResponse,
+  );
+  assert.ok(usage);
+  return usage;
+}
+
+test('keeps activity averages separate by issue without exposing the target number', async (t) => {
+  t.mock.method(console, 'debug', () => {});
+  t.mock.method(Date, 'now', () => 1_800_000_000_000);
+  const calls = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json([], { headers }),
+  );
+  const read = (number: number) =>
+    readUsage(
+      `repo=fixture/usage-target&activity=comments&number=${number}`,
+      {},
+    );
+
+  assert.equal((await read(91426372)).averageCost?.coreRequests, 1);
+  const cached = await read(91426372);
+  assert.equal(cached.cost?.coreRequests, 0);
+  assert.equal(cached.averageCost?.coreRequests, 0.5);
+  const other = await read(91426373);
+  assert.equal(other.averageCost?.coreRequests, 1);
+  assert.equal(other.target, 'activity-comments');
+  assert.doesNotMatch(JSON.stringify(other), /fixture\/usage-target|91426373/);
+  assert.equal(calls.mock.callCount(), 2);
+});
+
+test('records a report recovery as part of one round while preserving request costs', async (t) => {
+  t.mock.method(console, 'debug', () => {});
+  const calls = t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const { pathname } = new URL(input);
+    if (pathname.endsWith('/actions/runs'))
+      return Response.json({ workflow_runs: [] }, { headers });
+    assert.match(pathname, /\/(issues|pulls)$/);
+    return Response.json([], { headers });
+  });
+  const read = (cycle: string) =>
+    readUsage('repo=fixture/usage-recovery&measure=refresh&history=cached', {
+      authorization: 'Bearer usage_recovery_fixture',
+      'x-agentopia-report-revision': 'none',
+      'x-agentopia-refresh-repeat': '1',
+      'x-agentopia-refresh-cycle': cycle,
+    });
+
+  assert.equal(
+    (await read(`${'a'.repeat(32)}:recovery`)).averageCost,
+    undefined,
+  );
+  assert.equal((await read('b'.repeat(32))).averageCost?.coreRequests, 3);
+  const cycle = 'c'.repeat(32);
+  assert.equal((await read(cycle)).cost?.coreRequests, 3);
+  const recovery = await read(`${cycle}:recovery`);
+  assert.equal(recovery.cost?.coreRequests, 3);
+  assert.equal(recovery.refresh?.consumed, 3);
+  assert.equal(recovery.averageCost?.coreRequests, 4.5);
+  assert.equal(calls.mock.callCount(), 12);
+});

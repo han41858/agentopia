@@ -2262,6 +2262,36 @@ for (const mode of ['world', 'simple'] as const) {
   });
 }
 
+test('리포트 복구 요청은 같은 갱신 회차를 사용한다', async ({ page }) => {
+  await mockGitHub(page);
+  await seedSettings(page, [alpha], 'simple');
+  const cycles: (string | undefined)[] = [];
+  const version = 'a'.repeat(64);
+  await page.route('**/api/github?**', (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (params.get('measure') !== 'refresh') return route.fallback();
+    cycles.push(request.headers()['x-agentopia-refresh-cycle']);
+    if (cycles.length === 1)
+      return route.fulfill({
+        json: { reportUnchanged: true, reportRevision: version },
+      });
+    return route.fulfill({ json: { ...alphaReport, reportRevision: version } });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /^이슈 #1 · / })).toBeVisible();
+  await settled(page);
+  expect(cycles).toHaveLength(2);
+  expect(cycles[0]).toMatch(/^[0-9a-f]{32}$/);
+  expect(cycles[1]).toBe(`${cycles[0]}:recovery`);
+
+  await page.getByRole('button', { name: '새로 고침' }).click();
+  await expect.poll(() => cycles.length).toBe(3);
+  expect(cycles[2]).toMatch(/^[0-9a-f]{32}$/);
+  expect(cycles[2]).not.toBe(cycles[0]);
+});
+
 for (const width of [390, 1280]) {
   test(`${width}px: 갱신 실패를 확인 중으로 표시하고 다음 성공에서 복구한다`, async ({
     page,
