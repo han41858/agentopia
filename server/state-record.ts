@@ -99,7 +99,11 @@ function readCommonState(common: unknown): AutomationState | undefined {
     (state.phase === 'revision' || state.phase === 'ci_repair');
   // Waiting for a person to check the preview keeps its own display.
   const preview =
-    state.status === 'needs_human' && state.reasonCode === 'awaiting_preview';
+    (state.status === 'needs_human' &&
+      state.reasonCode === 'awaiting_preview') ||
+    (state.status === 'waiting_merge' &&
+      state.phase === 'preview' &&
+      state.reasonCode === 'waiting_preview');
   const status = revision
     ? 'revising'
     : preview

@@ -440,6 +440,7 @@ export async function getReport(
   const awaitingPreviews = new Map(
     [...automation.values()].flatMap(({ record, run }) =>
       record?.state.status === 'awaiting_preview' &&
+      record.state.reasonCode !== 'waiting_preview' &&
       record.state.pullNumber &&
       run?.status === 'completed' &&
       run.conclusion === 'success' &&
