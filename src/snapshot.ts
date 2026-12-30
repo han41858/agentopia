@@ -57,7 +57,7 @@ export function partyStates(report: Report) {
         quest.developer,
         quest.reviewer,
         quest.victory,
-        quest.adventurers,
+        quest.partyRoles ?? quest.adventurers,
         quest.activity,
         quest.reopened,
         quest.workPull,
@@ -81,7 +81,7 @@ export function partyStates(report: Report) {
         pull.issues,
         pull.quality,
         pull.ciParticipated,
-        pull.adventurers,
+        pull.partyRoles ?? pull.adventurers,
       ]),
     ]),
   ]);

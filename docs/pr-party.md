@@ -2,9 +2,7 @@
 
 열린 PR의 커밋 표본에서 메시지 끝에 있는 `Co-authored-by` 트레일러가 `Codex <noreply@openai.com>` 또는 `Claude <noreply@anthropic.com>`와 일치하면 개발 참여로 표시합니다. 인증 조회에서 받은 신뢰할 수 있는 봇의 제출 리뷰와 기존 검증을 통과한 워크플로 리뷰 기록은 리뷰 참여로 표시합니다. 이전 커밋의 리뷰는 새 HEAD에 대한 승인이 아닙니다. 일반 댓글이나 리뷰 요청으로는 역할을 추가하지 않습니다.
 
-한 AI가 두 역할을 맡아도 캐릭터는 하나입니다. 커밋과 제출 리뷰는 참여 이력이므로, 작업 중 표시는 기존 워크플로 근거가 있을 때만 나타납니다. 기존 조회 범위 안에서 확인된 이력만 표시하므로 캐릭터가 없다고 해서 참여하지 않았다는 뜻은 아닙니다.
-
-이슈·PR 리포트의 선택 필드 `partyRoles`는 기존 화면과 별도로 파티장·개발자·검토자·검증자를 역할당 한 번 집계합니다. 같은 공급자는 여러 역할에 참여할 수 있으며, 한 역할에서 확인된 공급자와 모델은 함께 보존합니다. 현재 실행 시도에서 단계가 확인된 역할만 활성화하며, 단계가 확인되지 않은 실행은 기존 이슈 파티장 표시로 돌아갑니다. 현재 PR HEAD의 CI가 동시에 실행되면 검증자도 활성화될 수 있습니다. 조회 실패 시에는 참여 이력만 남기고 활성은 끕니다. 이 필드가 없는 이전 리포트도 그대로 읽을 수 있습니다.
+두 지도 모드 모두 `partyRoles`에서 확인된 파티장·개발자·검토자·검증자를 역할당 한 번 표시합니다. 같은 공급자가 여러 역할을 맡을 수 있으며, 공급자와 모델은 상세에 표시합니다. 커밋과 제출 리뷰는 참여 이력이며 현재 실행의 근거가 확인될 때만 역할을 활성화합니다. 캐릭터가 없다는 것은 기존 조회 범위에서 역할을 확인하지 못했다는 뜻입니다. 이전·부분 스냅샷 처리는 [이슈 파티](issue-party.md)와 같습니다.
 
 ## 상태 배지의 귀속
 
@@ -18,7 +16,7 @@ PR 시설에는 그 PR에서 생긴 상태만 표시합니다. CI 실행 대기,
 
 For open PRs, the commit sample attributes development to Codex or Claude when a trailing `Co-authored-by` entry matches the identity listed above. Submitted reviews by trusted bots from authenticated lookups and workflow review records that pass existing checks count as review participation. A review of an earlier commit does not approve the current HEAD. Ordinary comments and review requests do not add roles.
 
-Each AI appears once, even when it has both roles. Commits and submitted reviews record past participation; only existing workflow evidence can mark a character as working. A missing character means no evidence was found within the existing lookup window, not that the AI never participated.
+Both map modes show each confirmed role once using `partyRoles`. A provider can fill multiple roles; the details list confirmed providers and models. Commits and submitted reviews record participation, not activity. A missing character means the role was not confirmed within the existing lookup window. Older and partial snapshots follow the same rules as [issue parties](issue-party.md).
 
 For v3, preview approval requires a trusted issue checkpoint for a successful run attempt, the current PR and HEAD, and its published Vercel link. The preparing badge requires observed preparation evidence for the current HEAD. Older engines keep their existing PR notice and status check flow.
 

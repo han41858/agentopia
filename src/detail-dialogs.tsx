@@ -36,6 +36,8 @@ import {
 } from './activity-browser.tsx';
 import type { IssueActivityKind } from './activity-browser.tsx';
 import { SubIssueSection } from './sub-issues.tsx';
+import { PartyDetails } from './characters.tsx';
+import { issueParty, pullParty } from './party-display.ts';
 import './workflow-runs.css';
 
 const workflowRunTime = new Intl.DateTimeFormat('ko-KR', {
@@ -188,6 +190,7 @@ export function QuestDetail({
       {evidence && !evidenceRun && evidence.url !== headingStatus?.url && (
         <OutLink item={evidence} />
       )}
+      <PartyDetails members={issueParty(quest)} />
       <WorkflowRuns runs={runs} evidenceUrl={evidenceRun?.url} />
       {visited.map((kind) => (
         <div key={kind} hidden={selected !== kind}>
@@ -377,6 +380,7 @@ export function PullDetail({
           ))}
         </ul>
       )}
+      <PartyDetails members={pullParty(pull)} />
       <WorkflowRuns runs={pull.runs} />
     </Dialog>
   );

@@ -395,7 +395,7 @@ test.describe('왕국 기본 표시', () => {
     await expect(facilities.nth(0)).toHaveAttribute('data-facility', 'forge');
     await expect(facilities.nth(1)).toHaveAttribute('data-facility', 'wall');
     await expect(facilities.nth(2)).toHaveAttribute('data-facility', 'library');
-    await expect(facilities.nth(0)).toHaveAccessibleName(/Codex · 개발 중/);
+    await expect(facilities.nth(0)).toHaveAccessibleName(/개발자 · 개발 중/);
     await expect(facilities.nth(1)).toHaveAccessibleName(/실행 실패/);
     await expect(facilities.nth(2)).toHaveAccessibleName(/초안/);
 
@@ -545,7 +545,13 @@ test.describe('왕국 기본 표시', () => {
         const marker = kingdom.getByRole('button', {
           name: new RegExp(`^${id} · `),
         });
-        await expect(marker).toHaveAttribute('title', `${id} · ${title}`);
+        await expect
+          .poll(async () =>
+            (await marker.getAttribute('title'))?.startsWith(
+              `${id} · ${title}`,
+            ),
+          )
+          .toBe(true);
         await expect(marker.locator('[title], svg title')).toHaveCount(0);
         await marker.click();
 
@@ -558,7 +564,8 @@ test.describe('왕국 기본 표시', () => {
       }
 
       const working = kingdom.getByRole('button', { name: /^PR #11 · / });
-      await expect(working).toHaveAccessibleName(/Codex · 개발 중/);
+      await expect(working).toHaveAccessibleName(/개발자 · 개발 중/);
+      await expect(working).toHaveAttribute('title', /개발자 · 개발 중/);
       await expect(working.locator('.adventurer').first()).toBeAttached();
       await expect(working.locator('[title], svg title')).toHaveCount(0);
     });
@@ -623,14 +630,14 @@ test.describe('왕국 기본 표시', () => {
       const facilityIdleLeader = facility.locator('.resting-party-leader');
       const facilityActiveLeader = facility.locator('.working-party-leader');
       const activeLeader = party.locator('.working-party-leader');
-      await expect(facility).toHaveAccessibleName(/Claude · 대기/);
+      await expect(facility).toHaveAccessibleName(/검토자 · 대기/);
       await expect(facility).not.toHaveAccessibleName(/GitHub Actions/);
       await expect(facilityIdleLeader).toHaveCount(0);
       await expect(facilityActiveLeader).toHaveCount(0);
 
       quest = { ...quest, stage: 'idle', adventurers: [reviewers] };
       await page.reload();
-      await expect(marker).toHaveAccessibleName(/Claude · 대기/);
+      await expect(marker).toHaveAccessibleName(/검토자 · 대기/);
       await expect(marker).not.toHaveAccessibleName(/GitHub Actions/);
       await expect(leader).toHaveCount(0);
       await expect(activeLeader).toHaveCount(0);
@@ -642,7 +649,7 @@ test.describe('왕국 기본 표시', () => {
         adventurers: [],
       };
       await page.reload();
-      await expect(marker).toHaveAccessibleName(/GitHub · 대기/);
+      await expect(marker).toHaveAccessibleName(/파티장 · 대기/);
       await expect(leader).toBeVisible();
       await expect(party.locator('.adventurer-glyph')).toHaveCount(0);
 
@@ -682,11 +689,13 @@ test.describe('왕국 기본 표시', () => {
           'data-display-mode',
           mode,
         );
-        await expect(marker).toHaveAccessibleName(/GitHub · 자동화 실행 중/);
+        await expect(marker).toHaveAccessibleName(/파티장 · 자동화 실행 중/);
         await expect(marker).not.toHaveAccessibleName(/CI 실행 중/);
         await expect(activeLeader).toBeVisible();
         await expect(activeLeader).toHaveCSS('opacity', '1');
-        await expect(facilityActiveLeader).toHaveCSS('opacity', '1');
+        await expect(
+          facility.locator('[data-party-role="validator"][data-active]'),
+        ).toBeVisible();
         await expect(moving).toHaveCount(0);
 
         await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -716,7 +725,7 @@ test.describe('왕국 기본 표시', () => {
         quest = assigned;
         forge = { ...initialForge, automationParticipated: true };
         await page.reload();
-        await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
+        await expect(marker).toHaveAccessibleName(/개발자 · 개발 중/);
         await expect(marker).not.toHaveAccessibleName(/자동화 실행 중/);
         await expect(activeLeader).toHaveCount(0);
         await expect(leader).toBeVisible();
@@ -735,7 +744,7 @@ test.describe('왕국 기본 표시', () => {
       if (initialViewport) await page.setViewportSize(initialViewport);
       forge = initialForge;
       quest = { ...assigned, workActive: undefined };
-      await expect(marker).toHaveAccessibleName(/Codex · 개발 중/);
+      await expect(marker).toHaveAccessibleName(/개발자 · 개발 중/);
       await expect(moving).toHaveCount(1);
       await expect(moving).toHaveClass(/codex active develop/);
 
@@ -746,7 +755,7 @@ test.describe('왕국 기본 표시', () => {
       };
       await page.reload();
       await expect(marker).toHaveAccessibleName(
-        /Codex · 대기 · Claude · 리뷰 중/,
+        /개발자 · 대기 · 검토자 · 리뷰 중/,
       );
       await expect(moving).toHaveCount(1);
       await expect(moving).toHaveClass(/claude active review/);
@@ -758,13 +767,11 @@ test.describe('왕국 기본 표시', () => {
       };
       forge = { ...forge, automationParticipated: true };
       await page.reload();
-      await expect(marker).toHaveAccessibleName(/Codex · 대기/);
-      await expect(marker).toHaveAccessibleName(/GitHub · 대기/);
+      await expect(marker).toHaveAccessibleName(/개발자 · 대기/);
+      await expect(marker).toHaveAccessibleName(/파티장 · 대기/);
       await expect(leader).toBeVisible();
       await expect(moving).toHaveCount(0);
-      await expect(facility).toHaveAccessibleName(
-        /GitHub Actions · 자동화 실행 기록/,
-      );
+      await expect(facility).toHaveAccessibleName(/파티장 · 대기/);
       await expect(facilityIdleLeader).toBeVisible();
       await expect(facilityActiveLeader).toHaveCount(0);
 
@@ -775,7 +782,7 @@ test.describe('왕국 기본 표시', () => {
       };
       await page.reload();
       await expect(marker).toHaveAccessibleName(
-        /Codex · 대기 · Claude · 리뷰 중/,
+        /개발자 · 대기 · 검토자 · 리뷰 중/,
       );
       await expect(leader).toBeVisible();
       await expect(moving).toHaveCount(1);
@@ -790,9 +797,9 @@ test.describe('왕국 기본 표시', () => {
         adventurers: [],
       };
       await page.reload();
-      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 대기 중$/);
+      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 대기 중/);
       await expect(leader).toBeVisible();
-      await expect(moving).toHaveCount(0);
+      await expect(party.locator('[data-active]')).toHaveCount(0);
 
       quest = {
         ...quest,
@@ -813,12 +820,17 @@ test.describe('왕국 기본 표시', () => {
       await expect(facility).toHaveAccessibleName(
         /GitHub Actions · CI 실행 중/,
       );
-      await expect(facility).not.toHaveAccessibleName(/CI 실행 기록/);
-      await expect(facilityActiveLeader).toBeVisible();
-      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 실행 중$/);
+      await expect(facilityActiveLeader).toHaveCount(0);
+      await expect(
+        facility.locator('[data-party-role="validator"][data-active]'),
+      ).toBeVisible();
+      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 실행 중/);
       await expect(party).toBeVisible();
-      await expect(activeLeader).toBeVisible();
-      await expect(leader).toHaveCount(0);
+      await expect(activeLeader).toHaveCount(0);
+      await expect(leader).toBeVisible();
+      await expect(
+        marker.locator('[data-party-role="validator"][data-active]'),
+      ).toBeVisible();
 
       await expect(marker).not.toHaveClass(/blocked/);
       await expect(marker).not.toHaveAttribute('data-recovery', 'failed');
@@ -833,17 +845,19 @@ test.describe('왕국 기본 표시', () => {
       forge = { ...forge, stage: 'reviewing', adventurers: [activeReviewer] };
       await page.reload();
       await expect(marker).toHaveAccessibleName(/이슈 열림 · 리뷰 중/);
-      await expect(marker).toHaveAccessibleName(
-        /GitHub Actions · CI 실행 중 · Claude · 리뷰 중/,
-      );
-      await expect(activeLeader).toBeVisible();
-      await expect(leader).toHaveCount(0);
+      await expect(marker).toHaveAccessibleName(/검토자 · 리뷰 중/);
+      await expect(marker).not.toHaveAccessibleName(/CI 실행 중/);
+      await expect(activeLeader).toHaveCount(0);
+      await expect(leader).toBeVisible();
       await expect(moving).toHaveClass(/claude active review/);
       await expect(facility).toHaveAttribute('data-stage', 'reviewing');
       await expect(facility).toHaveAccessibleName(
         /GitHub Actions · CI 실행 중/,
       );
-      await expect(facilityActiveLeader).toBeVisible();
+      await expect(facilityActiveLeader).toHaveCount(0);
+      await expect(
+        facility.locator('[data-party-role="validator"][data-active]'),
+      ).toBeVisible();
       await expect(facilityIdleLeader).toHaveCount(0);
 
       quest = {
@@ -861,15 +875,14 @@ test.describe('왕국 기본 표시', () => {
       };
       await page.reload();
       await expect(facility).toHaveAccessibleName(
-        /GitHub Actions · CI 실행 기록/,
+        /검토자 · 대기 · 검증자 · 대기/,
       );
-      await expect(facility).toHaveAccessibleName(/Claude · 대기/);
-      await expect(facilityIdleLeader).toBeVisible();
+      await expect(facilityIdleLeader).toHaveCount(0);
       await expect(facilityActiveLeader).toHaveCount(0);
-      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 성공$/);
+      await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 성공/);
       await expect(leader).toBeVisible();
       await expect(activeLeader).toHaveCount(0);
-      await expect(moving).toHaveCount(0);
+      await expect(party.locator('[data-active]')).toHaveCount(0);
 
       quest = {
         ...quest,
@@ -915,11 +928,14 @@ test.describe('왕국 기본 표시', () => {
     const expectParties = async () => {
       await expect(issue).toBeVisible();
       await expect(issue.locator('.adventurer-party')).toHaveCount(0);
-      await expect(developing).toHaveAccessibleName(/Codex · 개발 중/);
-      await expect(
-        developing.locator('.adventurer-glyph.codex.active.develop'),
-      ).toBeVisible();
-      await expect(reviewing).toHaveAccessibleName(/Claude · 리뷰 중/);
+      // This older checkpoint names a developer but has no development phase.
+      await expect(developing).toHaveAccessibleName(/파티장 · 실행 중/);
+      await expect(developing).toHaveAccessibleName(/개발자 · 대기/);
+      await expect(developing.locator('.working-party-leader')).toBeVisible();
+      await expect(developing.locator('.adventurer-glyph.active')).toHaveCount(
+        0,
+      );
+      await expect(reviewing).toHaveAccessibleName(/검토자 · 리뷰 중/);
       await expect(
         reviewing.locator('.adventurer-glyph.claude.active.review'),
       ).toBeVisible();
@@ -928,10 +944,12 @@ test.describe('왕국 기본 표시', () => {
     await expect(display).toHaveAttribute('data-display-mode', 'world');
     const legendToggle = page.getByRole('button', { name: '범례' });
     const worldLegend = page.getByRole('list', { name: '기본 파티 구성' });
-    const legendNames = ['GitHub', 'Codex', 'Claude', 'Grok', 'Gemini'];
+    const legendNames = ['파티장', '기획자', '개발자', '검토자', '검증자'];
     await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(worldLegend).toBeHidden();
-    await legendToggle.click();
+    await legendToggle.focus();
+    await legendToggle.press('Enter');
+    await expect(legendToggle).toBeFocused();
     await expect(legendToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(worldLegend.getByRole('listitem')).toHaveText(legendNames);
     for (const sprite of ['adventurerGrok', 'adventurerGemini']) {
@@ -947,15 +965,132 @@ test.describe('왕국 기본 표시', () => {
     }
     await simpleMode.click();
     await expect(display).toHaveAttribute('data-display-mode', 'simple');
-    await expect(
-      page.getByRole('list', { name: '활동 범례' }).getByRole('listitem'),
-    ).toHaveText(legendNames);
+    const simpleLegend = page.getByRole('list', { name: '활동 범례' });
+    await expect(simpleLegend.getByRole('listitem')).toHaveText(legendNames);
+    const badges = await simpleLegend.locator('img').evaluateAll((images) =>
+      images.map((image) => {
+        const svg = decodeURIComponent(image.getAttribute('src') ?? '');
+        return svg.match(/<text\b[^>]*>([^<]+)<\/text>/)?.[1];
+      }),
+    );
+    expect(badges).toEqual(['장', '기', '개', '검', '증']);
     await expectParties();
 
-    await legendToggle.click();
+    await legendToggle.press('Space');
     await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByRole('list', { name: '활동 범례' })).toBeHidden();
+    await expect(simpleLegend).toBeHidden();
   });
+
+  for (const width of [390, 1280]) {
+    for (const mode of ['world', 'simple'] as const) {
+      test(`${width}px ${mode}: 현재 CI, 프리뷰와 부분 조회를 역할별로 표시한다`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        const report = structuredClone(alphaReport);
+        const running = report.forges!.find(({ number }) => number === 11)!;
+        const preview = report.forges!.find(({ number }) => number === 12)!;
+        const manual = report.forges!.find(({ number }) => number === 13)!;
+        const issue = report.quests.find(({ number }) => number === 1)!;
+        running.stage = 'reviewing';
+        running.quality = 'ci';
+        running.partyRoles = [
+          {
+            role: 'validator',
+            providers: [{ service: 'github' }],
+            active: true,
+          },
+          { role: 'reviewer', providers: [{ service: 'codex' }], active: true },
+          { role: 'leader', providers: [{ service: 'github' }] },
+          {
+            role: 'developer',
+            providers: [{ service: 'claude', models: ['sample-development'] }],
+          },
+        ];
+        preview.stage = 'idle';
+        preview.partyRoles = running.partyRoles;
+        preview.recoveryBadge = {
+          kind: 'preview',
+          previewUrl: 'https://alpha-preview.vercel.app',
+        };
+        manual.partyRoles = [];
+        manual.adventurers = running.adventurers;
+        issue.partyRoles = running.partyRoles;
+        issue.issueRecoveryBadge = { kind: 'unverified' };
+        await mockGitHub(page);
+        await page.route('**/api/github?**', async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          if (
+            params.get('repo') === alpha &&
+            params.get('measure') === 'refresh'
+          )
+            await route.fulfill({ json: report });
+          else await route.fallback();
+        });
+        await seedSettings(page, [alpha], mode);
+        await page.goto('/');
+        await settled(page);
+
+        const pr = page.getByRole('button', { name: /^PR #11 · / });
+        const party = pr.locator('[data-party-role]');
+        expect(
+          await party.evaluateAll((rows) =>
+            rows.map((row) => row.getAttribute('data-party-role')),
+          ),
+        ).toEqual(['leader', 'developer', 'reviewer', 'validator']);
+        await expect(pr).toHaveAccessibleName(/CI 실행 중/);
+        await expect(pr).toHaveAccessibleName(
+          /파티장 · 대기 · 개발자 · 대기 · 검토자 · 리뷰 중 · 검증자 · 검증 중/,
+        );
+        await expect(pr).not.toHaveAccessibleName(
+          /Claude|Codex|sample-development/,
+        );
+        await expect(pr).toHaveAttribute('title', /검증자 · 검증 중/);
+        await expect(pr.locator('[data-party-role][data-active]')).toHaveCount(
+          2,
+        );
+        await expect(pr.locator('.marker-running')).toBeVisible();
+        await expect(
+          pr.locator('[data-party-role="reviewer"] .adventurer-avatar'),
+        ).toHaveAttribute('data-sprite', 'adventurerClaude');
+
+        await pr.focus();
+        await pr.press('Enter');
+        const detail = page.getByRole('dialog', {
+          name: 'PR #11',
+          exact: true,
+        });
+        const sources = detail.getByRole('region', { name: '파티' });
+        await expect(
+          sources.getByText('Claude · sample-development'),
+        ).toBeVisible();
+        await expect(sources.getByText('— Codex')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(detail).toBeHidden();
+
+        const waiting = page.getByRole('button', { name: /^PR #12 · / });
+        await expect(waiting.locator('[data-glyph="preview"]')).toBeVisible();
+        await expect(waiting).toHaveAccessibleName(/프리뷰 승인 대기/);
+        for (const marker of [
+          waiting,
+          page.getByRole('button', { name: /^이슈 #1 · / }),
+        ]) {
+          await expect(marker.locator('[data-party-role]')).toHaveCount(4);
+          await expect(marker.locator('[data-active]')).toHaveCount(0);
+          await expect(marker.locator('.marker-running')).toHaveCount(0);
+        }
+        await expect(
+          page
+            .getByRole('button', { name: /^PR #13 · / })
+            .locator('.adventurer-party'),
+        ).toHaveCount(0);
+        await expect(
+          page.locator('.kingdoms [data-sprite="adventurerGemini"]'),
+        ).toHaveCount(0);
+      });
+    }
+  }
 
   test('사이트 아이콘과 홈 화면 아이콘을 제공한다', async ({ page }) => {
     await openWorld(page);
