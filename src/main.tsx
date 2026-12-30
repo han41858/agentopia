@@ -16,7 +16,7 @@ import { createRoot } from 'react-dom/client';
 import {
   ChevronDown,
   ChevronUp,
-  LibraryBig,
+  ListChecks,
   RefreshCw,
   Ticket,
 } from 'lucide-react';
@@ -811,7 +811,7 @@ function App() {
                   openSettings('repository', event.currentTarget)
                 }
               >
-                <LibraryBig size={19} aria-hidden="true" />
+                <ListChecks size={19} aria-hidden="true" />
               </button>
               <button
                 className="connect ticket-button"
