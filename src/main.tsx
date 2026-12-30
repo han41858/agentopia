@@ -176,10 +176,12 @@ function App() {
   for (const repo of repositories) {
     if (repo.sleeping) continue;
     const snapshot = snapshots[repo.slug];
-    if (snapshot?.accessDenied)
+    if (!snapshot) continue;
+    // A skipped branch lookup keeps the answer in the snapshot, so a missing
+    // one means the lookup failed or never answered.
+    if (snapshot.accessDenied || snapshot.private === undefined)
       confirmedPrivate.current.slugs.delete(repo.slug);
-    else if (snapshot?.private !== undefined)
-      confirmedPrivate.current.slugs.set(repo.slug, snapshot.private);
+    else confirmedPrivate.current.slugs.set(repo.slug, snapshot.private);
   }
   const privateKingdoms = new Set(
     repositories

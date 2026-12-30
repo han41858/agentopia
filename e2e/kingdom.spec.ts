@@ -3020,8 +3020,41 @@ test.describe('왕궁 브랜치 워크플로 실패', () => {
         region('alpha').locator('button.kingdom'),
       ).not.toHaveAttribute('data-private');
       await expect(lock('empty')).toHaveCount(1);
+
+      // 확인이 걷힌 채 잠들면 지도와 저장소 관리 모두 자물쇠를 되살리지 않습니다.
+      const toggleSleep = async (action: '잠들기' | '깨우기') => {
+        if (await tools.isVisible()) await tools.click();
+        await page.getByRole('button', { name: '저장소 관리' }).click();
+        await settings
+          .getByRole('button', { name: `${alpha} 왕국 ${action}` })
+          .click();
+        await settings
+          .getByRole('button', { name: '저장', exact: true })
+          .click();
+        await expect(settings).toBeHidden();
+        await settled(page);
+      };
+      await toggleSleep('잠들기');
+      await expect(
+        region('alpha').getByRole('button', {
+          name: 'alpha · 잠든 왕국',
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(lock('alpha')).toHaveCount(0);
+      if (await tools.isVisible()) await tools.click();
+      await page.getByRole('button', { name: '저장소 관리' }).click();
+      const glyphLocks = (slug: string) =>
+        settings.locator(
+          `li[data-repository="${slug}"] .repository-edit-glyph [data-sprite="palaceLock"]`,
+        );
+      await expect(glyphLocks(alpha)).toHaveCount(0);
+      await expect(glyphLocks(empty)).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
+
       branchesFail = false;
-      await refresh();
+      await toggleSleep('깨우기');
       await expect(lock('alpha')).toHaveCount(1);
 
       // 토큰을 해제하면 비공개 왕국이 지도에서 빠지고 자물쇠도 남지 않습니다.
