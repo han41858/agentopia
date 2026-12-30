@@ -1207,6 +1207,11 @@ for (const [mode, base] of [
     state = 'quiet';
     await nextRound(base);
     await expect(refresh).toHaveAttribute('data-status', 'success');
+    if (base === 20) {
+      await nextRound(30);
+      await nextRound(45);
+      await expectWait(67.5);
+    }
   });
 }
 

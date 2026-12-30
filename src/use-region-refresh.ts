@@ -185,15 +185,12 @@ export function useRegionRefresh({
           (result) => result.status === 'rejected' || result.value.needsBase,
         );
         if (fullRound || (probe && needsBase)) {
-          const next = nextRefreshInterval(
+          state.interval = nextRefreshInterval(
             refreshInterval,
             state.interval,
             needsBase,
             false,
           );
-          state.interval = token
-            ? Math.min(next, refreshPeriods(true).actions)
-            : next;
         }
         // An immediate fetch for added kingdoms does not reset the common wait.
         if (fullRound || probe) state.waitFrom = finishedAt;
