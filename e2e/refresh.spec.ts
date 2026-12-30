@@ -1539,7 +1539,14 @@ for (const width of [360, 1280]) {
         ['[data-road-issue="1"] .codex .adventurer-role', 'attack'],
         ['[data-road-issue="3"] .claude .adventurer-avatar', 'review-nod'],
         ['[data-road-issue="3"] .claude .adventurer-role', 'read-scroll'],
-        ['[data-road-issue="4"] .working-party-leader', 'forge-test'],
+        [
+          '[data-road-issue="4"] [data-party-role="validator"][data-active] .adventurer-avatar',
+          'review-nod',
+        ],
+        [
+          '[data-road-issue="4"] [data-party-role="validator"][data-active] .adventurer-role',
+          'read-scroll',
+        ],
         ['[data-road-pr="11"] .codex .adventurer-avatar', 'forge-test'],
         ['[data-road-pr="11"] .codex .adventurer-role', 'forge-hammer'],
         ['[data-road-pr="12"] .facility-tool', 'forge-hammer'],
