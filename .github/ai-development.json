@@ -43,7 +43,6 @@
     "jobs": ["테스트 및 빌드", "UI 테스트"]
   },
   "sequential": true,
-  "closeParent": false,
   "dependencies": {
     "body": true,
     "githubCompletion": true,
@@ -59,18 +58,27 @@
     "maxPathLength": 250
   },
   "limits": {
-    "turns": 24,
-    "reviewTurns": 15,
-    "outputTokens": 32000,
-    "inputBytes": 900000,
+    "turns": 12,
+    "reviewTurns": 10,
+    "outputTokens": 8192,
+    "inputBytes": 350000,
     "edits": 25,
-    "idleTimeout": 120000,
-    "requestTimeout": 900000,
-    "requests": 80,
-    "repairs": 4,
-    "stageRepairs": 2,
+    "idleTimeout": 90000,
+    "requestTimeout": 300000,
+    "requests": 160,
+    "repairs": 6,
+    "stageRepairs": 3,
     "refreshes": 2,
     "attempts": 10,
     "minutes": 65
-  }
+  },
+  "developmentReadOnly": [
+    "package.json",
+    "tsconfig.json",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "prettier.config.mjs",
+    "index.html",
+    "vercel.json"
+  ]
 }

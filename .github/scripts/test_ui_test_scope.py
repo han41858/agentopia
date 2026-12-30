@@ -20,7 +20,7 @@ class ScopeTest(unittest.TestCase):
 
     def test_other_paths_skip_ui_test(self):
         self.assertFalse(scope.affects_ui(["README.md", "docs/development.md", "AGENTS.md",
-                                           ".github/scripts/parent-completion.py", "docs/src/note.md"]))
+                                           ".github/scripts/production-release.py", "docs/src/note.md"]))
         self.assertFalse(scope.affects_ui([]))
 
     def test_candidate_paths_from_stdin(self):

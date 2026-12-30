@@ -45,7 +45,8 @@ export const commonStages: Record<string, Stage> = {
 const commonVersion = 1;
 const code = /^[a-z]+(?:_[a-z]+)*$/;
 const reasonCode = /^[a-z]+(?:_[a-z0-9]+)*$/;
-const commit = /^[a-f0-9]{40}$/;
+// The common engine accepts full Git IDs from SHA-1 and SHA-256 repositories.
+export const automationCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
 function positiveInteger(value: unknown): value is number {
@@ -66,8 +67,8 @@ const commonRequired: Record<string, (value: unknown) => boolean> = {
 
 const commonOptional: Record<string, (value: unknown) => boolean> = {
   pullNumber: positiveInteger,
-  base: (value) => typeof value === 'string' && commit.test(value),
-  head: (value) => typeof value === 'string' && commit.test(value),
+  base: (value) => typeof value === 'string' && automationCommit.test(value),
+  head: (value) => typeof value === 'string' && automationCommit.test(value),
   phase: (value) => typeof value === 'string' && code.test(value),
   developer: (value) => value === 'codex' || value === 'claude',
   reviewer: (value) => value === 'codex' || value === 'claude',

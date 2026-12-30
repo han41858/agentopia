@@ -189,6 +189,8 @@ test('a common object that breaks the format is unsupported', () => {
     ['impossible time', { ...common, updatedAt: '2026-13-40T11:00:00Z' }],
     ['null pullNumber', { ...common, pullNumber: null }],
     ['short head', { ...common, head: head.slice(0, 7) }],
+    ['partial SHA-256', { ...common, head: 'a'.repeat(63) }],
+    ['oversized base', { ...common, base: 'b'.repeat(65) }],
     ['empty base', { ...common, base: '' }],
     ['Korean phase', { ...common, phase: '리뷰 전 CI' }],
     ['unknown developer', { ...common, developer: 'gemini' }],
@@ -465,4 +467,68 @@ test('a CI repair phase shows the repair on the PR while its run is active', () 
     )?.kind,
     'repairing',
   );
+});
+
+test('v2 and v3 checkpoints use the same public stages and preserve provider roles', () => {
+  const activeRun = run(common.runId, {
+    run_attempt: common.attempt,
+    event: 'workflow_dispatch',
+    status: 'in_progress',
+    conclusion: null,
+  });
+  // The v2 engine used internal version 1. Only common.version governs display.
+  for (const [version, reviewer, base, head] of [
+    [1, 'claude', 'a'.repeat(40), 'b'.repeat(40)],
+    [3, 'codex', 'a'.repeat(40), 'b'.repeat(40)],
+    [3, 'codex', 'a'.repeat(64), 'b'.repeat(64)],
+  ] as const) {
+    for (const [status, phase, stage] of [
+      ['developing', 'development', 'developing'],
+      ['developing', 'revision', 'revising'],
+      ['developing', 'ci_repair', 'revising'],
+      ['reviewing', 'review', 'reviewing'],
+      ['waiting_ci', 'ci', 'ci'],
+      ['waiting_merge', 'merge', 'merging'],
+    ] as const) {
+      const record = comment({
+        common: {
+          ...common,
+          head,
+          base,
+          status,
+          phase,
+          developer: 'codex',
+          reviewer,
+        },
+        engine:
+          version === 3
+            ? {
+                version,
+                approval: { models: { profile: 'adaptive' } },
+                execution: { status: 'stopped' },
+              }
+            : { version, status: 'stopped' },
+      });
+      const item = quest([record], [activeRun]);
+      assert.equal(item.stage, stage, phase);
+      assert.equal(
+        item.commit?.url,
+        `https://github.com/han41858/agentopia/commit/${head}`,
+      );
+      const active = item.adventurers?.filter((member) => member.active);
+      if (stage === 'reviewing') {
+        assert.equal(active?.length, 1);
+        assert.equal(active?.[0].agent, reviewer);
+        assert.equal(active?.[0].active, 'review');
+        assert.deepEqual(
+          active?.[0].roles,
+          version === 3 ? ['develop', 'review'] : ['review'],
+        );
+      } else if (stage === 'developing' || stage === 'revising') {
+        assert.equal(active?.[0].active, 'develop');
+      } else {
+        assert.equal(active?.length, 0);
+      }
+    }
+  }
 });
