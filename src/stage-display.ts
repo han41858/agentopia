@@ -75,13 +75,6 @@ export function pullCIIsRunning(pull: PullQuest) {
   );
 }
 
-// Compatibility for snapshots that predate role-based participation.
-export function partyLeaderState(pull: PullQuest) {
-  if (pull.cancelled || pull.merged) return;
-  if (pull.automationActive || pullCIIsRunning(pull)) return 'active';
-  if (pull.ciParticipated || pull.automationParticipated) return 'resting';
-}
-
 export function pullMarkerBadge(pull: PullQuest): RecoveryBadge | undefined {
   const runningCI = pullCIIsRunning(pull);
   const badge =

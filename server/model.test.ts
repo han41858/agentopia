@@ -25,7 +25,7 @@ import { githubResponse } from './github.ts';
 import { failedReportSnapshot, reportSnapshot } from '../src/snapshot.ts';
 import {
   issueMarkerBadge,
-  partyLeaderState,
+  pullCIIsRunning,
   pullMarkerBadge,
   recoveryDetail,
   recoveryGlyph,
@@ -1060,7 +1060,7 @@ test('automation stage display matrix shows each state on the issue or on its PR
     ].filter(Boolean);
     const prFeedback = [
       ...active(forge.adventurers),
-      partyLeaderState(forge) === 'active' ? 'GitHub' : undefined,
+      forge.automationActive || pullCIIsRunning(forge) ? 'GitHub' : undefined,
       badgeKey(prBadge),
     ].filter(Boolean);
     if (sample.terminal) {

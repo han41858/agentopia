@@ -3,7 +3,7 @@ import { blocksPartyActivity, Party } from '../server/party.ts';
 import type { PartyMember, PartyRole } from '../server/party.ts';
 import {
   issueMarkerBadge,
-  partyLeaderState,
+  pullCIIsRunning,
   pullMarkerBadge,
 } from './stage-display.ts';
 
@@ -32,16 +32,21 @@ const legacyRoles = { develop: 'developer', review: 'reviewer' } as const;
 function displayParty(
   confirmed: PartyMember[] | undefined,
   legacy: Adventurer[] = [],
-  leader?: 'active' | 'resting',
+  evidence: { leader?: 'active' | 'resting'; ci?: 'active' | 'resting' } = {},
   canAct: (role: PartyRole) => boolean = () => false,
   showFailure = true,
 ): DisplayMember[] {
   // An empty role list is authoritative. Only older payloads need conversion.
   const party = new Party();
   const fallen = new Set<PartyRole>();
-  if (confirmed === undefined && leader)
-    party.record('leader', 'github').active =
-      leader === 'active' ? true : undefined;
+  if (confirmed === undefined) {
+    for (const role of ['leader', 'validator'] as const) {
+      const state = role === 'leader' ? evidence.leader : evidence.ci;
+      if (!state) continue;
+      party.record(role, 'github');
+      if (state === 'active') party.activate(role);
+    }
+  }
   for (const member of legacy) {
     for (const task of member.roles) {
       const role = legacyRoles[task];
@@ -63,16 +68,20 @@ function displayParty(
 
 export function issueParty(quest: Quest) {
   const badge = issueMarkerBadge(quest);
-  const leader =
-    quest.issueLeader === 'active' &&
-    !quest.issueAutomationRun &&
-    quest.issueCIStatus !== 'running'
-      ? 'resting'
-      : quest.issueLeader;
+  const leader = quest.issueLeader
+    ? quest.issueAutomationRun
+      ? 'active'
+      : 'resting'
+    : undefined;
+  const ci = quest.issueCIStatus
+    ? quest.issueCIStatus === 'running'
+      ? 'active'
+      : 'resting'
+    : undefined;
   return displayParty(
     quest.partyRoles,
     quest.adventurers,
-    leader,
+    { leader, ci },
     (role) =>
       quest.state === 'open' &&
       !blocksPartyActivity(quest.pullRecovery?.badge) &&
@@ -90,7 +99,18 @@ export function pullParty(pull: PullQuest) {
   return displayParty(
     pull.partyRoles,
     pull.adventurers,
-    partyLeaderState(pull),
+    {
+      leader: pull.automationActive
+        ? 'active'
+        : pull.automationParticipated
+          ? 'resting'
+          : undefined,
+      ci: pullCIIsRunning(pull)
+        ? 'active'
+        : pull.ciParticipated
+          ? 'resting'
+          : undefined,
+    },
     () => !pull.cancelled && !pull.merged && !blocksPartyActivity(badge),
     badge?.kind !== 'unverified' && badge?.kind !== 'preview',
   );

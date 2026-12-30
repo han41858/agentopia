@@ -54,7 +54,6 @@ import type { RecoveryGlyphKind } from './stage-display.ts';
 
 export {
   issueMarkerBadge,
-  partyLeaderState,
   pullMarkerBadge,
   recoveryDetail,
   recoveryLabel,

@@ -693,7 +693,9 @@ test.describe('왕국 기본 표시', () => {
         await expect(marker).not.toHaveAccessibleName(/CI 실행 중/);
         await expect(activeLeader).toBeVisible();
         await expect(activeLeader).toHaveCSS('opacity', '1');
-        await expect(facilityActiveLeader).toHaveCSS('opacity', '1');
+        await expect(
+          facility.locator('[data-party-role="validator"][data-active]'),
+        ).toBeVisible();
         await expect(moving).toHaveCount(0);
 
         await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -797,7 +799,7 @@ test.describe('왕국 기본 표시', () => {
       await page.reload();
       await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 대기 중/);
       await expect(leader).toBeVisible();
-      await expect(moving).toHaveCount(0);
+      await expect(party.locator('[data-active]')).toHaveCount(0);
 
       quest = {
         ...quest,
@@ -818,11 +820,17 @@ test.describe('왕국 기본 표시', () => {
       await expect(facility).toHaveAccessibleName(
         /GitHub Actions · CI 실행 중/,
       );
-      await expect(facilityActiveLeader).toBeVisible();
+      await expect(facilityActiveLeader).toHaveCount(0);
+      await expect(
+        facility.locator('[data-party-role="validator"][data-active]'),
+      ).toBeVisible();
       await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 실행 중/);
       await expect(party).toBeVisible();
-      await expect(activeLeader).toBeVisible();
-      await expect(leader).toHaveCount(0);
+      await expect(activeLeader).toHaveCount(0);
+      await expect(leader).toBeVisible();
+      await expect(
+        marker.locator('[data-party-role="validator"][data-active]'),
+      ).toBeVisible();
 
       await expect(marker).not.toHaveClass(/blocked/);
       await expect(marker).not.toHaveAttribute('data-recovery', 'failed');
@@ -846,7 +854,10 @@ test.describe('왕국 기본 표시', () => {
       await expect(facility).toHaveAccessibleName(
         /GitHub Actions · CI 실행 중/,
       );
-      await expect(facilityActiveLeader).toBeVisible();
+      await expect(facilityActiveLeader).toHaveCount(0);
+      await expect(
+        facility.locator('[data-party-role="validator"][data-active]'),
+      ).toBeVisible();
       await expect(facilityIdleLeader).toHaveCount(0);
 
       quest = {
@@ -864,14 +875,14 @@ test.describe('왕국 기본 표시', () => {
       };
       await page.reload();
       await expect(facility).toHaveAccessibleName(
-        /파티장 · 대기 · 검토자 · 대기/,
+        /검토자 · 대기 · 검증자 · 대기/,
       );
-      await expect(facilityIdleLeader).toBeVisible();
+      await expect(facilityIdleLeader).toHaveCount(0);
       await expect(facilityActiveLeader).toHaveCount(0);
       await expect(marker).toHaveAccessibleName(/GitHub Actions · CI 성공/);
       await expect(leader).toBeVisible();
       await expect(activeLeader).toHaveCount(0);
-      await expect(moving).toHaveCount(0);
+      await expect(party.locator('[data-active]')).toHaveCount(0);
 
       quest = {
         ...quest,
