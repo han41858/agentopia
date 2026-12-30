@@ -544,6 +544,18 @@
   width: 22px;
   height: 22px;
 }
+/* The lock overlaps the small palace and is enlarged around its own place so
+   it stays legible without changing the row. */
+.repository-edit-glyph > * {
+  grid-area: 1 / 1;
+}
+.repository-edit-glyph .palace-lock {
+  transform: scale(2.2);
+  transform-origin: 50% 87%;
+}
+[data-display-mode='simple'] .repository-edit-glyph .palace-lock {
+  transform-origin: 65% 68%;
+}
 .repository-edit-name {
   flex: 1;
   min-width: 0;

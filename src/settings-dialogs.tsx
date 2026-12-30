@@ -13,6 +13,7 @@ import { useRepositoryOrder } from './repository-order.ts';
 import { request } from './request.ts';
 import { Dialog } from './dialog.tsx';
 import { kingdomTheme } from './map-markers.tsx';
+import { PalaceLock } from './kingdom-region.tsx';
 import { WorldArt } from './world-art.tsx';
 
 export function TokenDialog({
@@ -84,6 +85,7 @@ export function TokenDialog({
 type RepositoryPanelProps = {
   token: string;
   repositories: Repository[];
+  privateKingdoms: ReadonlySet<string>;
   save: (
     added: Repository[],
     removed: string[],
@@ -108,6 +110,7 @@ export function RepositoryDialog(props: RepositoryPanelProps) {
 function RepositoryPanel({
   token,
   repositories,
+  privateKingdoms,
   save,
   close,
 }: RepositoryPanelProps) {
@@ -513,6 +516,7 @@ function RepositoryPanel({
                         aria-hidden="true"
                       >
                         <WorldArt sprite="palace" size={22} />
+                        {privateKingdoms.has(slug) && <PalaceLock size={22} />}
                       </span>
                       <button
                         className="repository-edit-name"

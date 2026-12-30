@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <title>왕궁 자물쇠</title>
+  <g stroke="#231a3d" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M22.5 37.800v-1.100a1.500 1.500 0 0 1 3 0v1.100" fill="none" stroke-width="2.300" />
+    <path d="M22.500 37.800v-1.100a1.500 1.500 0 0 1 3 0v1.100" fill="none" stroke="#e8e1d1" stroke-width=".900" />
+    <rect x="21.300" y="37.600" width="5.400" height="4.200" rx=".800" fill="#e8e1d1" stroke-width=".700" />
+    <path d="M24 39.200v1.100" fill="none" stroke-width=".800" />
+  </g>
+</svg>
