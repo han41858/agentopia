@@ -517,7 +517,9 @@ test('v2 and v3 checkpoints use the same public stages and preserve provider rol
           ? ['reviewer']
           : stage === 'developing' || stage === 'revising'
             ? ['developer']
-            : [],
+            : stage === 'merging'
+              ? ['leader']
+              : [],
         phase,
       );
       assert.equal(item.stage, stage, phase);

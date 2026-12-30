@@ -4485,6 +4485,29 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     assert.deepEqual(activeRoles(waiting.quest), [], status);
     assert.deepEqual(activeRoles(waiting.forge), [], status);
   }
+  const mergeWait = comment(2, 'waiting_merge', { ...target, phase: 'merge' });
+  const mergeRunning = observe([mergeWait], [development]);
+  assert.deepEqual(activeRoles(mergeRunning.quest), ['leader']);
+  assert.deepEqual(activeRoles(mergeRunning.forge), []);
+  const mergeResting = observe(
+    [mergeWait],
+    [{ ...development, status: 'completed', conclusion: 'success' }],
+  );
+  assert.deepEqual(activeRoles(mergeResting.quest), []);
+  assert.deepEqual(activeRoles(mergeResting.forge), []);
+  const manualMerge = observe(
+    [
+      comment(2, 'waiting_merge', {
+        ...target,
+        phase: 'merge',
+        reasonCode: 'manual_merge',
+      }),
+    ],
+    [development],
+  );
+  assert.deepEqual(activeRoles(manualMerge.quest), []);
+  assert.deepEqual(activeRoles(manualMerge.forge), []);
+
   const waitingCI = observe(
     [comment(2, 'waiting_ci', target)],
     [development, check],

@@ -1270,12 +1270,20 @@ export function makeQuests(
         ].includes(status));
     const held = ['stopped', 'needs_human', 'failed'].includes(status);
     const closing = !stalePartyState && currentAttemptRunning(partyCompletion);
+    // v3 can carry its merge-wait checkpoint into the merge job. The run
+    // alone cannot locate the job, so expose only the existing issue fallback.
+    const mergeFallback =
+      phaseState?.status === 'waiting_merge' &&
+      phaseState.phase === 'merge' &&
+      !phaseState.reasonCode &&
+      currentAttemptRunning(partyRun) &&
+      Boolean(issueAutomationRun);
     const available =
       actionsAvailable &&
       issue.state === 'open' &&
       !reopened &&
       !manuallyStopped &&
-      !waiting;
+      (!waiting || mergeFallback);
     const allowed =
       available &&
       !blocksPartyActivity(pullBadge) &&
@@ -1287,6 +1295,8 @@ export function makeQuests(
         party.record('leader', 'github').active = true;
         if (partyPull?.state === 'open')
           pullParty.record('leader', 'github').active = true;
+      } else if (mergeFallback) {
+        party.record('leader', 'github').active = true;
       } else if (
         currentAttemptRunning(partyRun) &&
         (!partyRun?.pull_requests.length || namedWork) &&
