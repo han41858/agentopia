@@ -138,6 +138,7 @@ test('a valid common object is read on its own', () => {
       phase: 'review',
       developer: 'codex',
       reviewer: 'claude',
+      model: 'reviewer-model',
       reasonCode: undefined,
       reason: '리뷰 중',
     },
@@ -510,6 +511,17 @@ test('v2 and v3 checkpoints use the same public stages and preserve provider rol
             : { version, status: 'stopped' },
       });
       const item = quest([record], [activeRun]);
+      assert.deepEqual(
+        item.partyRoles?.filter(({ active }) => active).map(({ role }) => role),
+        stage === 'reviewing'
+          ? ['reviewer']
+          : stage === 'developing' || stage === 'revising'
+            ? ['developer']
+            : stage === 'merging'
+              ? ['leader']
+              : [],
+        phase,
+      );
       assert.equal(item.stage, stage, phase);
       assert.equal(
         item.commit?.url,
