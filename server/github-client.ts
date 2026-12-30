@@ -1,4 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import {
+  beginRefreshRequest,
+  recordGraphqlQuota,
+  recordRefreshGraphqlCost,
+} from './github-debug.ts';
 import { credentialScope, githubGet, observeGitHub } from './github-query.ts';
 import type { Region } from './model.ts';
 
@@ -127,6 +132,10 @@ export function client(
 
 type GraphqlError = { type?: string; path?: (string | number)[] };
 type GraphqlResult<T> = { errors?: GraphqlError[]; data?: T | null };
+type GraphqlCostData = { agentopiaRateLimit?: { cost?: unknown } | null };
+
+// Read the cost of this query, not the difference between quota snapshots.
+export const graphqlCostField = 'agentopiaRateLimit: rateLimit { cost }';
 
 export const pendingGraphql = new Map<string, Promise<unknown>>();
 
@@ -194,6 +203,7 @@ async function fetchGraphqlResult<T>(
     undefined,
     Boolean(variables.cursor),
   );
+  beginRefreshRequest('graphql');
   const response = await fetch('https://api.github.com/graphql', {
     method: 'POST',
     headers: {
@@ -204,10 +214,17 @@ async function fetchGraphqlResult<T>(
     body: JSON.stringify({ query, variables }),
     redirect: 'error',
     signal: AbortSignal.timeout(9000),
+  }).catch((error) => {
+    recordRefreshGraphqlCost(undefined);
+    throw error;
   });
   observeGitHub(repo, endpoint, 'response', response);
+  recordGraphqlQuota(credentialScope(token), response.headers);
   const body = (await response.json().catch(() => undefined)) as
-    (GraphqlResult<T> & { message?: string }) | undefined;
+    (GraphqlResult<T & GraphqlCostData> & { message?: string }) | undefined;
+  recordRefreshGraphqlCost(
+    response.ok ? body?.data?.agentopiaRateLimit?.cost : undefined,
+  );
   const limited =
     response.status === 429 ||
     body?.errors?.some(({ type }) => type === 'RATE_LIMITED') ||
@@ -218,7 +235,12 @@ async function fetchGraphqlResult<T>(
   if (!response.ok || limited)
     throw rememberRateLimit(responseError(response, Boolean(limited)));
   if (!body) throw new GitHubError(502);
-  return body;
+  // An error in the optional cost field must not invalidate the requested data.
+  if (body.errors && body.data)
+    body.errors = body.errors.filter(
+      ({ path }) => path?.[0] !== 'agentopiaRateLimit',
+    );
+  return body as GraphqlResult<T>;
 }
 
 export function requireGraphqlData<T>(body: GraphqlResult<T>) {

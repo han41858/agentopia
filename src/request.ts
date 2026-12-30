@@ -89,16 +89,49 @@ export async function requestRefreshReport(
   repeat: boolean,
   previous?: VersionedReport,
 ) {
-  const load = (revision: string) =>
-    request<RefreshReportResponse>(
-      params,
-      token,
-      signal,
-      onUsage,
-      ticket,
-      repeat,
-      revision,
-    );
+  let usage: RefreshConsumption | undefined;
+  let attempted = false;
+  async function load(revision: string) {
+    let current: RefreshConsumption | undefined;
+    try {
+      return await request<RefreshReportResponse>(
+        params,
+        token,
+        signal,
+        (measured) => {
+          current = measured;
+        },
+        ticket,
+        repeat,
+        revision,
+      );
+    } finally {
+      // The recovery request is part of the same refresh round.
+      if (attempted) {
+        const limit = usage?.limit ?? current?.limit;
+        usage = {
+          consumed:
+            usage?.consumed !== undefined &&
+            current?.consumed !== undefined &&
+            (usage.limit === undefined ||
+              current.limit === undefined ||
+              usage.limit === current.limit)
+              ? usage.consumed + current.consumed
+              : undefined,
+          limit,
+          graphqlPoints:
+            usage?.graphqlPoints !== undefined &&
+            current?.graphqlPoints !== undefined
+              ? usage.graphqlPoints + current.graphqlPoints
+              : undefined,
+        };
+      } else {
+        usage = current;
+      }
+      attempted = true;
+      onUsage(usage);
+    }
+  }
   let cached = previous;
   let body = await load(cached?.revision ?? 'none');
   if (

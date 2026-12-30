@@ -82,30 +82,37 @@ export default async function handler(
       requestTicketBytes: upload?.size ?? 0,
     };
   };
-  const debug = githubDebugEnabled();
-  const measured =
-    debug && url.searchParams.get('measure') === 'refresh'
-      ? await measureRefresh(load)
-      : undefined;
+  const scope = credentialScope(request.headers.authorization);
+  const repeatHeader = request.headers['x-agentopia-refresh-repeat'];
+  const repeat =
+    repeatHeader === '0' ? false : repeatHeader === '1' ? true : undefined;
+  const refresh = url.searchParams.get('measure') === 'refresh';
+  const debugMetrics = githubDebugEnabled() && refresh;
+  const measured = await measureRefresh(load, { scope, repeat });
   const { result, rejected, requestBytes, requestTicketBytes } =
-    measured?.result ?? (await load());
-  const snapshot: GitHubDebugSnapshot | undefined =
-    debug && !rejected
-      ? {
-          ...githubDebugSnapshot(
-            credentialScope(request.headers.authorization),
-          ),
-          refresh: measured && (result.status === 200 ? measured.usage : {}),
-        }
-      : measured && {};
-  if (snapshot && measured) {
+    measured.result;
+  const snapshot: GitHubDebugSnapshot | undefined = rejected
+    ? debugMetrics
+      ? {}
+      : undefined
+    : {
+        ...githubDebugSnapshot(scope),
+        target: measured.target,
+        cost: measured.cost,
+        averageCost: measured.averageCost,
+        refresh: refresh
+          ? result.status === 200
+            ? { ...measured.usage, graphqlPoints: measured.cost.graphqlPoints }
+            : {}
+          : undefined,
+      };
+  if (snapshot && debugMetrics) {
     const responseBytes = Buffer.byteLength(result.body);
     const responseTicketBytes = result.reportTicketBytes ?? 0;
-    const repeat = request.headers['x-agentopia-refresh-repeat'];
     snapshot.metrics = {
       ...measured.metrics,
       ticket: rejected ? 'rejected' : (measured.metrics.ticket ?? 'bypassed'),
-      repeat: repeat === '0' ? false : repeat === '1' ? true : undefined,
+      repeat,
       requestBytes,
       requestTicketBytes,
       responseBytes,

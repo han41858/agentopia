@@ -7,7 +7,13 @@ export type CoreUsage = {
   reset?: number;
 };
 
-export type RefreshConsumption = { consumed?: number; limit?: number };
+export type RefreshConsumption = {
+  consumed?: number;
+  limit?: number;
+  graphqlPoints?: number;
+};
+type RequestCost = { coreRequests?: number; graphqlPoints?: number };
+type QuotaResource = 'core' | 'graphql';
 type TicketState = 'empty' | 'invalid' | 'expired' | 'accepted';
 type RestMiss =
   | 'notCacheable'
@@ -31,6 +37,10 @@ type RefreshCounters = {
 export type GitHubDebugSnapshot = {
   refresh?: RefreshConsumption;
   core?: CoreUsage;
+  graphql?: CoreUsage;
+  target?: string;
+  cost?: RequestCost;
+  averageCost?: RequestCost;
   metrics?: Omit<RefreshCounters, 'ticket'> & {
     ticket: TicketState | 'bypassed' | 'rejected';
     repeat?: boolean;
@@ -43,24 +53,77 @@ export type GitHubDebugSnapshot = {
     elapsedMs: number;
   };
 };
-type Measurement = {
+type CostReading = {
   consumed: number;
   uncertain: boolean;
+  pending: number;
   limit?: number;
+};
+type Measurement = Record<QuotaResource, CostReading> & {
+  target?: { subject: string; kind: string };
   counters: RefreshCounters;
 };
+type MeasurementScope = { scope: string; repeat?: boolean };
 
-const scopes = new Map<string, CoreUsage>();
+const quotas = {
+  core: new Map<string, CoreUsage>(),
+  graphql: new Map<string, CoreUsage>(),
+};
+const recentCosts = new Map<string, RequestCost[]>();
+const costWindow = 8;
 const refresh = new AsyncLocalStorage<Measurement>();
 
 export function githubDebugEnabled() {
   return process.env.AGENTOPIA_GITHUB_DEBUG !== '0';
 }
 
-export async function measureRefresh<T>(load: () => Promise<T>) {
+export function recordUsageTarget(subject: string, kind: string) {
+  const measurement = refresh.getStore();
+  if (measurement) measurement.target = { subject, kind };
+}
+
+export function beginRefreshRequest(resource: QuotaResource) {
+  const reading = refresh.getStore()?.[resource];
+  if (reading) reading.pending++;
+}
+
+function confirmedCost(reading: CostReading) {
+  return reading.pending || reading.uncertain ? undefined : reading.consumed;
+}
+
+function recordAverage(
+  { scope, repeat }: MeasurementScope,
+  { subject, kind }: NonNullable<Measurement['target']>,
+  cost: RequestCost,
+): RequestCost {
+  const key = JSON.stringify([scope, subject, kind, repeat]);
+  const samples = recentCosts.get(key) ?? [];
+  samples.push(cost);
+  if (samples.length > costWindow) samples.shift();
+  recentCosts.delete(key);
+  if (recentCosts.size >= 512)
+    recentCosts.delete(recentCosts.keys().next().value!);
+  recentCosts.set(key, samples);
+
+  function average(resource: keyof RequestCost) {
+    const known = samples.flatMap((sample) => sample[resource] ?? []);
+    return known.length
+      ? known.reduce((sum, value) => sum + value, 0) / known.length
+      : undefined;
+  }
+  return {
+    coreRequests: average('coreRequests'),
+    graphqlPoints: average('graphqlPoints'),
+  };
+}
+
+export async function measureRefresh<T>(
+  load: () => Promise<T>,
+  scope?: MeasurementScope,
+) {
   const measurement: Measurement = {
-    consumed: 0,
-    uncertain: false,
+    core: { consumed: 0, uncertain: false, pending: 0 },
+    graphql: { consumed: 0, uncertain: false, pending: 0 },
     counters: {
       requests: 0,
       cacheHits: 0,
@@ -74,13 +137,22 @@ export async function measureRefresh<T>(load: () => Promise<T>) {
   };
   const startedAt = performance.now();
   const result = await refresh.run(measurement, load);
+  const { core, graphql, target } = measurement;
+  const cost = {
+    coreRequests: confirmedCost(core),
+    graphqlPoints: confirmedCost(graphql),
+  };
   const { requests, cacheHits, coalesced, revalidated } = measurement.counters;
   const lookups = requests + cacheHits + coalesced;
   return {
     result,
+    target: target?.kind,
+    cost,
+    averageCost:
+      scope && target ? recordAverage(scope, target, cost) : undefined,
     usage: {
-      consumed: measurement.uncertain ? undefined : measurement.consumed,
-      limit: measurement.limit,
+      consumed: cost.coreRequests,
+      limit: core.limit,
     } satisfies RefreshConsumption,
     metrics: {
       ...measurement.counters,
@@ -121,15 +193,28 @@ export function recordRefreshTicket(ticket: TicketState) {
   if (counters) counters.ticket = ticket;
 }
 
+export function recordRefreshGraphqlCost(cost: unknown) {
+  const usage = refresh.getStore()?.graphql;
+  if (!usage) return;
+  if (usage.pending) usage.pending--;
+  if (typeof cost !== 'number' || !Number.isSafeInteger(cost) || cost < 0) {
+    usage.uncertain = true;
+    return;
+  }
+  usage.consumed += cost;
+}
+
 export function recordRefreshResponse(
   response: Response | undefined,
   authenticated: boolean,
+  conditional = false,
 ) {
-  const usage = refresh.getStore();
+  const usage = refresh.getStore()?.core;
   if (!usage) return;
+  if (usage.pending) usage.pending--;
   const resource = response?.headers.get('x-ratelimit-resource');
   if (resource && resource !== 'core') return;
-  if (response?.status === 304 && authenticated) return;
+  if (response?.status === 304 && authenticated && conditional) return;
   if (!response?.ok || resource !== 'core') {
     usage.uncertain = true;
     return;
@@ -154,53 +239,63 @@ function count(headers: Headers, key: string) {
 }
 
 export function recordCoreUsage(scope: string, headers: Headers) {
-  if (
-    !githubDebugEnabled() ||
-    (headers.get('x-ratelimit-resource') ?? 'core') !== 'core'
-  )
-    return;
-  const core: CoreUsage = {
+  recordQuota('core', scope, headers);
+}
+
+export function recordGraphqlQuota(scope: string, headers: Headers) {
+  recordQuota('graphql', scope, headers);
+}
+
+function recordQuota(resource: QuotaResource, scope: string, headers: Headers) {
+  if ((headers.get('x-ratelimit-resource') ?? resource) !== resource) return;
+  const scopes = quotas[resource];
+  const reading: CoreUsage = {
     limit: count(headers, 'limit'),
     used: count(headers, 'used'),
     remaining: count(headers, 'remaining'),
     reset: count(headers, 'reset'),
   };
-  if (Object.values(core).every((value) => value === undefined)) return;
+  if (Object.values(reading).every((value) => value === undefined)) return;
   const previous = scopes.get(scope);
   if (
-    core.remaining === 0 &&
-    (core.reset === undefined || core.reset === previous?.reset)
-  ) {
-    core.limit ??= previous?.limit;
-    core.used ??= core.limit;
-    core.reset ??= previous?.reset;
-  }
+    reading.remaining === 0 &&
+    reading.reset === undefined &&
+    previous?.reset !== undefined &&
+    previous.reset * 1000 > Date.now()
+  )
+    reading.reset = previous.reset;
   if (previous?.reset !== undefined) {
-    if (core.reset === undefined && previous.reset * 1000 > Date.now()) return;
-    if (core.reset !== undefined && core.reset < previous.reset) return;
-    if (
-      core.reset === previous.reset &&
-      core.used !== undefined &&
-      previous.used !== undefined &&
-      core.used < previous.used &&
-      core.remaining !== 0
-    )
+    if (reading.reset === undefined && previous.reset * 1000 > Date.now())
       return;
-  }
-  if (scopes.size >= 128 && !previous) {
-    const oldest = scopes.keys().next().value;
-    if (oldest !== undefined) scopes.delete(oldest);
+    if (reading.reset !== undefined && reading.reset < previous.reset) return;
+    if (reading.reset === previous.reset) {
+      if (
+        reading.remaining !== 0 &&
+        ((reading.used !== undefined &&
+          previous.used !== undefined &&
+          reading.used < previous.used) ||
+          (reading.remaining !== undefined &&
+            previous.remaining !== undefined &&
+            reading.remaining > previous.remaining))
+      )
+        return;
+      reading.limit ??= previous.limit;
+      reading.remaining ??= previous.remaining;
+      reading.used ??= reading.remaining === 0 ? reading.limit : previous.used;
+    }
   }
   scopes.delete(scope);
-  scopes.set(scope, core);
+  if (scopes.size >= 128) scopes.delete(scopes.keys().next().value!);
+  scopes.set(scope, reading);
 }
 
 export function githubDebugSnapshot(scope: string): GitHubDebugSnapshot {
-  const core = scopes.get(scope);
-  return {
-    core:
-      core?.reset !== undefined && core.reset * 1000 <= Date.now()
-        ? undefined
-        : core,
-  };
+  const now = Date.now();
+  function active(resource: QuotaResource) {
+    const quota = quotas[resource].get(scope);
+    return quota?.reset !== undefined && quota.reset * 1000 <= now
+      ? undefined
+      : quota;
+  }
+  return { core: active('core'), graphql: active('graphql') };
 }

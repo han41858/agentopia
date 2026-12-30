@@ -5,6 +5,7 @@ import type { Pull, PullLinks, Region } from './model.ts';
 import {
   GitHubError,
   githubGraphqlResult,
+  graphqlCostField,
   requireGraphqlData,
 } from './github-client.ts';
 import { commitCoauthors } from './commit-coauthors.ts';
@@ -84,6 +85,7 @@ export async function nativePullLinks(
     .join(' ');
   const query = `
     query($owner: String!, $name: String!) {
+      ${graphqlCostField}
       repository(owner: $owner, name: $name) {
         pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
           nodes { ...PullActivity }
