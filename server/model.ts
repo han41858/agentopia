@@ -445,6 +445,31 @@ export function previewApprovalUrl(
   if (match?.[1] === head) return match[2];
 }
 
+// The v3 publisher includes the URL and its full HEAD in the trusted issue
+// checkpoint; the v2 publisher uses a separate PR comment and check.
+function checkpointPreviewUrl(
+  comment: Comment,
+  issue: Issue,
+  pull: Pull,
+  run: Run,
+) {
+  if (!comment.html_url.startsWith(`${issue.html_url}#issuecomment-`)) return;
+  const links = comment.body.split(/\r?\n\r?\n/, 3)[1];
+  const prefix = [
+    `[이슈 #${issue.number}](${issue.html_url})`,
+    `[PR #${pull.number}](${pull.html_url})`,
+    `[실행 ${run.id} · 시도 ${run.run_attempt}](${run.html_url}/attempts/${run.run_attempt})`,
+    '[프리뷰 확인]',
+  ].join(' · ');
+  if (!links?.startsWith(prefix)) return;
+  const match = links
+    .slice(prefix.length)
+    .match(
+      /^\((https:\/\/[a-z0-9-]+\.vercel\.app)\) · ([a-f0-9]{40}|[a-f0-9]{64})$/,
+    );
+  if (match?.[2] === pull.head.sha) return match[1];
+}
+
 export function makeQuests(
   region: Region,
   issues: Issue[],
@@ -847,6 +872,7 @@ export function makeQuests(
                 : 'pending',
           }
         : undefined;
+    const v3Preview = state?.reasonCode === 'waiting_preview';
     const previewUrl =
       issue.state === 'open' &&
       state?.status === 'awaiting_preview' &&
@@ -854,14 +880,21 @@ export function makeQuests(
       run?.status === 'completed' &&
       run.conclusion === 'success' &&
       recordedPull &&
-      recordedPull.draft &&
-      (!ci || (ci.status === 'completed' && ci.conclusion === 'success')) &&
-      pullLinks.get(recordedPull.number)?.previewReadyHead ===
-        recordedPull.head.sha
-        ? commentsByNumber
-            .get(recordedPull.number)
-            ?.map((entry) => previewApprovalUrl(entry, recordedPull, region))
-            .findLast(Boolean)
+      (!ci || (ci.status === 'completed' && ci.conclusion === 'success'))
+        ? v3Preview
+          ? actionsAvailable && record
+            ? checkpointPreviewUrl(record.comment, issue, recordedPull, run)
+            : undefined
+          : recordedPull.draft &&
+              pullLinks.get(recordedPull.number)?.previewReadyHead ===
+                recordedPull.head.sha
+            ? commentsByNumber
+                .get(recordedPull.number)
+                ?.map((entry) =>
+                  previewApprovalUrl(entry, recordedPull, region),
+                )
+                .findLast(Boolean)
+            : undefined
         : undefined;
     const previewBadge: RecoveryBadge | undefined = previewUrl
       ? { kind: 'preview', previewUrl }
@@ -916,7 +949,17 @@ export function makeQuests(
         )
           return onPull({ kind: 'waiting', stageLabel: '머지 대기' });
       }
-      if (state?.status === 'awaiting_preview' && recordedPull && !previewBadge)
+      if (
+        recordedPull &&
+        ((state?.status === 'awaiting_preview' && !v3Preview) ||
+          (actionsAvailable &&
+            matchingRun &&
+            run?.status === 'completed' &&
+            run.conclusion === 'success' &&
+            state?.status === 'waiting_merge' &&
+            state.phase === 'preview' &&
+            state.reasonCode === 'building_preview'))
+      )
         return onPull({ kind: 'waiting', stageLabel: '프리뷰 준비 중' });
       if (
         recordedPull &&

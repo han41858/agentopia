@@ -4255,3 +4255,103 @@ test('preview approval requires the current head, successful check and trusted r
     reason: '실패',
   });
 });
+
+test('v3 preview approval uses the current ready PR checkpoint without a v2 notice', () => {
+  const item = issue(2);
+  const readyPull = { ...pull, draft: false };
+  const completed = run(2, { status: 'completed', conclusion: 'success' });
+  const previewUrl = 'https://commit-trail-preview.vercel.app';
+  const base = comment(2, 'waiting_merge', {
+    pullNumber: pull.number,
+    phase: 'preview',
+    reasonCode: 'waiting_preview',
+  });
+  const links = [
+    `[이슈 #2](${item.html_url})`,
+    `[PR #${pull.number}](${pull.html_url})`,
+    `[실행 ${completed.id} · 시도 1](${completed.html_url}/attempts/1)`,
+  ].join(' · ');
+  const checkpoint = {
+    ...base,
+    body: `**머지 대기** · preview · waiting_preview\n\n${links} · [프리뷰 확인](${previewUrl}) · ${sha}\n\n${base.body}`,
+  };
+  const observe = (
+    records: Comment[],
+    runs = [completed],
+    prs = [readyPull],
+    actionsAvailable = true,
+  ) =>
+    makeQuests(
+      commitTrail,
+      [item],
+      prs,
+      runs,
+      records,
+      new Map(),
+      [],
+      new Map(),
+      undefined,
+      actionsAvailable,
+    )[0];
+
+  const approved = observe([checkpoint]);
+  assert.equal(approved.issueLeader, 'resting');
+  assert.deepEqual(approved.pullRecovery, {
+    number: pull.number,
+    badge: { kind: 'preview', previewUrl },
+  });
+  assert.deepEqual(
+    makeForges(commitTrail, [readyPull], [completed], new Map(), [approved])[0]
+      .recoveryBadge,
+    { kind: 'preview', previewUrl },
+  );
+  const preparing = comment(2, 'waiting_merge', {
+    pullNumber: pull.number,
+    phase: 'preview',
+    reasonCode: 'building_preview',
+  });
+  assert.deepEqual(observe([preparing]).pullRecovery?.badge, {
+    kind: 'waiting',
+    stageLabel: '프리뷰 준비 중',
+  });
+  for (const ignored of [
+    observe([base]),
+    observe([{ ...checkpoint, user: { login: 'contributor' } }]),
+    observe([
+      {
+        ...checkpoint,
+        body: checkpoint.body.replace(previewUrl, 'https://elsewhere.example'),
+      },
+    ]),
+    observe([
+      {
+        ...checkpoint,
+        body: checkpoint.body.replace(` · ${sha}\n`, ` · ${mergeSha}\n`),
+      },
+    ]),
+    observe(
+      [checkpoint],
+      [completed],
+      [{ ...readyPull, head: { ...pull.head, sha: mergeSha } }],
+    ),
+    observe([checkpoint], [completed], [{ ...readyPull, number: 21 }]),
+    observe([checkpoint], [{ ...completed, run_attempt: 2 }]),
+    observe([checkpoint], [{ ...completed, conclusion: 'failure' }]),
+    observe([checkpoint], [completed], [readyPull], false),
+    observe([preparing], [completed], [readyPull], false),
+    observe(
+      [
+        checkpoint,
+        comment(2, 'waiting_merge', {
+          phase: 'merge',
+          runId: 200,
+          pullNumber: pull.number,
+        }),
+      ],
+      [completed, { ...completed, id: 200 }],
+    ),
+  ]) {
+    assert.notEqual(ignored.pullRecovery?.badge.kind, 'preview');
+    assert.notEqual(ignored.pullRecovery?.badge.stageLabel, '프리뷰 준비 중');
+  }
+});

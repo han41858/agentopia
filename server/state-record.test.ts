@@ -532,3 +532,21 @@ test('v2 and v3 checkpoints use the same public stages and preserve provider rol
     }
   }
 });
+
+test('v3 preview approval wait is distinct from ordinary merge wait', () => {
+  const previewState = {
+    ...common,
+    pullNumber: 686,
+    head,
+    status: 'waiting_merge',
+    phase: 'preview',
+    reasonCode: 'waiting_preview',
+  };
+  const readStatus = (state: typeof previewState) =>
+    readState(comment({ common: state }), region)?.status;
+  assert.equal(
+    readStatus({ ...previewState, phase: 'merge', reasonCode: 'manual_merge' }),
+    'waiting_merge',
+  );
+  assert.equal(readStatus(previewState), 'awaiting_preview');
+});
