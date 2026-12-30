@@ -1,6 +1,12 @@
 import { summarizeActivity } from './activity.ts';
 import type { PullActivity } from './activity.ts';
-import { indexPulls } from './pull-index.ts';
+import { hasRunningPartyCI, indexPulls } from './pull-index.ts';
+import {
+  blocksPartyActivity,
+  latestWorkflowAttempts,
+  Party,
+  recordPullParticipants,
+} from './party.ts';
 import { interruptedBadge, runIssue } from './model.ts';
 import type {
   Adventurer,
@@ -131,7 +137,14 @@ export function makeForges(
   const work = new Map<number, Quest[]>();
   const automationPulls = new Set<number>();
   const currentWork = new Map<number, Quest[]>();
+  const partyWork = new Map<number, NonNullable<Quest['partyWork']>[]>();
+  const latestAttempts = latestWorkflowAttempts(runs);
   for (const quest of quests) {
+    if (quest.partyWork) {
+      const entries = partyWork.get(quest.partyWork.number) ?? [];
+      entries.push(quest.partyWork);
+      partyWork.set(quest.partyWork.number, entries);
+    }
     for (const number of quest.automationPulls ?? [])
       automationPulls.add(number);
     if (quest.currentWorkPull !== undefined) {
@@ -288,9 +301,27 @@ export function makeForges(
                   (relatedWork.some((quest) => quest.stage === 'merging')
                     ? 'merging'
                     : 'idle'));
+      const party = new Party();
+      const contributions = (partyWork.get(pull.number) ?? []).filter(
+        (entry) => entry.head === pull.head.sha,
+      );
+      const active =
+        pull.state === 'open' &&
+        !pull.merged_at &&
+        !blocksPartyActivity(recoveryBadge);
+      for (const entry of contributions) party.include(entry.members, active);
+      recordPullParticipants(party, pull, review);
+      if (ciHistory.length) party.record('validator', 'github');
+      if (
+        active &&
+        !contributions.some((entry) => entry.blockCI) &&
+        hasRunningPartyCI(ciHistory, pull.head.sha, latestAttempts)
+      )
+        party.activate('validator');
       return {
         number: pull.number,
         head: pull.head.sha,
+        partyRoles: party.members,
         title: pull.title,
         url: pull.html_url,
         draft: pull.draft,

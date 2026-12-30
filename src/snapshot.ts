@@ -1,6 +1,7 @@
 import { backlogBranches } from '../server/branch-roads.ts';
 import { withPublishedRelease } from '../server/model.ts';
 import { retainBranchWorkflows } from '../server/palace-health.ts';
+import { incompletePartyLookup, retainParty } from '../server/party.ts';
 import type {
   Adventurer,
   PullQuest,
@@ -194,15 +195,7 @@ function withObservation(
     reportForges(report).map((pull) => [pull.number, pull]),
   );
   const pullIds = new Set(report.unverified?.pulls);
-  const partial = report.warnings.some((warning) =>
-    [
-      'Actions',
-      'PR',
-      '열린 PR',
-      'AI 상태 기록',
-      'PR 이슈 연결 및 리뷰',
-    ].includes(warning),
-  );
+  const partial = incompletePartyLookup(report.warnings);
   const quests = [...report.quests];
   for (const quest of oldIssues.values()) {
     if (
@@ -215,6 +208,12 @@ function withObservation(
     ...report,
     quests: quests.map((quest) => {
       const old = oldIssues.get(quest.number);
+      const partyRoles = retainParty(
+        quest.partyRoles,
+        old?.partyRoles,
+        !failed && !partial && !issueIds.has(quest.number),
+      );
+      if (partyRoles) quest = { ...quest, partyRoles };
       const changedHead = quest.pulls.some(({ number }) => {
         const current = currentPulls.get(number);
         const prior = oldPulls.get(number);
@@ -240,6 +239,12 @@ function withObservation(
     }),
     forges: reportForges(report).map((pull) => {
       const old = oldPulls.get(pull.number);
+      const partyRoles = retainParty(
+        pull.partyRoles,
+        old?.partyRoles,
+        !failed && !partial && !pullIds.has(pull.number),
+      );
+      if (partyRoles) pull = { ...pull, partyRoles };
       const sameHead = old && pull.head === old.head;
       if (
         !pull.cancelled &&
