@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
@@ -6,9 +7,200 @@ import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import handler from '../api/github.ts';
 import { githubResponse } from './github.ts';
+import { client, GitHubError } from './github-client.ts';
 import type { GitHubDebugSnapshot } from './github-debug.ts';
 import { getReport } from './github-report.ts';
 import { maxCacheBytes, withRefreshCache } from './refresh-cache.ts';
+
+test('refresh tickets share only the configured signing key across processes', () => {
+  const moduleUrl = new URL('./refresh-cache.ts', import.meta.url).href;
+  const script = `
+    import { refreshCache, withRefreshCache } from ${JSON.stringify(moduleUrl)};
+    const { repo, token, ticket, age } = JSON.parse(process.argv[1]);
+    Date.now = () => 1_800_000_000_000 + age;
+    const result = await withRefreshCache(repo, token, ticket, async () => {
+      const { previous, next } = refreshCache.getStore();
+      next['/'] = {
+        body: { private: true }, etag: null, next: false, link: null,
+        checkedAt: Date.now(),
+      };
+      return previous['/']?.body ?? null;
+    });
+    console.log(JSON.stringify(result));
+  `;
+  function run(
+    key: string | undefined,
+    input: {
+      ticket?: string;
+      age?: number;
+      repo?: string;
+      token?: string;
+    } = {},
+  ): { result: { private: boolean } | null; refreshTicket: string } {
+    const env = { ...process.env };
+    if (key === undefined) delete env.AGENTOPIA_REFRESH_CACHE_KEY;
+    else env.AGENTOPIA_REFRESH_CACHE_KEY = key;
+    const args = JSON.stringify({
+      repo: 'example/process-ticket',
+      token: 'Bearer process-fixture',
+      ticket: '',
+      age: 0,
+      ...input,
+    });
+    return JSON.parse(
+      execFileSync(
+        process.execPath,
+        ['--input-type=module', '-e', script, args],
+        {
+          env,
+          encoding: 'utf8',
+          timeout: 10_000,
+        },
+      ),
+    );
+  }
+
+  const key = randomBytes(32).toString('hex');
+  const replacement = randomBytes(32).toString('hex');
+  const { refreshTicket: ticket } = run(key);
+  assert.ok(ticket);
+  assert.deepEqual(run(key, { ticket }).result, { private: true });
+  assert.equal(run(key, { ticket, age: 2 * 60 * 60_000 }).result, null);
+  assert.equal(run(key, { ticket: ticket + 'A' }).result, null);
+  assert.equal(run(key, { ticket, token: 'Bearer other' }).result, null);
+  assert.equal(run(key, { ticket, repo: 'example/other' }).result, null);
+
+  const rotated = run(replacement, { ticket });
+  assert.equal(rotated.result, null);
+  assert.deepEqual(run(replacement, { ticket: rotated.refreshTicket }).result, {
+    private: true,
+  });
+
+  for (const fallback of [undefined, 'not-a-hex-key']) {
+    const local = run(fallback);
+    assert.ok(local.refreshTicket);
+    assert.equal(run(fallback, { ticket: local.refreshTicket }).result, null);
+  }
+});
+
+test('auxiliary ticket entries revalidate checkpoints and expire preview checks', async (t) => {
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const repo = 'example/auxiliary-ticket';
+  const token = 'Bearer auxiliary-fixture';
+  const region = { slug: repo, name: repo };
+  const since = '2026-11-01T00%3A00%3A00Z';
+  const head = 'a'.repeat(40);
+  const checkpoint = `/issues/1/comments?per_page=100&since=${since}`;
+  const preview = `/commits/${head}/check-runs?check_name=Vercel%20Preview&filter=latest&per_page=30`;
+  const calls = new Map<string, string | null>();
+  let previewDenied = false;
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init: RequestInit) => {
+      const url = new URL(input);
+      const path = url.pathname.slice(`/repos/${repo}`.length) + url.search;
+      const etag = new Headers(init.headers).get('if-none-match');
+      calls.set(path, etag);
+      if (path === preview && previewDenied)
+        return Response.json(
+          { message: 'Checks unavailable' },
+          { status: 403 },
+        );
+      if (etag === '"aux"') return new Response(null, { status: 304 });
+      const body = path.startsWith('/issues/')
+        ? [{ body: 'not a bot record', user: { login: 'reader' } }]
+        : {
+            check_runs: [
+              {
+                head_sha: head,
+                conclusion: 'success',
+                app: { slug: 'github-actions', name: 'omit' },
+                output: 'omit',
+              },
+            ],
+          };
+      return Response.json(body, { headers: { etag: '"aux"' } });
+    },
+  );
+
+  function load(
+    ticket = '',
+    force = false,
+    commentPath = checkpoint,
+    checkPath = preview,
+  ) {
+    calls.clear();
+    const get = client(region, token, force);
+    return withRefreshCache(repo, token, ticket, async () => {
+      const comments = await get(commentPath);
+      const checks = await get(checkPath, undefined, 45_000).catch((error) => {
+        if (!(error instanceof GitHubError) || error.status !== 403)
+          throw error;
+        return undefined;
+      });
+      return { comments, checks };
+    });
+  }
+
+  const cold = await load();
+  assert.ok(cold.refreshTicket);
+  assert.deepEqual(
+    [...calls],
+    [
+      [checkpoint, null],
+      [preview, null],
+    ],
+  );
+  assert.deepEqual(cold.result, {
+    comments: [{ body: '', user: { login: 'reader' } }],
+    checks: {
+      check_runs: [
+        {
+          head_sha: head,
+          conclusion: 'success',
+          app: { slug: 'github-actions' },
+        },
+      ],
+    },
+  });
+
+  now += 30_000;
+  const warm = await load(cold.refreshTicket);
+  assert.deepEqual([...calls], [[checkpoint, '"aux"']]);
+  assert.deepEqual(warm.result, cold.result);
+
+  now += 15_000;
+  const expired = await load(warm.refreshTicket);
+  assert.deepEqual(
+    [...calls],
+    [
+      [checkpoint, '"aux"'],
+      [preview, '"aux"'],
+    ],
+  );
+  assert.deepEqual(expired.result, cold.result);
+  await load(expired.refreshTicket, true);
+  assert.deepEqual([...calls.values()], ['"aux"', '"aux"']);
+
+  await load(
+    expired.refreshTicket,
+    false,
+    checkpoint.replace('2026-11-01', '2026-11-02'),
+    preview.replace(head, 'b'.repeat(40)),
+  );
+  assert.deepEqual([...calls.values()], [null, null]);
+  await load();
+  assert.deepEqual([...calls.values()], [null, null]);
+
+  previewDenied = true;
+  const denied = await load(expired.refreshTicket, true);
+  assert.equal(denied.result.checks, undefined);
+  assert.ok(denied.refreshTicket);
+  await load(denied.refreshTicket);
+  assert.equal(calls.get(preview), null);
+});
 
 test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
@@ -619,23 +811,6 @@ test('branch tickets keep bounded projections scoped to the repository and token
   assert.equal(warm.status, 200);
   assert.deepEqual(warm.data.branchInventory, cold.data.branchInventory);
   assert.equal(calls.size, 0);
-
-  // A separate module instance owns a fresh signing key, as after a restart.
-  const url = new URL('./refresh-cache.ts?other-instance', import.meta.url);
-  const other: typeof import('./refresh-cache.ts') = await import(url.href);
-  const restarted = await other.withRefreshCache(
-    'example/branch-cache',
-    'Bearer fixture',
-    ticket,
-    async () => {
-      const session = other.refreshCache.getStore();
-      assert.ok(session);
-      assert.deepEqual(session.previous, {});
-      assert.equal(session.previousActivity, undefined);
-      return 'cold load';
-    },
-  );
-  assert.deepEqual(restarted, { result: 'cold load' });
 
   for (const [token, repo] of [
     ['Bearer different', 'example/branch-cache'],

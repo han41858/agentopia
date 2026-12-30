@@ -140,7 +140,18 @@ export function compactReportBody(path: string, body: unknown) {
       nested(result, 'commit', (commit) => pick(commit, ['sha']));
       return result;
     });
-  if (path.startsWith('/issues/comments?')) return list(body, comment);
+  if (path.includes('/comments?')) return list(body, comment);
+  if (path.startsWith('/commits/')) {
+    const result = pick(body, ['check_runs']);
+    nested(result, 'check_runs', (checks) =>
+      list(checks, (check) => {
+        const fields = pick(check, ['head_sha', 'conclusion', 'app']);
+        nested(fields, 'app', (app) => pick(app, ['slug']));
+        return fields;
+      }),
+    );
+    return result;
+  }
   if (path.startsWith('/pulls?')) return list(body, pull);
   if (path.startsWith('/actions/runs?')) {
     const result = pick(body, ['workflow_runs']);
