@@ -5223,7 +5223,7 @@ test.describe('월드 모드의 초원 배경', () => {
       expect(background.image).toContain('rgb(64, 101, 70)');
       await expect(page.locator('html')).toHaveCSS(
         'background-blend-mode',
-        'normal',
+        /^normal(?:,\s*normal)*$/,
       );
       const sizes = [...background.size.matchAll(/([\d.]+)px ([\d.]+)px/g)].map(
         (match) => [Number(match[1]), Number(match[2])],
