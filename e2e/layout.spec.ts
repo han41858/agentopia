@@ -1452,14 +1452,14 @@ for (const width of [1280, 390, 320]) {
 
         const addRepository = page.getByRole('button', { name: '저장소 관리' });
         await expect(addRepository).toHaveAttribute('title', '저장소 관리');
-        const repositoryIcon = addRepository.locator('svg.lucide-library-big');
+        const repositoryIcon = addRepository.locator('svg.lucide-list-checks');
         await expect(repositoryIcon).toBeVisible();
         await expect(repositoryIcon).toHaveAttribute('width', '19');
         await expect(repositoryIcon).toHaveAttribute('height', '19');
         await expect(repositoryIcon).toHaveAttribute('aria-hidden', 'true');
         if (mobile) await addRepository.tap();
         else await addRepository.click();
-        const dialog = page.getByRole('dialog');
+        const dialog = page.getByRole('dialog', { name: '저장소 관리' });
         await expect(dialog).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
