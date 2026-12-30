@@ -9,6 +9,7 @@ import type { BranchWorkflows } from './palace-health.ts';
 import { summarizeActivity } from './activity.ts';
 import type { ActivityProfile, PullActivity } from './activity.ts';
 import {
+  automationCommit,
   commonStages,
   selectIssueAutomation,
   stateMatchesRun,
@@ -1058,7 +1059,7 @@ export function makeQuests(
       state?.base &&
       state.head &&
       state.head !== state.base &&
-      /^[a-f0-9]{40}$/i.test(state.head)
+      automationCommit.test(state.head)
         ? {
             title: `커밋 ${state.head.slice(0, 7)}`,
             url: `https://github.com/${region.slug}/commit/${state.head}`,

@@ -8,7 +8,7 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 - 변경 검증에는 `npm test`, `npm run build`, `npm run format:check`를 사용합니다. 화면 동작이 바뀌면 `npm run test:ui`도 실행합니다.
 - GitHub 데이터 조회는 `server/github.ts`와 `server/github-*.ts`, 상태 판정은 `server/model.ts`(`server/state-record.ts`, `server/forge.ts` 포함), 시각화는 `src/`에 둡니다. Vite와 Vercel은 같은 읽기 전용 핸들러를 사용합니다.
 - AI 상태는 신뢰할 수 있는 GitHub 봇 기록, 실행 결과, 작업 브랜치와 커밋으로만 판정합니다. 연동을 변경하면 관련 저장소의 실제 자동화 구조를 확인하고 재시도, 누락 및 실패를 검증합니다.
-- Agentopia 자동화의 상태 필드와 전이를 확인할 때는 `docs/development.md`와 [공통 엔진](https://github.com/han41858/ai-dev-workflows)의 상태 기록 문서를 참고합니다. 이슈 진행 댓글의 형식은 `.github/scripts/ai-development/journal.mjs`, 앱의 상태 기록 해석은 `server/state-record.ts`에서 확인합니다.
+- Agentopia 자동화의 상태 필드와 전이를 확인할 때는 `docs/development.md`와 [공통 엔진의 서명 상태 문서](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/docs/v3-checkpoint.md)를 참고합니다. 앱의 상태 기록 해석은 `server/state-record.ts`에서 확인합니다.
 - GitHub 토큰은 사이트 출처별 브라우저 로컬 스토리지에 저장합니다. 왕국 목록·순서·표시 모드는 탭의 URL에 저장합니다. 최근 사용한 저장소 이력은 이름과 공개 여부만 로컬 스토리지에 저장하고, 토큰을 교체하거나 해제하면 비공개 항목을 지웁니다. 토큰을 교체하거나 연결을 해제한 탭에서는 비공개로 확인된 왕국을 지도와 URL에서 제거합니다. URL 공유 시 비공개 저장소 이름이 드러날 수 있습니다. 자세한 동작은 [GitHub 연결 문서](docs/github.md)를 참고합니다. 비공개 이슈·PR 조회 결과는 메모리와 개별 요청에 한정하고, 배포 환경의 공유 토큰과 인증 응답 캐싱은 사용하지 않습니다.
 - 현재 작업의 Vercel 배포 및 PR 머지는 명시적으로 요청된 경우에만 실행합니다.
 
@@ -26,7 +26,7 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 
 아래 경계 주석 안은 [ai-native](https://github.com/han41858/ai-native)의 AGENTS.md에서 가져온 공통 지침입니다. 기준 커밋의 내용을 그대로 유지하고, 프로젝트 고유 지침은 경계 밖에 둡니다. ai-native 문서의 링크만 이 저장소에서 열리도록 기준 커밋의 주소로 바꾸고, 표 정렬은 이 저장소의 포매터를 따릅니다.
 
-<!-- ai-native:begin 7f5fe53648a897ba7207975532bf85383467ff00 -->
+<!-- ai-native:begin ec1fedf3ca9a09a5a31a56974bda0da777a1498b -->
 
 ## 작업 원칙
 
@@ -53,15 +53,15 @@ Agentopia는 GitHub에서 관측한 AI 개발 활동을 시각화하는 읽기 �
 
 | 작업                  | 참조                                                                                                                                                                                                                                                                                           |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 자동 개발 Issue 작성  | [범위·분할·선행 관계](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-issues.md)                                                                                                                                                        |
-| 자동화 도입·수정·검토 | [공통 지침](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation.md)과 [체크리스트](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-checklist.md)의 관련 절                           |
-| 장애 수정             | [담당 저장소 판단](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation.md#11-지침-갱신-및-프로젝트-적용), [회귀 검증](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-regression.md) |
-| 상태 기록·조회        | [공통 필드](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-state.md)                                                                                                                                                                   |
-| 모델 사용량·비용      | [집계 기준](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-usage.md)                                                                                                                                                                   |
+| 자동 개발 Issue 작성  | [범위·분할·선행 관계](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-issues.md)                                                                                                                                                        |
+| 자동화 도입·수정·검토 | [공통 지침](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation.md)과 [체크리스트](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-checklist.md)의 관련 절                           |
+| 장애 수정             | [담당 저장소 판단](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation.md#11-지침-갱신-및-프로젝트-적용), [회귀 검증](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-regression.md) |
+| 상태 기록·조회        | [공통 필드](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-state.md)                                                                                                                                                                   |
+| 모델 사용량·비용      | [집계 기준](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-usage.md)                                                                                                                                                                   |
 
 ## CI와 Release
 
-- CI 워크플로, GitHub Release, Tag, Deployment를 추가하거나 바꿀 때는 [CI·Release 기준](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ci-release.md)을 확인합니다.
+- CI 워크플로, GitHub Release, Tag, Deployment를 추가하거나 바꿀 때는 [CI·Release 기준](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ci-release.md)을 확인합니다.
 - 러너에서 실행되는 모든 Job에 `timeout-minutes`를 명시합니다. 재사용 워크플로를 호출하는 Job에는 지정할 수 없으므로 호출되는 워크플로의 Job에 둡니다.
 
 ## 검증과 보고
@@ -104,9 +104,9 @@ PR 리뷰는 **종합 판정** 하나와 근거로 시작합니다. 근거가 �
 
 발견한 예외와 영향은 보고합니다. 정상 경로의 결함, 완료 조건 위반, 확인된 회귀, 보안·데이터 손실 위험은 기존 차단·사람 확인 기준을 우선합니다. 그 밖에 사용자가 수동 처리하기로 명시한 예외만으로는 수정이나 머지 보류를 요구하지 않습니다. 새로 발견한 예외가 🔴 머지 차단이나 🟠 운영 차단에 해당하지 않고 해결에 방침 변경이나 지속적인 부담 증가가 필요하면 🔵 선택적 제안으로 기록합니다. 그 밖의 지적은 기존 등급을 따릅니다.
 
-자동 리뷰는 [자동화 지침 §6](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation.md#6-pr-교차-리뷰-및-ci)의 차단 기준과 엔진의 응답 형식을 따릅니다. 운영 차단이 남으면 자동 머지를 승인하지 않고 머지 전 수정이나 사람 확인을 요청합니다.
+자동 리뷰는 [자동화 지침 §6](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation.md#6-pr-교차-리뷰-및-ci)의 차단 기준과 엔진의 응답 형식을 따릅니다. 운영 차단이 남으면 자동 머지를 승인하지 않고 머지 전 수정이나 사람 확인을 요청합니다.
 
-자동 리뷰가 ⚪ 판단 보류인 경우에는 [사람 확인 세부 사유](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-state.md#사람-확인-세부-사유)에 따라 고정 문구와 지적 등급을 표시하고, 공개 가능한 위치만 검증해 안내합니다. 담당자는 해당 HEAD를 다시 검토합니다.
+자동 리뷰가 ⚪ 판단 보류인 경우에는 [사람 확인 세부 사유](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-state.md#사람-확인-세부-사유)에 따라 고정 문구와 지적 등급을 표시하고, 공개 가능한 위치만 검증해 안내합니다. 담당자는 해당 HEAD를 다시 검토합니다.
 
 **검증 범위와 한계**는 중요도와 별도로 적습니다. PR 검증과 모의시험에서 🟢 **검증 통과**(기대 결과 확인), 🟡 **부분 검증**(일부 조건만 확인), 🔴 **검증 실패**(문제 확인), ⚪ **미확인**(접근 제한·근거 부족)을 표시합니다. 미확인을 실패로 단정하거나 정적 검토만으로 실제 동작을 검증했다고 보고하지 않습니다.
 

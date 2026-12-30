@@ -31,6 +31,8 @@ jobs:
       - run: npm run format:check
       - name: Node 테스트
         run: npm run test:diagnostics
+      - name: GitHub 조회 횟수 회귀 검사
+        run: node .github/scripts/verify-query-fixture.mjs after
       - run: npm run build
       - run: node --test .github/scripts/ai-development/*.test.mjs
       - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'

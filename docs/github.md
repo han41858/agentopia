@@ -126,7 +126,9 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 
 ### 상태 기록의 구분
 
-`github-actions[bot]`이 이슈 댓글 끝에 남긴 `<!-- <저장소 이름>-ai-state:<Base64 JSON> -->` 표식을 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/7f5fe53648a897ba7207975532bf85383467ff00/docs/ai-automation-state.md) 기준으로 둘 중 하나로 구분합니다.
+공통 엔진 v2와 v3 모두 공개된 `common.version: 1`을 읽습니다. 내부 체크포인트 버전은 표시 기준으로 쓰지 않습니다. 자동 개발의 `base`와 `head`는 [엔진의 전체 Git ID 검사](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/src/policy.ts)에 맞춰 40자리 또는 64자리 소문자 16진수만 허용합니다.
+
+`github-actions[bot]`이 이슈 댓글 끝에 남긴 `<!-- <저장소 이름>-ai-state:<Base64 JSON> -->` 표식을 [상태 기록 공통 필드](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation-state.md) 기준으로 둘 중 하나로 구분합니다.
 
 | 구분   | 조건                                                                                              | 처리                                                                |
 | ------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |

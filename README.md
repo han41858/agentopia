@@ -41,3 +41,4 @@ npm run dev
 - 캐릭터와 건물 원본, PR 제목별 시설 대응표를 확인합니다. [SVG 도감](docs/assets.md)
 - 저장소 관리, 토큰 권한, 갱신 주기와 API 사용량을 확인합니다. [GitHub 연결과 데이터](docs/github.md)
 - 코드 위치, 검증 명령, Vercel 설정과 자동 개발 운영 절차를 확인합니다. [개발과 배포](docs/development.md)
+- [프로젝트 지침](AGENTS.md), [공통 자동화 지침](https://github.com/han41858/ai-native/blob/ec1fedf3ca9a09a5a31a56974bda0da777a1498b/docs/ai-automation.md)과 [공통 엔진 도입 절차](https://github.com/han41858/ai-dev-workflows/blob/89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238/docs/adoption.md)를 참고합니다.
