@@ -751,6 +751,7 @@ function App() {
         reading={usageReading}
         refresh={refreshUsage?.token === token ? refreshUsage.usage : undefined}
         refreshStale={refreshUsage?.token === token && refreshUsage.stale}
+        progress={loading ? undefined : progress}
       />
     </div>
   );

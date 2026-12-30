@@ -66,15 +66,34 @@ export async function request<T>(
       publishMeasuredUsage(history, params, token, repeat, snapshot);
     }
   }
-  const body = await response.json();
-  if (!response.ok)
-    throw new RequestError(
-      body.error ?? 'GitHub 동기화에 실패했습니다.',
-      response.status,
-      body.rateLimited === true,
-      Number.isFinite(body.retryAt) ? body.retryAt : undefined,
-    );
-  return body as T;
+  if (response.ok) return (await response.json()) as T;
+  const body = await response.json().catch(() => undefined);
+  const retryAfter = response.headers.get('Retry-After')?.trim();
+  const fromHeader = retryAfter
+    ? /^\d+$/.test(retryAfter)
+      ? Date.now() + Number(retryAfter) * 1000
+      : Date.parse(retryAfter)
+    : 0;
+  const retryAt = Math.max(
+    Number.isFinite(fromHeader) ? fromHeader : 0,
+    Number.isFinite(body?.retryAt) ? body.retryAt : 0,
+  );
+  throw new RequestError(
+    body?.error ?? 'GitHub 동기화에 실패했습니다.',
+    response.status,
+    body?.rateLimited === true ||
+      response.status === 429 ||
+      (response.status === 403 && Boolean(retryAfter)),
+    retryAt || undefined,
+  );
+}
+
+export function requestRefreshQuota(token: string, signal: AbortSignal) {
+  return request<import('./refresh.ts').RefreshQuotas>(
+    new URLSearchParams({ quota: '1' }),
+    token,
+    signal,
+  );
 }
 
 function publishMeasuredUsage(
@@ -120,6 +139,7 @@ export async function requestRefreshReport(
   ticket: string | undefined,
   repeat: boolean,
   previous?: VersionedReport,
+  allowRecovery: () => boolean = () => true,
 ) {
   let usage: RefreshConsumption | undefined;
   let attempted = false;
@@ -175,6 +195,12 @@ export async function requestRefreshReport(
     body.reportUnchanged &&
     (!cached || body.reportRevision !== cached.revision)
   ) {
+    if (signal.aborted) signal.throwIfAborted();
+    if (!allowRecovery())
+      throw new RequestError(
+        'API 예산에 맞춰 리포트 복구를 연기했습니다.',
+        502,
+      );
     cached = undefined;
     body = await load('none');
   }

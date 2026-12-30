@@ -1250,16 +1250,17 @@ test('편집 목록을 저장해도 유지한 왕국의 진행 중인 조회를 
     await dialog.getByRole('button', { name: `${noPlaza} 제거` }).click();
     await save.click();
     await expect(dialog).toBeHidden();
-    await expect.poll(() => github.count('report', added)).toBe(1);
     await expect(page.locator('.refresh-button')).toHaveAttribute(
       'aria-busy',
       'true',
     );
+    expect(github.count('report', added)).toBe(0);
     expect(github.count('report', alpha)).toBe(1);
     expect(github.count('report', noPlaza)).toBe(1);
   } finally {
     release();
   }
+  await expect.poll(() => github.count('report', added)).toBe(1);
   await settled(page);
   await expect(
     page
@@ -2433,62 +2434,132 @@ for (const width of [390, 1280]) {
   });
 }
 
-test('API 한도 오류에서 잔여량을 갱신하고 지수 백오프로 한 번씩 확인한다', async ({
+test('잔여량이 0이면 초기화 뒤 확인된 할당량으로만 점진적으로 복귀한다', async ({
   page,
 }) => {
-  await page.clock.install({ time: new Date('2026-11-22T03:00:00Z') });
+  const time = new Date('2026-11-22T03:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1_000));
   await openWorld(page, [alpha, noPlaza], 'world');
-  await settled(page);
   const refresh = page.getByRole('button', { name: '새로 고침' });
-  const limit = 100;
-  const reset = Math.floor(new Date('2026-11-22T04:00:00Z').getTime() / 1000);
-  let requests = 0;
-  let recover = false;
+  const limit = 1_000;
+  const reset = time.getTime() / 1000 + 121;
+  let reports = 0;
+  let checks = 0;
   await page.route('**/api/github?**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
+    if (params.has('quota')) {
+      checks++;
+      return route.fulfill({
+        json:
+          checks === 1
+            ? {}
+            : { core: { limit, remaining: limit, reset: reset + 3600 } },
+      });
+    }
     if (params.get('measure') !== 'refresh') return route.fallback();
-    requests++;
-    await route.fulfill({
-      status: recover ? 200 : 429,
+    reports++;
+    if (checks === 2) return route.fulfill({ json: alphaReport });
+    return route.fulfill({
+      status: 429,
       headers: {
         'X-Agentopia-GitHub-Usage': JSON.stringify({
           core: { limit, remaining: 0, used: limit, reset },
         }),
       },
-      json: recover
-        ? alphaReport
-        : { error: 'GitHub API 사용 한도에 도달했습니다.', rateLimited: true },
+      json: {
+        error: 'GitHub API 사용 한도에 도달했습니다.',
+        rateLimited: true,
+      },
     });
   });
 
   await refresh.click();
-  await expect.poll(() => requests).toBe(2);
-  await expect(page.locator('.github-usage-value')).toContainText('100.0%');
+  await expect.poll(() => reports).toBe(2);
   await settled(page);
   await expect(refresh).toHaveAttribute('data-status', 'failed');
   await expect(refresh).toHaveAccessibleDescription(/다음 재시도까지 약 \d+초/);
   await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none');
+  const usage = page.getByRole('button', { name: /GitHub API 사용량/ });
+  await expect(usage).toContainText('100.0%');
+  await usage.hover();
+  await expect(page.getByRole('tooltip')).toContainText(
+    'REST API 예산 재확인 대기',
+  );
+  await expect(page.getByRole('tooltip')).toContainText('120초');
   await refresh.click();
-  await page.clock.fastForward(25_000);
-  expect(requests).toBe(2);
-  await page.clock.fastForward(6_000);
-  await expect.poll(() => requests).toBe(3);
+  await page.clock.fastForward(119_000);
+  expect(checks).toBe(0);
+  expect(reports).toBe(2);
+  await page.clock.fastForward(1_000);
+  await expect.poll(() => checks).toBe(1);
   await settled(page);
-  await page.clock.fastForward(50_000);
-  expect(requests).toBe(3);
-  recover = true;
-  await page.clock.fastForward(11_000);
-  await expect.poll(() => requests).toBeGreaterThan(3);
+  await refresh.click();
+  await page.clock.fastForward(29_000);
+  expect(checks).toBe(1);
+  expect(reports).toBe(2);
+  await page.clock.fastForward(1_000);
+  await expect.poll(() => checks).toBe(2);
+  await settled(page);
+  await usage.hover();
+  await expect(page.getByRole('tooltip')).toContainText('점진적 복귀');
+  await refresh.click();
+  await page.clock.fastForward(89_000);
+  expect(reports).toBe(2);
+  await page.clock.fastForward(1_000);
+  await expect.poll(() => reports).toBe(4);
   await settled(page);
 });
 
-test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 유지한다', async ({
+test('제한 상태에서 시작하지 않은 왕국을 연기하고 다음 회차에서 우선 확인한다', async ({
+  page,
+}) => {
+  const time = new Date('2026-11-22T03:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+  await mockGitHub(page);
+  await seedSettings(page, [alpha, empty, added], 'world');
+  const reports: string[] = [];
+  await page.route('**/api/github?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('measure') !== 'refresh') return route.fallback();
+    reports.push(params.get('repo')!);
+    return route.fulfill({
+      headers: {
+        'X-Agentopia-GitHub-Usage': JSON.stringify({
+          core: {
+            limit: 1_000,
+            remaining: 300,
+            reset: time.getTime() / 1000 + 3601,
+          },
+          refresh: { consumed: 4 },
+        }),
+      },
+      json: emptyReport,
+    });
+  });
+  await page.goto('/');
+  await expect.poll(() => reports.length).toBe(2);
+  await settled(page);
+  const usage = page.getByRole('button', { name: /GitHub API 사용량/ });
+  await usage.hover();
+  await expect(page.getByRole('tooltip')).toContainText('왕국 순환');
+  await expect(page.getByRole('tooltip')).toContainText('288초');
+  await page.getByRole('button', { name: '새로 고침' }).click();
+  await page.clock.fastForward(287_000);
+  expect(reports).toHaveLength(2);
+  await page.clock.fastForward(1_000);
+  await expect.poll(() => reports.length).toBe(3);
+  await settled(page);
+  expect(new Set(reports)).toEqual(new Set([alpha, empty, added]));
+});
+
+test('Retry-After를 기다리며 양수 잔여량과 수동 갱신 제한을 유지한다', async ({
   page,
 }) => {
   await page.clock.install({ time: new Date('2026-11-22T03:00:00Z') });
   await openWorld(page, [alpha], 'world');
   await settled(page);
-  const retryAt = await page.evaluate(() => Date.now() + 90_000);
   let requests = 0;
   await page.route('**/api/github?**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
@@ -2497,23 +2568,22 @@ test('GitHub이 지정한 재시도 시각을 기다리며 양수 잔여량을 �
     await route.fulfill({
       status: requests === 1 ? 429 : 200,
       headers: {
+        ...(requests === 1 ? { 'Retry-After': '90' } : {}),
         'X-Agentopia-GitHub-Usage': JSON.stringify({
-          core: { limit: 100, remaining: 23, used: 77 },
+          core: { limit: 100, remaining: 28, used: 72 },
         }),
       },
       json:
         requests === 1
-          ? {
-              error: 'GitHub API 사용 한도에 도달했습니다.',
-              rateLimited: true,
-              retryAt,
-            }
+          ? { error: 'GitHub API 사용 한도에 도달했습니다.' }
           : alphaReport,
     });
   });
   const refresh = page.getByRole('button', { name: '새로 고침' });
   await refresh.click();
-  await expect(page.locator('.github-usage-value')).toContainText('77.0%');
+  await expect(page.locator('.github-usage-value')).toContainText('72.0%');
+  await settled(page);
+  await refresh.click();
   await settled(page);
   await expect(refresh).toHaveAttribute('data-status', 'failed');
   const configure = (slugs: string[]) =>

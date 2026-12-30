@@ -3,15 +3,35 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { Region, Report } from '../server/model.ts';
 import type { RefreshConsumption } from '../server/github-debug.ts';
 import { refreshPeriods } from '../server/refresh-policy.ts';
-import { nextRefreshInterval, refreshDue } from './refresh.ts';
-import type { RefreshWait } from './refresh.ts';
+import {
+  addCost,
+  canSpend,
+  estimateCost,
+  mergeQuota,
+  nextRefreshInterval,
+  planRefresh,
+  quotaBudget,
+  quotaReset,
+  quotaResources,
+  recordCost,
+  refreshDue,
+  zeroCost,
+} from './refresh.ts';
+import type {
+  RefreshCost,
+  RefreshPlan,
+  RefreshQuotas,
+  RefreshWait,
+} from './refresh.ts';
 import {
   RequestError,
   renewRefreshTicket,
+  requestRefreshQuota,
   requestRefreshReport,
 } from './request.ts';
 import type { VersionedReport } from './request.ts';
 import { gitHubCostHistory } from './github-cost.ts';
+import { publishGitHubUsage, subscribeGitHubUsage } from './github-usage.tsx';
 import {
   activeStages,
   failedReportSnapshot,
@@ -32,6 +52,9 @@ export type RefreshJobs = {
     string,
     {
       last: number;
+      cost?: Partial<RefreshCost>;
+      active?: boolean;
+      ticketAt?: number;
       report?: Report;
       // Raw bodies, with one version for each branch/history request shape.
       reportVersions?: Map<string, VersionedReport>;
@@ -96,64 +119,225 @@ export function useRegionRefresh({
     const slugs = new Map<string, AbortController>();
     let running = 0;
     let timer: number | undefined;
+    const quotas: RefreshQuotas = {};
+    let previousPlan: RefreshPlan | undefined;
+    let quotaWaitFrom: number | undefined;
+    let quotaRetryAt = 0;
+    let quotaRetryDelay = 15_000;
+
+    function cost(slug: string, force = false) {
+      const job = jobs.get(slug);
+      const cold =
+        force ||
+        !job?.report ||
+        (Boolean(token) &&
+          Date.now() - (job.ticketAt ?? -Infinity) >= 2 * 60 * 60_000);
+      return estimateCost(job?.cost, Boolean(token), cold);
+    }
+
+    function ordered(members: string[]) {
+      return [...members].sort((a, b) => {
+        const left = jobs.get(a);
+        const right = jobs.get(b);
+        return (
+          (left?.last ?? 0) - (right?.last ?? 0) ||
+          Number(Boolean(right?.active)) - Number(Boolean(left?.active)) ||
+          a.localeCompare(b)
+        );
+      });
+    }
+
+    function budget(members: string[], now: number) {
+      return planRefresh(
+        quotas,
+        ordered(members).map((slug) => cost(slug)),
+        state.interval,
+        state.waitFrom ?? now,
+        now,
+        previousPlan,
+      );
+    }
+
+    async function recheckQuota(
+      resources: NonNullable<RefreshPlan['check']>['resources'],
+    ) {
+      running++;
+      setLoading(true);
+      try {
+        const reading = await requestRefreshQuota(
+          token,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        );
+        if (controller.signal.aborted) return;
+        const now = Date.now();
+        const confirmed: RefreshQuotas = {};
+        for (const key of quotaResources) {
+          const next = reading?.[key];
+          const reset = quotaReset(next);
+          if (
+            next?.limit !== undefined &&
+            Number.isSafeInteger(next.limit) &&
+            next.limit > 0 &&
+            quotaBudget(next) !== undefined &&
+            reset !== undefined &&
+            reset > now &&
+            reset >= (quotaReset(quotas[key]) ?? 0)
+          ) {
+            confirmed[key] = next;
+          }
+        }
+        if (!resources.every((key) => confirmed[key]))
+          throw new Error('API 잔여량을 확인하지 못했습니다.');
+        Object.assign(quotas, confirmed);
+        publishGitHubUsage(token, confirmed);
+        quotaRetryAt = 0;
+        quotaRetryDelay = 15_000;
+        quotaWaitFrom = undefined;
+        state.rateLimit = undefined;
+        state.forceRequested = false;
+        state.waitFrom = now;
+        previousPlan = {
+          mode: 'saving',
+          interval: 120_000,
+          reason: 'API 예산 확인 후 점진적 복귀',
+        };
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const now = Date.now();
+        quotaRetryDelay = Math.min(300_000, quotaRetryDelay * 2);
+        quotaRetryAt = Math.max(
+          now + quotaRetryDelay,
+          error instanceof RequestError ? (error.retryAt ?? 0) : 0,
+        );
+      } finally {
+        running--;
+        schedule();
+      }
+    }
+
+    const unsubscribe = subscribeGitHubUsage((scope, snapshot) => {
+      if (scope !== token || !snapshot || controller.signal.aborted) return;
+      let changed = false;
+      for (const key of quotaResources) {
+        const before = quotas[key];
+        const next = mergeQuota(before, snapshot[key]);
+        changed ||=
+          next?.remaining !== before?.remaining ||
+          next?.limit !== before?.limit ||
+          next?.reset !== before?.reset;
+        quotas[key] = next;
+      }
+      if (changed && !running) schedule();
+    });
 
     function schedule() {
       window.clearTimeout(timer);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || running) return;
       if (!slugs.size) {
         state.waitFrom = undefined;
         state.interval = refreshInterval;
         state.forceRequested = false;
+        previousPlan = undefined;
         setProgress(undefined);
         setLoading(false);
         return;
       }
-      if (running) return;
 
       const now = Date.now();
       const members = [...slugs.keys()].sort();
+      const plan = budget(members, now);
       let from: number;
       let until: number;
-      if (state.rateLimit) {
-        ({ from, until } = state.rateLimit);
+      let reason = plan.reason;
+      const retry = Boolean(plan.check || state.rateLimit || quotaRetryAt);
+      const force = state.forceRequested;
+      state.forceRequested = false;
+      if (plan.check || quotaRetryAt) {
+        from = quotaWaitFrom ??= now;
+        const checkAt = plan.check?.at ?? from + 60_000;
+        until = Math.max(checkAt, quotaRetryAt, state.rateLimit?.until ?? 0);
         if (until <= now) {
-          const slug = members.sort(
-            (a, b) => (jobs.get(a)?.last ?? 0) - (jobs.get(b)?.last ?? 0),
-          )[0];
-          void syncBatch([slug], true, false);
+          const resources =
+            plan.check?.resources.filter(
+              (key) => (quotaReset(quotas[key]) ?? 0) <= now,
+            ) ?? [];
+          void recheckQuota(resources);
           return;
         }
-      } else if (state.forceRequested) {
-        state.forceRequested = false;
-        void syncBatch(members, true, true);
-        return;
+        if (!plan.check) reason = 'API 잔여량 확인 재시도 대기';
+      } else if (state.rateLimit) {
+        reason = 'GitHub API 재시도 제한';
+        ({ from, until } = state.rateLimit);
+        if (until <= now) {
+          const slug = ordered(members).find((slug) =>
+            canSpend(quotas, cost(slug), now),
+          );
+          if (slug)
+            void syncBatch(
+              [slug],
+              canSpend(quotas, cost(slug, true), now),
+              false,
+              plan,
+            );
+          return;
+        }
       } else {
+        quotaWaitFrom = undefined;
+        if (
+          force &&
+          plan.mode === 'normal' &&
+          canSpend(
+            quotas,
+            members.map((slug) => cost(slug, true)).reduce(addCost, zeroCost),
+            now,
+          )
+        ) {
+          void syncBatch(members, true, true, plan);
+          return;
+        }
         const hidden = document.visibilityState !== 'visible';
         const waitFrom = state.waitFrom;
         const due =
           waitFrom === undefined
             ? now
-            : refreshDue(waitFrom, state.interval, hidden);
-        if (waitFrom === undefined || due <= now) {
-          void syncBatch(members, false, true);
+            : refreshDue(waitFrom, plan.interval, hidden);
+        if (due <= now) {
+          const candidates = ordered(members);
+          const batch =
+            plan.mode === 'limited'
+              ? candidates
+                  .filter((slug) => canSpend(quotas, cost(slug), now))
+                  .slice(0, 1)
+              : candidates;
+          void syncBatch(batch, false, true, plan);
           return;
         }
         const added = members.filter((slug) => !jobs.has(slug));
-        if (added.length) {
-          void syncBatch(added, false, false);
+        if (added.length && plan.mode === 'normal') {
+          void syncBatch(added, false, false, plan);
           return;
         }
-        from = waitFrom;
-        until = due;
+        from = waitFrom ?? now;
+        until = Math.min(
+          due,
+          ...quotaResources.map((key) => {
+            const reset = quotaReset(quotas[key]);
+            return reset !== undefined &&
+              reset > now &&
+              members.some((slug) => cost(slug)[key] > 0)
+              ? reset
+              : Infinity;
+          }),
+        );
       }
-      const retry = Boolean(state.rateLimit);
-      timer = window.setTimeout(schedule, until - now);
+      timer = window.setTimeout(schedule, Math.min(until - now, 2_147_483_647));
       setProgress((previous) =>
         previous?.from === from &&
         previous.until === until &&
-        previous.retry === retry
+        previous.retry === retry &&
+        previous.reason === reason
           ? previous
-          : { from, until, retry },
+          : { from, until, retry, reason },
       );
       setLoading(false);
     }
@@ -162,21 +346,84 @@ export function useRegionRefresh({
       batch: string[],
       force: boolean,
       fullRound: boolean,
+      plan: RefreshPlan,
     ) {
       running++;
-      const probe = Boolean(state.rateLimit);
+      const probe = state.rateLimit;
+      if (fullRound) previousPlan = plan;
       const scopes = batch.map((slug) => slugs.get(slug)!);
+      type Result = PromiseSettledResult<Awaited<ReturnType<typeof sync>>>;
       try {
         setLoading(true);
-        const settled = await Promise.allSettled(
-          batch.map((slug, index) => sync(slug, force, scopes[index])),
-        );
-        if (controller.signal.aborted) return;
-        const results = settled.filter(
-          (_, index) => !scopes[index].signal.aborted,
-        );
+        const results: Result[] = [];
+        for (let offset = 0; offset < batch.length;) {
+          if (controller.signal.aborted || state.rateLimit !== probe) break;
+          const current = offset ? budget([...slugs.keys()], Date.now()) : plan;
+          if (
+            offset &&
+            (current.mode === 'limited' || current.mode === 'waiting')
+          )
+            break;
+          const mode = plan.mode === 'normal' ? current.mode : plan.mode;
+          const waveForce = force && mode === 'normal';
+          const before = { ...quotas };
+          let reserved = zeroCost;
+          const wave: {
+            slug: string;
+            scope: AbortController;
+            estimate: RefreshCost;
+          }[] = [];
+          for (; offset < batch.length && wave.length < 2; offset++) {
+            const slug = batch[offset];
+            const scope = scopes[offset];
+            if (scope.signal.aborted) continue;
+            const estimate = cost(slug, waveForce);
+            const next = addCost(reserved, estimate);
+            if (!canSpend(quotas, next, Date.now())) break;
+            reserved = next;
+            wave.push({ slug, scope, estimate });
+          }
+          if (!wave.length) break;
+          const allowRecovery = () =>
+            state.rateLimit === probe &&
+            mode === 'normal' &&
+            canSpend(quotas, addCost(reserved, reserved), Date.now());
+          const settled = await Promise.allSettled(
+            wave.map(({ slug, scope }) =>
+              sync(slug, waveForce, scope, mode, allowRecovery),
+            ),
+          );
+          if (controller.signal.aborted) return;
+          const spent: RefreshCost = { ...zeroCost };
+          settled.forEach((result, index) => {
+            const { scope, estimate } = wave[index];
+            const measured =
+              result.status === 'fulfilled' ? result.value.usage : undefined;
+            // Without a window identifier, only debit confirmed consumption.
+            spent.core +=
+              measured?.consumed ??
+              (quotaReset(before.core) === undefined ? 0 : estimate.core);
+            spent.graphql +=
+              measured?.graphqlPoints ??
+              (quotaReset(before.graphql) === undefined ? 0 : estimate.graphql);
+            if (!scope.signal.aborted) results.push(result);
+          });
+          for (const key of quotaResources) {
+            const start = before[key];
+            const end = quotas[key];
+            if (
+              start?.remaining === undefined ||
+              !end ||
+              quotaReset(start) !== quotaReset(end)
+            )
+              continue;
+            const remaining = Math.max(0, start.remaining - spent[key]);
+            if (remaining < (end.remaining ?? Infinity))
+              quotas[key] = { ...end, remaining };
+          }
+        }
         if (!results.length) {
-          if (fullRound && slugs.size) state.waitFrom ??= Date.now();
+          if (fullRound && slugs.size) state.waitFrom = Date.now();
           return;
         }
 
@@ -241,25 +488,33 @@ export function useRegionRefresh({
       slug: string,
       force: boolean,
       controller: AbortController,
+      mode: RefreshPlan['mode'],
+      allowRecovery: () => boolean,
     ) {
       const probe = state.rateLimit;
       const previous = jobs.get(slug);
       const economy =
-        !token || (!force && state.interval >= refreshPeriods(true).actions);
+        !token ||
+        (!force &&
+          (mode !== 'normal' ||
+            state.interval >= refreshPeriods(true).actions));
       const periods = refreshPeriods(economy);
       const startedAt = Date.now();
-      const retryBranches = !force ? previous?.branchRetry : undefined;
+      const optionalSpacing = mode === 'limited' ? 2 : 1;
+      const retryBranches =
+        !force && mode !== 'limited' ? previous?.branchRetry : undefined;
       const checkBranches =
         force ||
         Boolean(retryBranches) ||
         startedAt - (previous?.branchCheckedAt ?? -Infinity) >=
-          periods.branches ||
+          periods.branches * optionalSpacing ||
         startedAt - (previous?.backlogCheckedAt ?? -Infinity) >=
-          periods.backlog;
+          periods.backlog * optionalSpacing;
       const cachedHistory =
         token &&
         !force &&
-        startedAt - (previous?.historyCheckedAt ?? -Infinity) < periods.history
+        startedAt - (previous?.historyCheckedAt ?? -Infinity) <
+          periods.history * optionalSpacing
           ? previous?.report
           : undefined;
       let usage: RefreshConsumption | undefined;
@@ -307,6 +562,7 @@ export function useRegionRefresh({
           ticket,
           previous !== undefined,
           previous?.reportVersions?.get(shape),
+          allowRecovery,
         );
         if (controller.signal.aborted) return { needsBase: true, usage };
         if (probe && state.rateLimit === probe) state.rateLimit = undefined;
@@ -362,8 +618,12 @@ export function useRegionRefresh({
         else reportVersions.delete(shape);
         jobs.set(slug, {
           last: Date.now(),
+          cost: recordCost(previous?.cost, usage),
+          active,
           report,
           reportVersions,
+          ticketAt:
+            refreshTicket || refreshTicketRenewal ? startedAt : undefined,
           ticket:
             refreshTicket ?? renewRefreshTicket(ticket, refreshTicketRenewal),
           restricted: fetched.branchInventory?.private ?? previous?.restricted,
@@ -425,7 +685,11 @@ export function useRegionRefresh({
           [401, 403, 404].includes(error.status);
         jobs.set(slug, {
           last: Date.now(),
+          cost: recordCost(previous?.cost, usage),
+          active: !denied && previous?.active,
           report: denied ? undefined : previous?.report,
+          reportVersions: denied ? undefined : previous?.reportVersions,
+          ticketAt: denied ? undefined : previous?.ticketAt,
           ticket: denied ? undefined : previous?.ticket,
           restricted: previous?.restricted,
           branchCheckedAt: denied ? undefined : previous?.branchCheckedAt,
@@ -474,25 +738,21 @@ export function useRegionRefresh({
     document.addEventListener('visibilitychange', syncVisibility);
     updateMembership.current = (regions) => {
       const next = new Set(regions.map(({ slug }) => slug));
-      const retained = [...slugs.keys()].some((slug) => next.has(slug));
       for (const [slug, scope] of slugs) {
         if (next.has(slug)) continue;
         scope.abort();
         slugs.delete(slug);
         jobs.delete(slug);
       }
-      const added = [...next].filter((slug) => !slugs.has(slug));
-      for (const slug of added) slugs.set(slug, new AbortController());
-      if (added.length && !state.rateLimit && (retained || running)) {
-        window.clearTimeout(timer);
-        void syncBatch(added, false, !retained && state.waitFrom === undefined);
-      } else {
-        schedule();
+      for (const slug of next) {
+        if (!slugs.has(slug)) slugs.set(slug, new AbortController());
       }
+      schedule();
     };
     return () => {
       refresh.current = null;
       updateMembership.current = null;
+      unsubscribe();
       document.removeEventListener('visibilitychange', syncVisibility);
       window.clearTimeout(timer);
       controller.abort();

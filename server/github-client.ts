@@ -4,7 +4,12 @@ import {
   recordGraphqlQuota,
   recordRefreshGraphqlCost,
 } from './github-debug.ts';
-import { credentialScope, githubGet, observeGitHub } from './github-query.ts';
+import {
+  credentialScope,
+  githubGet,
+  observeGitHub,
+  withGitHubSlot,
+} from './github-query.ts';
 import type { Region } from './model.ts';
 
 export const publicReportTtl = 60_000;
@@ -124,6 +129,7 @@ export function client(
       },
       mode === 'branch-probe',
       force ? undefined : checkedSince,
+      search ? undefined : checkRateLimit,
     );
     pagination?.(result.next, result.link);
     return result.body as T;
@@ -188,7 +194,19 @@ export async function fetchGraphql<T>(
   );
 }
 
-async function fetchGraphqlResult<T>(
+function fetchGraphqlResult<T>(
+  query: string,
+  variables: Record<string, string | null>,
+  token: string,
+  repo: string,
+  endpoint: string,
+) {
+  return withGitHubSlot(() =>
+    loadGraphqlResult<T>(query, variables, token, repo, endpoint),
+  );
+}
+
+async function loadGraphqlResult<T>(
   query: string,
   variables: Record<string, string | null>,
   token: string,

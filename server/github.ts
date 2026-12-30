@@ -3,7 +3,8 @@ import { repositoryOwner, repositoryRegion, repositorySlug } from './model.ts';
 import { credentialScope } from './github-query.ts';
 import { recordUsageTarget } from './github-debug.ts';
 import type { Region } from './model.ts';
-import { GitHubError, rateLimitRequest } from './github-client.ts';
+import { client, GitHubError, rateLimitRequest } from './github-client.ts';
+import type { CoreUsage } from './github-debug.ts';
 import { listRepositories, repositoryInfo } from './github-repositories.ts';
 import {
   parseKnownBacklog,
@@ -385,6 +386,19 @@ async function loadGitHubResponse(
   if (authorization && !/^Bearer [a-zA-Z0-9_]{1,512}$/.test(authorization))
     return reply(400, { error: 'GitHub 토큰 형식을 확인해 주세요.' });
   try {
+    if (url.searchParams.get('quota') === '1' && url.searchParams.size === 1) {
+      const quota = await client(
+        undefined,
+        authorization,
+        true,
+      )<{
+        resources?: { core?: CoreUsage; graphql?: CoreUsage };
+      }>('/rate_limit');
+      return reply(200, {
+        core: quota.resources?.core,
+        graphql: authorization ? quota.resources?.graphql : undefined,
+      });
+    }
     if (url.searchParams.has('owner'))
       return await loadOwnerRoute(url, authorization);
     const slug = repositorySlug(url.searchParams.get('repo') ?? '');

@@ -924,28 +924,6 @@ test.describe('GitHub 토큰', () => {
         /조회했습니다/,
       );
       await expectStatus(
-        { used: 48 },
-        'GitHub API 한도 접근',
-        'caution',
-        yellow,
-        /80\.0%.*48 \/ 60/,
-      );
-      await expectStatus(
-        { used: 60 },
-        'GitHub 요청 한도 도달',
-        'error',
-        red,
-        /한도 60회를 모두 사용/,
-      );
-      // 사용량이 내려간 정상 조회에서는 경고가 해제됩니다.
-      await expectStatus(
-        { used: 15 },
-        '토큰 접근 확인됨',
-        'verified',
-        green,
-        /조회했습니다/,
-      );
-      await expectStatus(
         { status: 401, error: '토큰을 확인할 수 없습니다.' },
         '토큰 인증 실패',
         'error',
@@ -973,6 +951,24 @@ test.describe('GitHub 토큰', () => {
         green,
         /조회했습니다/,
       );
+      // 예산 대기 진입 뒤에는 수동 갱신으로 다음 표시 상태를 만들 수 없습니다.
+      if (mode === 'world') {
+        await expectStatus(
+          { used: 48 },
+          'GitHub API 한도 접근',
+          'caution',
+          yellow,
+          /80\.0%.*48 \/ 60/,
+        );
+      } else {
+        await expectStatus(
+          { used: 60 },
+          'GitHub 요청 한도 도달',
+          'error',
+          red,
+          /한도 60회를 모두 사용/,
+        );
+      }
       expect(await page.content()).not.toContain(token);
     });
   }
