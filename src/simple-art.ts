@@ -91,11 +91,11 @@ export const simpleSprites = {
   monsterBoss: symbol(
     '<path d="M13 6h22l10 18-10 18H13L3 24z" fill="#473d51" stroke="#d0b9db"/>',
   ),
-  adventurerCodex: badge('CX', '#27564e'),
-  adventurerClaude: badge('CL', '#704934'),
-  adventurerGrok: badge('GK', '#4a4f5c'),
-  adventurerGemini: badge('GM', '#4f3f8f'),
-  partyLeader: badge('A', '#3e5176'),
+  adventurerCodex: badge('개', '#27564e'),
+  adventurerClaude: badge('검', '#704934'),
+  adventurerGrok: badge('증', '#4a4f5c'),
+  adventurerGemini: badge('기', '#4f3f8f'),
+  partyLeader: badge('장', '#3e5176'),
 };
 export const simpleHeritageHeights = [12, 26, 40, 54, 68] as const;
 

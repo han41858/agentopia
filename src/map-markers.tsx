@@ -32,10 +32,10 @@ import type {
 import {
   AdventurerParty,
   PartyLeaderGlyph,
-  agentNames,
   MonsterGlyph,
-  partyLabel,
 } from './characters.tsx';
+import { issueParty, partyMemberLabel, pullParty } from './party-display.ts';
+import { blocksPartyActivity } from '../server/party.ts';
 import type { ActivityProfile } from '../server/activity.ts';
 import { ActivityAura, ReviewOpinionBadge } from './activity-effects.tsx';
 import { facilities, FacilityGlyph } from './facility-art.tsx';
@@ -44,7 +44,7 @@ import { alerts } from './snapshot.ts';
 
 import {
   issueMarkerBadge,
-  partyLeaderState,
+  pullCIIsRunning,
   pullMarkerBadge,
   recoveryDetail,
   recoveryGlyph,
@@ -89,16 +89,6 @@ export const glyph = {
   attention: Flag,
 };
 
-export function monsterRest(quest: Quest) {
-  if (
-    quest.stage === 'returned' ||
-    quest.stage === 'complete' ||
-    quest.state === 'closed'
-  )
-    return '귀환';
-  return '대기';
-}
-
 const markerStageLabels: Record<Stage, string> = {
   idle: '대기',
   queued: '작업 대기 중',
@@ -113,12 +103,6 @@ const markerStageLabels: Record<Stage, string> = {
   failed: '실행 실패',
   attention: '개입 필요',
 };
-
-function markerMemberLabel(member: NonNullable<Quest['adventurers']>[number]) {
-  return member.fallen
-    ? `${agentNames[member.agent]} · 실행 실패`
-    : partyLabel(member, '대기');
-}
 
 function recoveryTooltip(title: string, badge?: RecoveryBadge) {
   if (!badge) return title;
@@ -198,27 +182,26 @@ export function MonsterMarker({
   inspect: InspectMarker;
 }) {
   const defeated = quest.state === 'closed';
-  const members = quest.adventurers ?? [];
-  const resting = monsterRest(quest);
+  const members = issueParty(quest);
   const runningCI = quest.issueCIStatus === 'running' && !defeated;
   const stage = runningCI && quest.stage === 'failed' ? 'ci' : quest.stage;
   const badge = issueMarkerBadge(quest);
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="monster-recovery" />
   );
-  const runningAutomation =
-    quest.issueLeader === 'active' ? quest.issueAutomationRun : undefined;
-  const hasActor =
-    runningCI ||
-    Boolean(runningAutomation) ||
-    members.some((member) => member.active && !member.fallen);
+  const hasActor = members.some(({ active }) => active);
   const isRunning =
-    !defeated &&
-    (runningAutomation || !badge || badge.kind === 'repairing') &&
-    (hasActor || quest.workActive);
+    hasActor ||
+    (!defeated &&
+      !blocksPartyActivity(badge) &&
+      !blocksPartyActivity(quest.pullRecovery?.badge) &&
+      (runningCI || quest.workActive));
   const tooltip = recoveryTooltip(
     `이슈 #${quest.number} · ${quest.title}`,
     badge,
+  );
+  const partyLabels = members.map((member) =>
+    partyMemberLabel(member, quest.issueAutomationRun?.label),
   );
   const label = [
     tooltip,
@@ -228,15 +211,9 @@ export function MonsterMarker({
       : stage !== 'idle' && (stage !== 'attention' || badge)
         ? markerStageLabels[stage]
         : undefined,
+    runningCI && stage !== 'ci' ? markerStageLabels.ci : undefined,
     quest.victory ? '연결된 PR 병합됨' : undefined,
-    quest.issueLeader && stage !== 'ci'
-      ? quest.issueLeader === 'resting'
-        ? 'GitHub · 대기'
-        : runningAutomation
-          ? `GitHub · ${runningAutomation.label}`
-          : markerStageLabels.ci
-      : undefined,
-    ...members.map(markerMemberLabel),
+    ...partyLabels,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -247,7 +224,7 @@ export function MonsterMarker({
       data-recovery={badge?.kind}
       className={`expedition monster-marker${boss ? ' boss-marker' : ''}${defeated ? ' closed-issue' : ''}`}
       aria-label={`${label}${activityEffectsLabel(quest.activity)}`}
-      title={tooltip}
+      title={[tooltip, ...partyLabels].join(' · ')}
       onClick={open}
       data-highlight={inspected ? 'selected' : related ? 'related' : undefined}
       onPointerEnter={(event) => {
@@ -273,12 +250,7 @@ export function MonsterMarker({
         {badgeGlyph}
       </span>
       <small className="expedition-number">{`#${quest.number}`}</small>
-      <AdventurerParty
-        members={members}
-        resting={resting}
-        leader={quest.issueLeader}
-        showTitles={false}
-      />
+      <AdventurerParty members={members} />
     </button>
   );
 }
@@ -327,12 +299,6 @@ export function pullStatus(pull: PullQuest) {
   return pull.draft ? '초안' : 'PR 열림';
 }
 
-export function pullActivity(pull: PullQuest) {
-  if (pull.reviewer) return `${agentNames[pull.reviewer]} 리뷰 기록`;
-  if (pull.author) return `${agentNames[pull.author]} 작성`;
-  return undefined;
-}
-
 export type InspectionSource = 'pointer' | 'focus';
 
 type InspectMarker = (active: boolean, source: InspectionSource) => void;
@@ -356,44 +322,46 @@ export function FacilityMarker({
   const { Tool } = facilities[kind];
   const working = pull.stage === 'developing' || pull.stage === 'revising';
   const reviewing = pull.stage === 'reviewing';
-  const members = pull.adventurers ?? [];
-  const activeMembers = members.filter(
-    (member) => member.active && !member.fallen,
-  );
-  const leader = partyLeaderState(pull);
-  const runningCI = leader === 'active' && pull.quality === 'ci';
+  const members = pullParty(pull);
+  const runningCI = pullCIIsRunning(pull);
   const stage = runningCI && pull.stage === 'failed' ? 'ci' : pull.stage;
   const badge = pullMarkerBadge(pull);
   const badgeGlyph = badge && (
     <RecoveryGlyph badge={badge} className="facility-recovery" />
   );
-  const hasActor = leader === 'active' || activeMembers.length > 0;
-  const isRunning =
-    (!badge || badge.kind === 'repairing') && (hasActor || pull.workActive);
+  const hasActor = members.some(({ active }) => active);
+  const hasWorker = members.some(
+    ({ active, role }) =>
+      active && (role === 'developer' || role === 'reviewer'),
+  );
+  const canRun = !pull.cancelled && !pull.merged && !blocksPartyActivity(badge);
+  const isRunning = hasActor || (canRun && (runningCI || pull.workActive));
+  const toolProps = {
+    className: 'facility-tool',
+    size: 13,
+    style:
+      canRun && pull.workActive && !hasActor
+        ? undefined
+        : { animation: 'none' },
+  };
   const tooltip = recoveryTooltip(`PR #${pull.number} · ${pull.title}`, badge);
+  const partyLabels = members.map((member) => partyMemberLabel(member));
   const label = [
     tooltip,
-    pullActivity(pull),
     pull.cancelled ? 'PR 닫힘' : pull.draft ? '초안' : 'PR 열림',
     !pull.cancelled && stage !== 'idle' && (stage !== 'attention' || badge)
       ? stage === 'complete'
         ? 'PR 병합됨'
-        : stage === 'ci' && pull.ciQueued
+        : stage === 'ci' && !runningCI
           ? issueCILabels.waiting
           : markerStageLabels[stage]
       : undefined,
-    pull.automationActive
+    runningCI && stage !== 'ci' ? markerStageLabels.ci : undefined,
+    canRun && pull.automationActive
       ? 'GitHub Actions · 자동화 실행 중'
-      : runningCI && stage !== 'ci'
-        ? markerStageLabels.ci
-        : undefined,
-    isRunning && stage === 'idle' ? '작업 실행 중' : undefined,
-    leader === 'resting'
-      ? pull.ciParticipated
-        ? 'GitHub Actions · CI 실행 기록'
-        : 'GitHub Actions · 자동화 실행 기록'
       : undefined,
-    ...members.map(markerMemberLabel),
+    isRunning && stage === 'idle' ? '작업 실행 중' : undefined,
+    ...partyLabels,
     ...(pull.issues ?? []).map((number) => `이슈 #${number}`),
   ]
     .filter(Boolean)
@@ -406,7 +374,7 @@ export function FacilityMarker({
       data-stage={stage}
       data-recovery={badge?.kind}
       data-facility={kind}
-      title={tooltip}
+      title={[tooltip, ...partyLabels].join(' · ')}
       aria-label={`${label}${activityEffectsLabel(pull.activity)}`}
       onClick={open}
       onPointerEnter={(event) => {
@@ -430,12 +398,8 @@ export function FacilityMarker({
         >
           <FacilityGlyph kind={kind} />
           <ReviewOpinionBadge opinion={pull.activity?.opinion?.state} />
-          {!activeMembers.length && working && (
-            <Tool className="facility-tool" size={13} />
-          )}
-          {!activeMembers.length && reviewing && (
-            <ScrollText className="facility-tool" size={13} />
-          )}
+          {!hasWorker && working && <Tool {...toolProps} />}
+          {!hasWorker && reviewing && <ScrollText {...toolProps} />}
           {pull.stage === 'merging' && (
             <GitPullRequest className="facility-result" size={13} />
           )}
@@ -443,13 +407,7 @@ export function FacilityMarker({
         </span>
       </ActivityAura>
       <small className="expedition-number">{`PR #${pull.number}`}</small>
-      <AdventurerParty
-        members={members}
-        leader={leader}
-        resting="대기"
-        forge
-        showTitles={false}
-      />
+      <AdventurerParty members={members} forge />
     </button>
   );
 }

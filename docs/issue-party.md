@@ -1,10 +1,8 @@
 # 이슈 파티 표시 / Issue party display
 
-월드 모드와 간단 모드는 같은 판정을 적용합니다. 열린 이슈나 PR에 귀속되는 자동 개발 실행이 시작됐거나 종료된 기록, 또는 연결된 CI 기록이 확인되면 GitHub 캐릭터를 표시합니다. 자동 개발이 시작되기 전의 대기 기록, 건너뛴 자동 개발 실행, 승인 라벨, Codex·Claude의 리뷰나 커밋만으로는 GitHub 캐릭터를 표시하지 않습니다.
+월드·간단 모드의 범례는 파티장, 기획자, 개발자, 검토자, 검증자 순입니다. 각각 기존 GitHub, Gemini, Codex, Claude, Grok 그림과 크기를 재사용하며, 이 그림은 실제 공급자를 뜻하지 않습니다. 기획자는 범례에만 표시합니다. 지도도 같은 순서에서 확인된 역할만 표시합니다. 툴팁과 접근성 이름에 전체 역할명을 쓰고, 확인된 공급자와 모델은 이슈·PR 상세의 파티 목록에 표시합니다.
 
-현재 담당자는 GitHub Actions 상태 기록의 `developer`·`reviewer` 필드로만 정합니다. 댓글의 진행 목록 문장은 해석하지 않으므로, 담당자 필드가 비어 있으면 진행 목록에 이름이 적혀 있어도 담당 AI를 표시하지 않습니다. 개발자 필드가 없을 때는 작업 브랜치 이름의 `-codex`·`-claude` 접미사만 참고합니다.
-
-파티는 GitHub, 개발자, 리뷰어 순으로 표시합니다. 개발에서 리뷰로 넘어가면 개발 AI는 대기하고 리뷰 AI만 활성화됩니다. 리뷰를 재시도해도 상태 기록에 개발자가 남아 있으면 개발 AI는 이슈와 PR에 대기 상태로 남습니다. CI 대기와 실행 종료 시 개발·리뷰 AI는 참여 이력으로만 남습니다. 연결된 PR의 현재 HEAD에서 CI가 실행 중이면 GitHub 캐릭터가 움직이고 ‘CI 실행 중’으로 표시합니다. 실제 작업 중인 열린 이슈에서는 자동 개발 실행이 `in_progress`이고 활성 Codex·Claude가 확인되지 않아도 GitHub 캐릭터가 움직이며, 이슈 마커의 접근성 이름과 상세에 ‘자동화 실행 중’을 표시합니다. 담당 AI가 확인되면 해당 AI가 움직이고, 동시에 실행되는 CI 표시는 유지됩니다. 모션 줄이기를 켜면 움직임 대신 ▶로 실행을 표시합니다. 이 자동 개발 표시는 이슈에만 적용하며, 대기·종료·건너뛴 실행이나 사람 확인 상태를 활성화하지 않습니다. 실행 중인 작업을 표시할 조건이 없으면 참여 기록이 있는 GitHub 캐릭터는 대기 상태로 남습니다. 이전 HEAD의 CI는 참여 이력으로만 표시합니다. 열린 이슈가 CI를 통과해 병합을 기다리면 ‘CI 성공’으로 표시합니다.
+현재 실행 시도에서 확인된 역할만 움직입니다. 검토 중에는 개발자가 대기 상태로 남을 수 있고, 현재 PR HEAD에서 CI가 함께 실행되면 검증자도 활성화될 수 있습니다. 단계가 불명확하지만 실행이 확인되면 이슈의 파티장이 대신 움직일 수 있습니다. 모션 줄이기에서는 동작 대신 ▶를 표시합니다. 이전 HEAD의 CI와 종료된 실행은 참여 이력입니다. 부분 조회에서 현재 역할 활동을 확인할 수 없으면 참여만 남깁니다. 역할 목록이 없는 이전 스냅샷에서는 기존 참여 기록을 역할로 바꾸되, 단계명만으로 캐릭터를 활성화하지 않습니다.
 
 두 모드의 [상태 배지](world-map.md#작업과-모험가)는 몬스터 그림 우측 상단에 고정하며, 시계(정상 대기), 체크 원(이슈 종료 대기), 일시정지(`ai:stop` 중단), 새로고침(재시도 대기), 경고 삼각형(한도·시간 초과로 인한 중단), 물음표(사람 조치 필요), 점선 원(확인 중)으로 구분합니다. ‘확인 중’ 상태에서는 직전 확인 상태를 상세에 남기고 캐릭터의 활성 표시를 끕니다. 배지는 항상 정적이며 툴팁·마커 접근성 이름·상세 팝업에는 단계 문구를 사용합니다.
 
@@ -12,7 +10,7 @@
 
 현재 개발 실행이 취소되면 물음표와 **취소됨**을, 시간 초과로 종료되면 주황색 경고 삼각형과 **시간 초과**를 표시합니다. 상태 기록의 `reasonCode`가 [한도 사유](development.md#상태-기록-공통-필드)이면 `needs_human`·`failed`도 물음표 대신 경고 삼각형과 그 사유(예: **모델 요청 크기 상한 도달**)를 표시합니다. 사유 코드가 없거나 목록에 없으면 물음표를 유지합니다. 개발·리뷰·수정 중인 기록을 남긴 채 실행이 끝나면 물음표와 **작업 종료 후 기록 없음**을 표시하지만, `merging`은 머지 단계로 유지합니다. `ai:stop`, 개발 실행의 실패, 그리고 PR 단계로 기록되지 않은 `needs_human`·`failed`의 물음표는 이슈에 표시하며 위 단계 문구보다 우선합니다. 상태 기록이 현재 PR 번호와 HEAD를 가리키고 `phase`가 `ci`·`ci_repair`·`review`·`revision`이거나 `reasonCode`가 CI 사유이면 그 중단은 PR에만 표시합니다. 근거가 부족하면 이슈의 기존 표시를 유지합니다. 이슈 자체의 중단과 PR의 상태가 함께 있으면 각각 표시합니다. 이전 실행·시도와 이전 PR HEAD의 결과는 현재 판정을 덮지 않습니다.
 
-완료 워크플로가 실행 중이면 GitHub Actions 캐릭터를 활성화합니다. 독립 완료 실행은 워크플로 경로와 이슈 번호가 포함된 실행 제목, 또는 현재 작업 PR과 HEAD가 일치하는 연결 정보로 식별합니다. 최신 완료 실행이 실패하면 이슈에 **완료 단계 실패**를 표시합니다. 이슈의 자동화 활성 표시는 체크포인트의 PR 번호와 HEAD가 현재 작업 PR과 일치할 때 PR에도 표시합니다.
+완료 워크플로가 실행 중이면 파티장을 활성화합니다. 독립 완료 실행은 워크플로 경로와 이슈 번호가 포함된 실행 제목, 또는 현재 작업 PR과 HEAD가 일치하는 연결 정보로 식별합니다. 최신 완료 실행이 실패하면 이슈에 **완료 단계 실패**를 표시합니다. 이슈의 자동화 활성 표시는 체크포인트의 PR 번호와 HEAD가 현재 작업 PR과 일치할 때 PR에도 표시합니다.
 
 ## 이슈 팝업의 서브 이슈
 
@@ -20,11 +18,9 @@
 
 ## English
 
-World and Simple modes use the same rules. An open issue or pull request shows the GitHub character when there is evidence that an associated development workflow started or finished, or that associated CI was recorded. An approval label, an unstarted development run, a skipped development run, or Codex or Claude reviews or commits alone do not show the GitHub character.
+The World and Simple legends list Party Leader, Planner, Developer, Reviewer, and Validator, in that order. They reuse the existing GitHub, Gemini, Codex, Claude, and Grok graphics at the same sizes. The graphics identify roles, not actual providers. The Planner is legend-only; the map lists confirmed roles in the same order. Tooltips and accessible names use full role names, while the issue and PR dialogs list confirmed providers and models.
 
-Assignments come only from the `developer` and `reviewer` fields of the GitHub Actions state record. The wording of the progress list in the comment is not read, so an empty field shows no assigned AI even when the list names one. Without a developer field, only the `-codex` or `-claude` suffix of the work branch is used.
-
-The party is displayed in GitHub, developer, reviewer order. During review, only the reviewer is active and the developer remains visible at rest. During a review retry, a developer still named in the state record stays visible at rest on both the issue and the PR. While waiting for CI or after the run ends, developers and reviewers are shown only as participants. The GitHub character moves and shows the CI status while CI is running on the linked pull request’s current HEAD. On an open issue with active development work, the GitHub character also moves when the development run is `in_progress` but neither Codex nor Claude is confirmed active. The issue marker’s accessible name and the issue dialog show that automation is running. Once an AI is confirmed active, that character moves instead, without suppressing concurrent CI. Reduced motion uses ▶ instead of animation. The automation fallback is issue-only and does not activate queued, finished, skipped, or human-attention runs. Otherwise, the GitHub character stays at rest when participation was recorded. CI for an older HEAD counts only as history. An open issue that has passed CI and is ready to merge shows CI success.
+Only roles confirmed active in the current attempt animate. A developer can stay at rest during review, and a validator can be active at the same time if CI is running on the current PR HEAD. If a run is confirmed but its phase is unknown, the issue can show the party leader working instead. Reduced motion uses ▶ in place of movement. Older HEADs and finished runs count as participation, not activity. Partial lookups retain participation without claiming unconfirmed activity. Older snapshots without role lists use their existing participation records, but a stage label alone does not activate a character.
 
 Both modes use the same [status badges](world-map.md#작업과-모험가): pause for waiting, a magnifying glass for preview approval, a question mark for human action, and a dashed circle for an unverified status. The unverified badge is reserved for failed lookups or insufficient data and is not yet shown in live reports. Badges never animate. Tooltips, marker accessible names, and detail dialogs use the phase label.
 
