@@ -5205,6 +5205,7 @@ test.describe('월드 모드의 초원 배경', () => {
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
+      await page.clock.setFixedTime(new Date('2026-07-01T00:00:00+09:00'));
       await openWorld(page, [alpha], 'world');
       const world = page.locator('.world');
       const background = await page.locator('html').evaluate((node) => {
@@ -5219,6 +5220,11 @@ test.describe('월드 모드의 초원 배경', () => {
       expect(background.image).not.toContain('linear-gradient');
       expect(background.image.match(/url\(/g)).toHaveLength(2);
       expect(background.image).toContain('radial-gradient');
+      expect(background.image).toContain('rgb(64, 101, 70)');
+      await expect(page.locator('html')).toHaveCSS(
+        'background-blend-mode',
+        /^normal(?:,\s*normal)*$/,
+      );
       const sizes = [...background.size.matchAll(/([\d.]+)px ([\d.]+)px/g)].map(
         (match) => [Number(match[1]), Number(match[2])],
       );
@@ -5237,6 +5243,87 @@ test.describe('월드 모드의 초원 배경', () => {
       await expect(page.getByRole('dialog', { name: 'PR #11' })).toBeVisible();
     });
   }
+
+  test('로컬 날짜 경계를 넘긴 뒤 돌아오면 초원 팔레트를 갱신한다', async ({
+    page,
+  }, testInfo) => {
+    // 브라우저의 Asia/Seoul 시간대에서는 자정에도 UTC 날짜가 아직 전날입니다.
+    const setLocalDay = (day: string) =>
+      page.clock.setFixedTime(new Date(`${day}T00:00:00+09:00`));
+    await setLocalDay('2026-02-28');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mockGitHub(page);
+    const params = new URLSearchParams([
+      ['repo', alpha],
+      ['repo', empty],
+      ['repo', `~${added}`],
+      ['mode', 'world'],
+    ]);
+    await page.goto(`/?${params}`);
+    await settled(page);
+    await afterKingdomLayout(page);
+
+    const root = page.locator('html');
+    const winter = 'rgb(54, 70, 76)';
+    const spring = 'rgb(56, 88, 59)';
+    const summer = 'rgb(33, 62, 44)';
+    const autumn = 'rgb(81, 72, 50)';
+    const preview = async (season: string) => {
+      await testInfo.attach(`${season} 초원과 왕국`, {
+        body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+        contentType: 'image/png',
+      });
+    };
+    const setVisibility = (state: 'hidden' | 'visible') =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value,
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+
+    await expect(root).toHaveCSS('background-color', winter);
+    await expect(root).toHaveCSS(
+      'background-blend-mode',
+      'luminosity, luminosity, normal',
+    );
+    await preview('겨울');
+    await setVisibility('hidden');
+    await setLocalDay('2026-03-01');
+    await expect(root).toHaveCSS('background-color', winter);
+    await setVisibility('visible');
+    await expect(root).toHaveCSS('background-color', spring);
+    await preview('봄');
+
+    for (const [day, color, season] of [
+      ['2026-05-31', spring, null],
+      ['2026-06-01', summer, '여름'],
+      ['2026-08-31', summer, null],
+      ['2026-09-01', autumn, '가을'],
+      ['2026-11-30', autumn, null],
+      ['2026-12-01', winter, null],
+      ['2026-12-31', winter, null],
+      ['2027-01-01', winter, null],
+    ] as const) {
+      await setLocalDay(day);
+      await page.evaluate(() => {
+        window.dispatchEvent(
+          new PageTransitionEvent('pageshow', { persisted: true }),
+        );
+      });
+      await expect(root, day).toHaveCSS('background-color', color);
+      if (season) await preview(season);
+    }
+
+    const mode = page.locator('.mode-switch');
+    await mode.click();
+    await expect(root).toHaveCSS('background-color', 'rgb(24, 35, 44)');
+    await expect(root).toHaveCSS('background-image', 'none');
+    await expect(root).toHaveCSS('background-blend-mode', 'normal');
+    await mode.click();
+    await expect(root).toHaveCSS('background-color', winter);
+  });
 
   test('간단 모드의 바탕은 무늬 없는 단색으로 유지한다', async ({ page }) => {
     await openWorld(page, [alpha], 'simple');
