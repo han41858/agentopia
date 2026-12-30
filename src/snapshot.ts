@@ -17,6 +17,9 @@ export function reportForges(report?: Report) {
 export type Snapshot = {
   accessDenied?: boolean;
   report?: Report;
+  // Whether the last branch lookup that answered found the repository
+  // private. A failed lookup leaves it unconfirmed.
+  private?: boolean;
   error?: string;
   httpStatus?: number;
   // The server confirmed that GitHub refused the request for a rate limit.
@@ -267,6 +270,7 @@ export function failedReportSnapshot(previous?: Snapshot): Snapshot {
   if (!previous?.report) return {};
   return {
     ...previous,
+    private: undefined,
     report: withObservation(previous.report, previous.report, true),
   };
 }
@@ -296,7 +300,15 @@ function retainedBacklog(report: Report, oldReport: Report) {
 }
 
 export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
-  if (!previous?.report) return { report: withObservation(report) };
+  // A round that skipped the branches says nothing new about visibility; a
+  // failed branch list leaves it unconfirmed.
+  const restricted = report.branchInventory
+    ? report.branchInventory.private
+    : report.warnings.includes('브랜치 목록')
+      ? undefined
+      : previous?.private;
+  if (!previous?.report)
+    return { report: withObservation(report), private: restricted };
   const oldReport = previous.report;
   const warnings = new Set(report.warnings);
   const missingPulls = warnings.has('PR') || warnings.has('열린 PR');
@@ -434,12 +446,13 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
     !previous.error &&
     previous.httpStatus === undefined &&
     !previous.accessDenied &&
+    previous.private === restricted &&
     oldReport.updatedAt === report.updatedAt &&
     JSON.stringify(previous.pulses ?? {}) === JSON.stringify(pulses) &&
     JSON.stringify(oldReport) === JSON.stringify(report)
   )
     return previous;
-  return { report, pulses };
+  return { report, private: restricted, pulses };
 }
 
 export const activeStages = new Set<Stage>([

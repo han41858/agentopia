@@ -3794,6 +3794,31 @@ test('report snapshots reuse identity only when display data and pulses are unch
   const original = reportSnapshot(report);
   assert.equal(reportSnapshot(structuredClone(report), original), original);
 
+  // Visibility is confirmed only by a branch lookup that answered: a round
+  // that skipped it keeps the answer, a failed one leaves it unconfirmed.
+  const inventory = { defaultBranch: 'main', names: ['main'], partial: false };
+  const restricted = reportSnapshot({
+    ...report,
+    branchInventory: { ...inventory, private: true },
+  });
+  assert.equal(original.private, undefined);
+  assert.equal(restricted.private, true);
+  assert.equal(reportSnapshot(report, restricted).private, true);
+  const unconfirmed = reportSnapshot(
+    { ...report, warnings: ['브랜치 목록'] },
+    restricted,
+  );
+  assert.equal(unconfirmed.private, undefined);
+  assert.equal(unconfirmed.report?.branchInventory?.private, true);
+  assert.equal(failedReportSnapshot(restricted).private, undefined);
+  assert.equal(
+    reportSnapshot(
+      { ...report, branchInventory: { ...inventory, private: false } },
+      restricted,
+    ).private,
+    false,
+  );
+
   const title = '새 지도 개편';
   const renamed = reportSnapshot(
     { ...report, quests: [{ ...report.quests[0], title }] },

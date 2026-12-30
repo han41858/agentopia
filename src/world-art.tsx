@@ -7,6 +7,7 @@ import {
   simpleSprites,
   themedSimplePalace,
   themedSimplePalaceCrack,
+  themedSimplePalaceLock,
 } from './simple-art.ts';
 import adventurerClaude from '../assets/characters/adventurer-claude.svg';
 import adventurerCodex from '../assets/characters/adventurer-codex.svg';
@@ -39,6 +40,7 @@ import plazaCargo2 from '../assets/kingdom/plaza-cargo-2.svg';
 import plazaCargo3 from '../assets/kingdom/plaza-cargo-3.svg';
 import palace from '../assets/kingdom/palace.svg';
 import palaceCrack from '../assets/kingdom/palace-crack.svg';
+import palaceLock from '../assets/kingdom/palace-lock.svg';
 import legacyArchiveSource from '../assets/kingdom/legacy-archive.svg?raw';
 import legacyHallOfHeroesSource from '../assets/kingdom/legacy-hall-of-heroes.svg?raw';
 import legacyMonumentSource from '../assets/kingdom/legacy-monument.svg?raw';
@@ -72,6 +74,7 @@ const images = {
   legacySageLibrary,
   palace,
   palaceCrack,
+  palaceLock,
   plaza,
   plazaCargo1,
   plazaCargo2,
@@ -204,11 +207,13 @@ export function WorldArt({
       ? undefined
       : sprite === 'palaceCrack'
         ? themedSimplePalaceCrack
-        : inlineTemplates[sprite]
-          ? sprite === 'palace'
-            ? themedSimplePalace
-            : (bar ?? simpleHeritage[2]).themedSrc
-          : undefined;
+        : sprite === 'palaceLock'
+          ? themedSimplePalaceLock
+          : inlineTemplates[sprite]
+            ? sprite === 'palace'
+              ? themedSimplePalace
+              : (bar ?? simpleHeritage[2]).themedSrc
+            : undefined;
   return (
     <img
       ref={(image) => {

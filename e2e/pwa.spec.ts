@@ -371,11 +371,15 @@ for (const mode of ['world', 'simple'] as const) {
 }
 
 for (const mode of ['world', 'simple'] as const) {
-  test(`${mode}: Safe Area와 월드 상자 밖의 스크롤 끝까지 문서 배경을 유지한다`, async ({
+  test(`${mode}: 설치 환경의 Safe Area와 스크롤 끝까지 문서 배경을 유지한다`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 400 });
-    await openWorld(page, [], mode);
+    await page.clock.setFixedTime(new Date('2026-12-01T00:00:00+09:00'));
+    await emulateInstalledApp(page, true);
+    await mockGitHub(page);
+    await page.goto(`/?repo=&mode=${mode}&zoom=80`);
+    await settled(page);
     const session = await page.context().newCDPSession(page);
     await session.send('Emulation.setSafeAreaInsetsOverride', {
       insets: { top: 47, right: 20, bottom: 34, left: 10 },
@@ -385,13 +389,19 @@ for (const mode of ['world', 'simple'] as const) {
     await expect(world).toHaveCSS('padding-bottom', '34px');
     await expect(root).toHaveCSS(
       'background-color',
-      mode === 'world' ? 'rgb(33, 62, 44)' : 'rgb(24, 35, 44)',
+      mode === 'world' ? 'rgb(54, 70, 76)' : 'rgb(24, 35, 44)',
     );
     await expect(root).toHaveCSS(
       'background-image',
       mode === 'world' ? /^url\(.*url\(.*radial-gradient\(/ : 'none',
     );
     await expect(world).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    if (mode === 'world') {
+      const tileWidth = await root.evaluate((node) =>
+        parseFloat(getComputedStyle(node).backgroundSize),
+      );
+      expect(tileWidth).toBeCloseTo(1260 * 0.8 * 0.8, 1);
+    }
 
     // A scrollable descendant can extend past the world's own paint box.
     // The document canvas must still paint that area without changing layout.

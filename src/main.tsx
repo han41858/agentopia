@@ -81,6 +81,7 @@ import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { AppUpdate } from './app-update.tsx';
 import { MapZoomControls, MapZoomSelect, useMapZoom } from './map-zoom.tsx';
+import { observeMeadowSeason } from './meadow-season.ts';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -103,6 +104,7 @@ function writeRepositoryWorld(repositories: Repository[]) {
 }
 
 function App() {
+  useLayoutEffect(observeMeadowSeason, []);
   const mode = useDisplayMode();
   const isSimple = mode === 'simple';
   const kingdomLayout =
@@ -163,6 +165,30 @@ function App() {
     else kingdomLayout.current?.update();
   }, [isSimple, map, repositories]);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  // The lock needs a confirmation made with the current token on this page.
+  // The stored flag also protects unconfirmed entries, so it is not used.
+  const confirmedPrivate = useRef({ token, slugs: new Map<string, boolean>() });
+  if (confirmedPrivate.current.token !== token)
+    confirmedPrivate.current = { token, slugs: new Map() };
+  for (const repo of repositories) {
+    if (repo.sleeping) continue;
+    const snapshot = snapshots[repo.slug];
+    if (!snapshot) continue;
+    // A skipped branch lookup keeps the answer in the snapshot, so a missing
+    // one means the lookup failed or never answered.
+    if (snapshot.accessDenied || snapshot.private === undefined)
+      confirmedPrivate.current.slugs.delete(repo.slug);
+    else confirmedPrivate.current.slugs.set(repo.slug, snapshot.private);
+  }
+  const privateKingdoms = new Set(
+    repositories
+      .filter((repo) =>
+        repo.sleeping
+          ? confirmedPrivate.current.slugs.get(repo.slug) === true
+          : snapshots[repo.slug]?.private === true,
+      )
+      .map(({ slug }) => slug),
+  );
   useLayoutEffect(() => {
     if (world.current) return observeLegendClearance(world.current);
   }, [isSimple]);
@@ -812,6 +838,7 @@ function App() {
                   <SleepingKingdom
                     key={region.slug}
                     region={region}
+                    restricted={privateKingdoms.has(region.slug)}
                     select={select}
                   />
                 );
@@ -934,6 +961,7 @@ function App() {
           <RepositoryDialog
             token={token}
             repositories={repositories}
+            privateKingdoms={privateKingdoms}
             save={saveRepositoryDraft}
             close={() => setShowAdd(false)}
           />
