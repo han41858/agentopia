@@ -85,6 +85,7 @@ import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { AppUpdate } from './app-update.tsx';
 import { MapZoomControls, MapZoomSelect, useMapZoom } from './map-zoom.tsx';
+import { observeMeadowSeason } from './meadow-season.ts';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -108,6 +109,7 @@ function writeRepositoryWorld(repositories: Repository[]) {
 }
 
 function App() {
+  useLayoutEffect(observeMeadowSeason, []);
   const mode = useDisplayMode();
   const isSimple = mode === 'simple';
   const kingdomLayout =
