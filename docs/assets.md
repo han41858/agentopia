@@ -26,6 +26,7 @@
 | ----------------------------------------------------------- | ----------- | ----------------------------------------- | ------------------------------------------------------------------------ |
 | ![왕궁](../assets/kingdom/palace.svg)                       | 왕궁        | 저장소의 중심                             | [palace.svg](../assets/kingdom/palace.svg)                               |
 | ![왕궁 균열](../assets/kingdom/palace-crack.svg)            | 왕궁 균열   | 왕궁 브랜치의 워크플로 실패               | [palace-crack.svg](../assets/kingdom/palace-crack.svg)                   |
+| ![왕궁 자물쇠](../assets/kingdom/palace-lock.svg)           | 왕궁 자물쇠 | 비공개로 확인된 저장소                    | [palace-lock.svg](../assets/kingdom/palace-lock.svg)                     |
 | ![광장](../assets/kingdom/plaza.svg)                        | 개발 광장   | 개발 활동의 중심                          | [plaza.svg](../assets/kingdom/plaza.svg)                                 |
 | ![짐 소형](../assets/kingdom/plaza-cargo-1.svg)             | 짐(소형)    | 왕궁에 반영되지 않은 `dev` 커밋 1~4개     | [plaza-cargo-1.svg](../assets/kingdom/plaza-cargo-1.svg)                 |
 | ![짐 중형](../assets/kingdom/plaza-cargo-2.svg)             | 짐(중형)    | 왕궁에 반영되지 않은 `dev` 커밋 5~9개     | [plaza-cargo-2.svg](../assets/kingdom/plaza-cargo-2.svg)                 |

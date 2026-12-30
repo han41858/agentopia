@@ -168,6 +168,17 @@ function App() {
     else kingdomLayout.current?.update();
   }, [isSimple, map, repositories]);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  // The lock follows what was confirmed: this refresh's answer for an awake
+  // kingdom, and the flag recorded earlier for a sleeping one.
+  const privateKingdoms = new Set(
+    repositories
+      .filter((repo) =>
+        repo.sleeping
+          ? repo.private
+          : snapshots[repo.slug]?.report?.branchInventory?.private === true,
+      )
+      .map(({ slug }) => slug),
+  );
   useLayoutEffect(() => {
     if (world.current) return observeLegendClearance(world.current);
   }, [isSimple]);
@@ -817,6 +828,7 @@ function App() {
                   <SleepingKingdom
                     key={region.slug}
                     region={region}
+                    restricted={privateKingdoms.has(region.slug)}
                     select={select}
                   />
                 );
@@ -942,6 +954,7 @@ function App() {
           <RepositoryDialog
             token={token}
             repositories={repositories}
+            privateKingdoms={privateKingdoms}
             save={saveRepositoryDraft}
             close={() => setShowAdd(false)}
           />

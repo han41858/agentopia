@@ -22,6 +22,12 @@ import type { Snapshot } from './snapshot.ts';
 import { WorldArt } from './world-art.tsx';
 
 const emptyPlacement = placeBranchRoads(undefined);
+const privateLabel = '비공개 저장소';
+
+// Part of the palace art: it adds no button, badge or touch area of its own.
+export function PalaceLock({ size = objectSizes.palace }: { size?: number }) {
+  return <WorldArt sprite="palaceLock" size={size} className="palace-lock" />;
+}
 
 export type RoadTarget = {
   region: Region;
@@ -59,6 +65,14 @@ export const KingdomRegion = memo(function KingdomRegion({
   const report = snapshot?.report;
   const forges = reportForges(report);
   const cracked = palaceWorkflowFailures(report).length > 0;
+  // Only a report that read the repository as private shows the lock.
+  const restricted = report?.branchInventory?.private === true;
+  const palaceTitle = [
+    placement?.palace && `왕궁 · ${placement.palace}`,
+    restricted && privateLabel,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const related = new Set(
     localFocus?.kind === 'pull'
       ? forges.find(({ number }) => number === localFocus.number)?.issues
@@ -100,7 +114,11 @@ export const KingdomRegion = memo(function KingdomRegion({
           className="kingdom"
           data-road-palace=""
           data-health={cracked ? 'failure' : undefined}
-          title={placement?.palace ? `왕궁 · ${placement.palace}` : undefined}
+          data-private={restricted ? '' : undefined}
+          aria-label={
+            restricted ? `${region.name} · ${privateLabel}` : undefined
+          }
+          title={palaceTitle || undefined}
           onClick={() => select(region)}
         >
           <WorldArt
@@ -115,6 +133,7 @@ export const KingdomRegion = memo(function KingdomRegion({
               className="palace-crack"
             />
           )}
+          {restricted && <PalaceLock />}
           <span className="kingdom-label">
             <strong>{region.name}</strong>
           </span>
@@ -190,12 +209,14 @@ export const KingdomRegion = memo(function KingdomRegion({
 
 export function SleepingKingdom({
   region,
+  restricted,
   select,
 }: {
   region: Region;
+  restricted?: boolean;
   select: (region: Region) => void;
 }) {
-  const label = `${region.name} · 잠든 왕국`;
+  const label = `${region.name} · 잠든 왕국${restricted ? ` · ${privateLabel}` : ''}`;
   return (
     <section
       className="kingdom-region"
@@ -206,12 +227,14 @@ export function SleepingKingdom({
         <KingdomWall />
         <button
           className="kingdom"
+          data-private={restricted ? '' : undefined}
           aria-label={label}
           title={label}
           onClick={() => select(region)}
         >
           <span className="kingdom-crest">
             <WorldArt sprite="palace" size={objectSizes.palace} />
+            {restricted && <PalaceLock />}
             <Moon className="kingdom-moon" size={14} aria-hidden="true" />
           </span>
           <span className="kingdom-label">

@@ -61,12 +61,20 @@ const palaceCrackBody =
 export function themedSimplePalaceCrack(accent: string) {
   return kingdomSymbol(palaceCrackBody, palaceViewBox, accent);
 }
+// A closed lock in the palace symbol's lower right corner, clear of the crack.
+const palaceLockBody =
+  '<path d="M28.8 30v-1.6a2.2 2.2 0 0 1 4.4 0V30" fill="none"/><rect x="27" y="30" width="8" height="5.4" rx="1"/>';
+
+export function themedSimplePalaceLock(accent: string) {
+  return kingdomSymbol(palaceLockBody, palaceViewBox, accent);
+}
 export const simpleFacility = symbol(
   '<rect x="6" y="6" width="36" height="36" rx="3"/>',
 );
 export const simpleSprites = {
   palace: simpleHub,
   palaceCrack: symbol(palaceCrackBody, palaceViewBox),
+  palaceLock: symbol(palaceLockBody, palaceViewBox),
   plaza: symbol(
     '<rect x="28" y="16" width="40" height="40" rx="3"/>',
     '0 0 96 72',
