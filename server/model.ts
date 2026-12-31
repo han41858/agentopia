@@ -1356,11 +1356,16 @@ export function makeQuests(
       partyPull?.state === 'open' && !partyPull.merged_at
         ? partyPull
         : undefined;
+    if (
+      issueAvailable &&
+      !held &&
+      !stalePartyState &&
+      currentAttemptRunning(partyCompletion)
+    ) {
+      party.record('leader', 'github').active = true;
+      if (openPartyPull) pullParty.record('leader', 'github').active = true;
+    }
     if (issueAvailable && !waiting && !held && !stalePartyState) {
-      if (currentAttemptRunning(partyCompletion)) {
-        party.record('leader', 'github').active = true;
-        if (openPartyPull) pullParty.record('leader', 'github').active = true;
-      }
       const role = phaseState && checkpointPartyRole(phaseState);
       if (
         phaseState &&

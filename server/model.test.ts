@@ -4952,6 +4952,24 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
   );
   assert.deepEqual(activeRoles(closing.quest), ['leader']);
   assert.deepEqual(activeRoles(closing.forge), ['leader']);
+  for (const [status, conclusion, expected] of [
+    ['in_progress', null, ['leader']],
+    ['queued', null, []],
+    ['completed', 'success', []],
+    ['completed', 'cancelled', []],
+  ] as const) {
+    const afterMergeWait = observe(
+      [mergeWait],
+      [
+        finished,
+        completion,
+        { ...completion, run_attempt: 2, status, conclusion },
+      ],
+    );
+    assert.deepEqual(activeRoles(afterMergeWait.quest), expected);
+    assert.deepEqual(activeRoles(afterMergeWait.forge), expected);
+    assert.deepEqual(activeRoles(afterMergeWait.sibling), []);
+  }
   const stale = observe(
     [comment(2, 'reviewing', { ...target, phase: 'review', head: mergeSha })],
     [development, { ...check, head_sha: mergeSha }],
