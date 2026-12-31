@@ -5227,6 +5227,37 @@ test.describe('월드 모드의 초원 배경', () => {
     await expect(page.locator('[data-display-mode]')).toBeAttached();
   });
 
+  test('폰트 응답이 지연되어도 계절을 먼저 적용한다', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-03-01T00:00:00+09:00'));
+    let release!: () => void;
+    let markRequested!: () => void;
+    let fontResponseCompleted = false;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fontRequested = new Promise<void>((resolve) => {
+      markRequested = resolve;
+    });
+    await mockGitHub(page);
+    await page.route('https://fonts.googleapis.com/**', async (route) => {
+      markRequested();
+      await pending;
+      await route.fulfill({ contentType: 'text/css', body: '' });
+      fontResponseCompleted = true;
+    });
+
+    try {
+      await page.goto('/?repo=', { waitUntil: 'commit' });
+      await fontRequested;
+      const root = page.locator('html');
+      await expect(root).toHaveAttribute('data-meadow-season', 'spring');
+      await expect(root).toHaveCSS('background-color', 'rgb(56, 88, 59)');
+      expect(fontResponseCompleted).toBe(false);
+    } finally {
+      release();
+    }
+  });
+
   const palettes = [
     ['spring', '2026-03-01', 'rgb(56, 88, 59)', 'rgb(73, 102, 76)'],
     ['summer', '2026-06-01', 'rgb(33, 62, 44)', 'rgb(64, 101, 70)'],

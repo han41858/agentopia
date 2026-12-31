@@ -1071,6 +1071,12 @@ const mount = document.getElementById('root')!;
 mount.dataset.initialDisplayMode = currentWorld().mode;
 applyMeadowSeason();
 
+const fonts = document.createElement('link');
+fonts.rel = 'stylesheet';
+fonts.href =
+  'https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Noto+Sans+KR:wght@400;500;600;700&display=swap';
+document.head.append(fonts);
+
 createRoot(mount).render(
   <DisplayModeProvider>
     <App />
