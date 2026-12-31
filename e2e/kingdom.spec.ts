@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import { makeQuests, repositoryRegion } from '../server/model.ts';
 import type {
   Comment,
@@ -1009,7 +1010,9 @@ test.describe('왕국 기본 표시', () => {
           },
         ];
         preview.stage = 'idle';
-        preview.partyRoles = running.partyRoles;
+        preview.partyRoles = running.partyRoles.filter(
+          ({ role }) => role !== 'developer',
+        );
         preview.recoveryBadge = {
           kind: 'preview',
           previewUrl: 'https://alpha-preview.vercel.app',
@@ -1032,13 +1035,21 @@ test.describe('왕국 기본 표시', () => {
         await page.goto('/');
         await settled(page);
 
+        const partyRows = (marker: Locator) =>
+          marker
+            .locator('.adventurer-party-row')
+            .evaluateAll((rows) =>
+              rows.map((row) =>
+                Array.from(row.children, (member) =>
+                  member.getAttribute('data-party-role'),
+                ),
+              ),
+            );
         const pr = page.getByRole('button', { name: /^PR #11 · / });
-        const party = pr.locator('[data-party-role]');
-        expect(
-          await party.evaluateAll((rows) =>
-            rows.map((row) => row.getAttribute('data-party-role')),
-          ),
-        ).toEqual(['leader', 'developer', 'reviewer', 'validator']);
+        expect(await partyRows(pr)).toEqual([
+          ['leader', 'developer'],
+          ['reviewer', 'validator'],
+        ]);
         await expect(pr).toHaveAccessibleName(/CI 실행 중/);
         await expect(pr).toHaveAccessibleName(
           /파티장 · 대기 · 개발자 · 대기 · 검토자 · 리뷰 중 · 검증자 · 검증 중/,
@@ -1072,11 +1083,16 @@ test.describe('왕국 기본 표시', () => {
         const waiting = page.getByRole('button', { name: /^PR #12 · / });
         await expect(waiting.locator('[data-glyph="preview"]')).toBeVisible();
         await expect(waiting).toHaveAccessibleName(/프리뷰 승인 대기/);
-        for (const marker of [
-          waiting,
-          page.getByRole('button', { name: /^이슈 #1 · / }),
-        ]) {
-          await expect(marker.locator('[data-party-role]')).toHaveCount(4);
+        const monster = page.getByRole('button', { name: /^이슈 #1 · / });
+        expect(await partyRows(waiting)).toEqual([
+          ['leader'],
+          ['reviewer', 'validator'],
+        ]);
+        expect(await partyRows(monster)).toEqual([
+          ['leader', 'developer'],
+          ['reviewer', 'validator'],
+        ]);
+        for (const marker of [waiting, monster]) {
           await expect(marker.locator('[data-active]')).toHaveCount(0);
           await expect(marker.locator('.marker-running')).toHaveCount(0);
         }
