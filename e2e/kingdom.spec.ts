@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { makeQuests, repositoryRegion } from '../server/model.ts';
+import { makeForges, makeQuests, repositoryRegion } from '../server/model.ts';
 import type {
   Comment,
   Issue,
@@ -2501,6 +2501,147 @@ for (const viewport of ['desktop', 'mobile']) {
 
 for (const mode of ['world', 'simple'] as const) {
   for (const width of [1280, 390]) {
+    test(`${mode} ${width}px: 수동 중단된 이슈의 실제 원인을 배지와 상세에 표시한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const repo = `https://github.com/${alpha}`;
+      const stamp = '2026-11-19T10:00:00Z';
+      const head = 'a'.repeat(40);
+      const cases = [
+        {
+          issue: 1,
+          glyph: 'intervention',
+          phase: 'publication',
+          reasonCode: 'pr_changed',
+          reason: '게시 전에 PR이 변경되었습니다.',
+          label: '중단됨 · 사람 확인 필요',
+        },
+        {
+          issue: 2,
+          glyph: 'limit',
+          phase: 'development',
+          reasonCode: 'budget_exhausted',
+          reason: '이번 실행의 자동 처리 예산을 모두 사용했습니다.',
+          label: '자동 처리 한도 소진',
+        },
+      ];
+      const issues: Issue[] = cases.map(({ issue }) => ({
+        number: issue,
+        title: `중단 사유 예제 ${issue}`,
+        state: 'open',
+        html_url: `${repo}/issues/${issue}`,
+        labels: [{ name: 'ai:stop' }],
+      }));
+      const pulls: Pull[] = cases.map(({ issue }) => ({
+        number: 10 + issue,
+        title: `PR 예제 ${issue}`,
+        state: 'open',
+        draft: false,
+        html_url: `${repo}/pull/${10 + issue}`,
+        body: `Closes #${issue}`,
+        head: {
+          ref: `ai/issue-${issue}`,
+          sha: issue === 1 ? head : 'b'.repeat(40),
+          repo: { full_name: alpha },
+        },
+        updated_at: stamp,
+      }));
+      const comments: Comment[] = cases.map(
+        ({ issue, phase, reasonCode, reason }) => {
+          const record = Buffer.from(
+            JSON.stringify({
+              common: {
+                version: 1,
+                issue,
+                status: issue === 1 ? 'needs_human' : 'failed',
+                runId: 100 + issue,
+                attempt: 1,
+                head,
+                pullNumber: 10 + issue,
+                phase,
+                reasonCode,
+                reason,
+                updatedAt: stamp,
+              },
+            }),
+          ).toString('base64');
+          return {
+            body: `<!-- alpha-ai-state:${record} -->`,
+            user: { login: 'github-actions[bot]' },
+            issue_url: `https://api.github.com/repos/${alpha}/issues/${issue}`,
+            html_url: `${repo}/issues/${issue}#issuecomment-${issue}`,
+            updated_at: stamp,
+          };
+        },
+      );
+      const runs: Run[] = pulls.map((pull, index) => ({
+        id: 300 + index,
+        run_attempt: 1,
+        name: 'CI',
+        display_title: 'CI',
+        path: '.github/workflows/ci.yml',
+        event: 'pull_request',
+        status: index === 0 ? 'completed' : 'in_progress',
+        conclusion: index === 0 ? 'success' : null,
+        html_url: `${repo}/actions/runs/${300 + index}`,
+        head_sha: pull.head.sha,
+        head_branch: pull.head.ref,
+        pull_requests: [{ number: pull.number }],
+        created_at: '2026-11-19T10:01:00Z',
+        updated_at: '2026-11-19T10:01:00Z',
+      }));
+      const region = repositoryRegion(alpha);
+      const quests = makeQuests(
+        region,
+        issues,
+        pulls,
+        runs,
+        comments,
+        new Map(),
+        [],
+      );
+      const forges = makeForges(region, pulls, runs, new Map(), quests);
+      await mockGitHub(page);
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('repo') !== alpha || params.get('measure') !== 'refresh')
+          return route.fallback();
+        await route.fulfill({ json: { ...alphaReport, quests, forges } });
+      });
+      await seedSettings(page, [alpha], mode);
+      await page.goto('/');
+      await settled(page);
+      await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+        'data-display-mode',
+        mode,
+      );
+      const kingdom = page.getByRole('region', { name: 'alpha' });
+      const facility = kingdom.locator('[data-road-pr="11"] .facility-marker');
+      await expect(facility).toBeVisible();
+      await expect(facility.locator('.facility-recovery')).toHaveCount(0);
+      const running = kingdom.locator('[data-road-pr="12"] .facility-marker');
+      await expect(running).toHaveAccessibleName(/CI 실행 중/);
+      await expect(running.locator('.facility-recovery')).toHaveCount(0);
+      for (const { issue, glyph, reason, label } of cases) {
+        const marker = kingdom.locator(`[data-road-issue="${issue}"]`);
+        await expect(marker.locator('.monster-recovery')).toHaveAttribute(
+          'data-glyph',
+          glyph,
+        );
+        const text = `${label} · ${reason}`;
+        const name = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        await expect(marker).toHaveAttribute('title', name);
+        await expect(marker).toHaveAccessibleName(name);
+        await marker.click();
+        const dialog = page.getByRole('dialog', { name: `이슈 #${issue}` });
+        await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+        await expect(dialog.getByText(reason, { exact: true })).toBeVisible();
+        await expect(dialog.getByText(/ai:stop 라벨/)).toHaveCount(0);
+        await dialog.getByRole('button', { name: '닫기' }).click();
+      }
+    });
+
     test(`${mode} ${width}px: 이슈 배지 유무와 관계없이 마커 너비가 같다`, async ({
       page,
     }) => {
