@@ -138,8 +138,14 @@ export function makeForges(
   const automationPulls = new Set<number>();
   const currentWork = new Map<number, Quest[]>();
   const partyWork = new Map<number, NonNullable<Quest['partyWork']>[]>();
+  const partyHistory = new Map<number, Party>();
   const latestAttempts = latestWorkflowAttempts(runs);
   for (const quest of quests) {
+    for (const { number, members } of quest.partyHistory ?? []) {
+      const history = partyHistory.get(number) ?? new Party();
+      history.include(members, false);
+      partyHistory.set(number, history);
+    }
     if (quest.partyWork) {
       const entries = partyWork.get(quest.partyWork.number) ?? [];
       entries.push(quest.partyWork);
@@ -310,8 +316,17 @@ export function makeForges(
         !pull.merged_at &&
         !blocksPartyActivity(recoveryBadge);
       for (const entry of contributions) party.include(entry.members, active);
+      party.include(partyHistory.get(pull.number)?.members ?? [], false);
       recordPullParticipants(party, pull, review);
-      if (ciHistory.length) party.record('validator', 'github');
+      const namedAutomation = runs.some(
+        (run) =>
+          automationRunParticipated(run) &&
+          referencesPull(run, pull) &&
+          runIssue(run) !== undefined,
+      );
+      if (namedAutomation) party.record('leader', 'github');
+      if (ciHistory.some(automationRunParticipated))
+        party.record('validator', 'github');
       if (
         active &&
         !contributions.some((entry) => entry.blockCI) &&
@@ -343,13 +358,7 @@ export function makeForges(
         ciQueued: quality === 'ci' && ci?.status !== 'in_progress',
         ciParticipated: ciHistory.length > 0,
         automationParticipated:
-          automationPulls.has(pull.number) ||
-          runs.some(
-            (run) =>
-              automationRunParticipated(run) &&
-              referencesPull(run, pull) &&
-              runIssue(run) !== undefined,
-          ),
+          automationPulls.has(pull.number) || namedAutomation,
         quality: pull.merged_at || cancelled ? undefined : quality,
         activity: summarizeActivity(undefined, [
           pullDiscussion(pull, review?.activity),

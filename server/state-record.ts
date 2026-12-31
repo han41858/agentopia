@@ -166,26 +166,63 @@ export function checkpointPartyRole(
 
 export function recordCheckpointParty(party: Party, state: AutomationState) {
   const role = checkpointPartyRole(state);
-  if (state.status !== 'queued') party.record('leader', 'github');
+  if (!['queued', 'waiting_dependency', 'reopened'].includes(state.status))
+    party.record('leader', 'github');
   if (role === 'validator') party.record('validator', 'github');
   if (role === 'developer')
-    party.record('developer', state.developer, state.model);
-  else if (
-    state.developer &&
-    [
-      'developing',
-      'revising',
-      'reviewing',
-      'ready',
-      'merging',
-      'merged',
-      'completed',
-    ].includes(state.status) &&
-    (!state.phase || !['preflight', 'publication'].includes(state.phase))
-  )
-    party.record('developer', state.developer);
+    party.record(
+      'developer',
+      state.developer,
+      state.model?.trim() || undefined,
+    );
   if (role === 'reviewer')
-    party.record('reviewer', state.reviewer, state.model);
+    party.record('reviewer', state.reviewer, state.model?.trim() || undefined);
+}
+
+const modelSteps: Record<string, 'developer' | 'reviewer'> = {
+  '최초 개발': 'developer',
+  '로컬 검사 보완': 'developer',
+  '리뷰 반영': 'developer',
+  'CI 보완': 'developer',
+  '독립 리뷰': 'reviewer',
+  '추가 독립 리뷰': 'reviewer',
+};
+
+function modelProvider(model: string): Agent | undefined {
+  if (model.startsWith('gpt-')) return 'codex';
+  if (model.startsWith('claude-')) return 'claude';
+}
+
+// The engine's status comment lists each step whose model was called, with
+// the model that answered and the number of calls. It names no HEAD or
+// attempt, so it restores participation but never activity.
+export function checkpointModelHistory(comment: Comment, region: Region) {
+  if (!readState(comment, region)) return [];
+  const summaries = comment.body
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('모델 구성 '));
+  if (summaries.length !== 1) return [];
+  return summaries[0].split(' · ').flatMap((entry) => {
+    const step =
+      /^(.+?) (?:요청 \S+ → 응답 )?([A-Za-z0-9][\w.:/-]*) \([1-9]\d*회\)$/.exec(
+        entry,
+      );
+    if (!step || !Object.hasOwn(modelSteps, step[1])) return [];
+    const model = step[2];
+    return [
+      { role: modelSteps[step[1]], model, provider: modelProvider(model) },
+    ];
+  });
+}
+
+// Read from a trusted checkpoint comment. This records participation only.
+export function checkpointShowsLocalCheck(body: string) {
+  return (
+    /^최근 보완 · validation · check_[a-z][a-z0-9_-]* · passed\r?$/m.test(
+      body,
+    ) ||
+    /^전체 보완 [^\r\n]* · 로컬 검사 보완 [1-9]\d*회(?:[ (]|\r?$)/m.test(body)
+  );
 }
 
 export type StateReading =

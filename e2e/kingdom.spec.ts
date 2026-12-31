@@ -929,9 +929,9 @@ test.describe('왕국 기본 표시', () => {
     const expectParties = async () => {
       await expect(issue).toBeVisible();
       await expect(issue.locator('.adventurer-party')).toHaveCount(0);
-      // This older checkpoint names a developer but has no development phase.
+      // This older checkpoint names an assignee but confirms no model work.
       await expect(developing).toHaveAccessibleName(/파티장 · 실행 중/);
-      await expect(developing).toHaveAccessibleName(/개발자 · 대기/);
+      await expect(developing).not.toHaveAccessibleName(/개발자 ·/);
       await expect(developing.locator('.working-party-leader')).toBeVisible();
       await expect(developing.locator('.adventurer-glyph.active')).toHaveCount(
         0,
@@ -1077,6 +1077,9 @@ test.describe('왕국 기본 표시', () => {
           sources.getByText('Claude · sample-development'),
         ).toBeVisible();
         await expect(sources.getByText('— Codex')).toBeVisible();
+        await expect(
+          sources.getByText('— GitHub Actions', { exact: true }),
+        ).toHaveCount(2);
         await page.keyboard.press('Escape');
         await expect(detail).toBeHidden();
 

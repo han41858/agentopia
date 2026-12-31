@@ -146,7 +146,7 @@ export async function nativePullLinks(
   );
   const sampled = new Set(candidates.map(({ number }) => number));
   const links = new Map<number, PullLinks>();
-  for (const { number, state, head } of pulls) {
+  for (const { number, state, merged_at, head } of pulls) {
     const pull = activityByNumber.get(number);
     const sample = sampled.has(number)
       ? repository[`sample${number}`]
@@ -205,7 +205,7 @@ export async function nativePullLinks(
       activity,
       activities: counts,
       commitCoauthors:
-        state === 'open'
+        state === 'open' || merged_at
           ? commitCoauthors(commits.map(({ commit }) => commit?.message))
           : undefined,
       reviewer,

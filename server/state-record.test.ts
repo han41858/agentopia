@@ -8,6 +8,8 @@ import {
   repositoryRegion,
 } from './model.ts';
 import type { Comment, Issue, Pull, Run } from './model.ts';
+import { compactReportBody } from './report-fields.ts';
+import { checkpointModelHistory } from './state-record.ts';
 
 const region = repositoryRegion('han41858/agentopia');
 const head = '65296a4071ba2096842b5f13a2793fe0a28725e9';
@@ -221,6 +223,33 @@ test('markers from other authors or repositories are not classified', () => {
     classifyState(comment({ common }), repositoryRegion('han41858/videx')),
     undefined,
   );
+});
+
+test("only the bot's list of answered model calls restores participation", () => {
+  const marker = comment({
+    common: { ...common, status: 'developing', phase: 'revision' },
+    reviews: [{ model: 'not-public-evidence', head }],
+  });
+  const summary =
+    '모델 구성 balanced · 최초 개발 claude-opus-5 (2회) · 추가 독립 리뷰 other-model (1회)';
+  const logged = { ...marker, body: `${summary}\n\n${marker.body}` };
+  const cached = compactReportBody('/issues/comments?per_page=100', [
+    logged,
+  ]) as Comment[];
+  for (const entry of [logged, ...cached]) {
+    assert.deepEqual(checkpointModelHistory(entry, region), [
+      { role: 'developer', model: 'claude-opus-5', provider: 'claude' },
+      { role: 'reviewer', model: 'other-model', provider: undefined },
+    ]);
+    assert.equal(readState(entry, region)?.status, 'revising');
+  }
+  for (const entry of [
+    marker,
+    { ...logged, user: { login: 'contributor' } },
+    { ...logged, body: `${summary}\n${logged.body}` },
+    { ...logged, body: summary },
+  ])
+    assert.deepEqual(checkpointModelHistory(entry, region), []);
 });
 
 const issue: Issue = {
@@ -513,13 +542,11 @@ test('v2 and v3 checkpoints use the same public stages and preserve provider rol
       const item = quest([record], [activeRun]);
       assert.deepEqual(
         item.partyRoles?.filter(({ active }) => active).map(({ role }) => role),
-        stage === 'reviewing'
-          ? ['reviewer']
-          : stage === 'developing' || stage === 'revising'
-            ? ['developer']
-            : stage === 'merging'
-              ? ['leader']
-              : [],
+        stage === 'developing' || stage === 'revising'
+          ? ['developer']
+          : stage === 'merging'
+            ? ['leader']
+            : [],
         phase,
       );
       assert.equal(item.stage, stage, phase);

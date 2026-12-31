@@ -619,24 +619,26 @@ export async function getReport(
       ? { issues: [...unverifiedIssues], pulls: [...unverifiedPulls] }
       : undefined;
   return {
-    quests: quests.map(({ partyWork: _, ...quest }) => ({
-      ...quest,
-      partyRoles:
-        partyLookupFailed || unverifiedIssues.has(quest.number)
-          ? restingParty(quest.partyRoles)
-          : quest.partyRoles,
-      reopened:
-        quest.state === 'open' && reopened.has(quest.number)
-          ? true
-          : quest.reopened,
-      subIssues: subIssuesByParent.get(quest.number) ?? {
-        items: [],
-        nextPage:
-          issues.get(quest.number)?.sub_issues_summary?.total === 0
-            ? undefined
-            : 1,
-      },
-    })),
+    quests: quests.map(
+      ({ partyWork: _, partyHistory: _history, ...quest }) => ({
+        ...quest,
+        partyRoles:
+          partyLookupFailed || unverifiedIssues.has(quest.number)
+            ? restingParty(quest.partyRoles)
+            : quest.partyRoles,
+        reopened:
+          quest.state === 'open' && reopened.has(quest.number)
+            ? true
+            : quest.reopened,
+        subIssues: subIssuesByParent.get(quest.number) ?? {
+          items: [],
+          nextPage:
+            issues.get(quest.number)?.sub_issues_summary?.total === 0
+              ? undefined
+              : 1,
+        },
+      }),
+    ),
     forges: forges.map((forge) =>
       partyLookupFailed || unverifiedPulls.has(forge.number)
         ? { ...forge, partyRoles: restingParty(forge.partyRoles) }

@@ -1939,7 +1939,11 @@ test.describe('상세 창', () => {
       reasonCode: 'execution_failed',
       reason,
     });
-    const recovery = checkpoint(2, { status: 'developing', runId: retry.id });
+    const recovery = checkpoint(2, {
+      status: 'developing',
+      phase: 'development',
+      runId: retry.id,
+    });
     const needsHuman = checkpoint(3, {
       status: 'needs_human',
       runId: failed.id,
@@ -1981,6 +1985,10 @@ test.describe('상세 창', () => {
     const dialog = page.getByRole('dialog', { name: '이슈 #78' });
     await expect(dialog.getByRole('img', { name: '실행 실패' })).toHaveCount(0);
     await expect(dialog.getByText(reason)).toBeVisible();
+    const party = dialog.getByRole('region', { name: '파티' });
+    await expect(
+      party.getByText('— GitHub Actions', { exact: true }),
+    ).toBeVisible();
     const actions = dialog.getByRole('region', { name: 'GitHub Actions' });
     await expect(actions.locator('.workflow-run-status')).toHaveText([
       'success',
