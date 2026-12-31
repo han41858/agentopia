@@ -3263,13 +3263,15 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
       .issueRecoveryBadge,
     stopped,
   );
-  assert.equal(
-    observe([updatedPull, sibling], [previous, passingCI], [preReviewStop], {
-      ...issue(2),
-      labels: [{ name: 'ai:stop' }],
-    }).quest.issueRecoveryBadge?.kind,
-    'stopped',
-  );
+  const heldAfterCI = observe(
+    [updatedPull, sibling],
+    [previous, passingCI],
+    [preReviewStop],
+    { ...issue(2), labels: [{ name: 'ai:stop' }] },
+  ).quest;
+  assert.equal(heldAfterCI.issueRecoveryBadge?.stopRequested, true);
+  assert.equal(heldAfterCI.automationStatus, undefined);
+  assert.equal(heldAfterCI.pullRecovery?.badge.stageLabel, '리뷰 대기');
 
   const manualStop = { ...issue(2), labels: [{ name: 'ai:stop' }] };
   assert.equal(
@@ -3284,6 +3286,176 @@ test('issue stops only on the selected checkpoint and does not stop other PRs', 
     withoutPullNumber.forges.map((forge) => forge.recoveryBadge),
     [undefined, undefined],
   );
+});
+
+test('a manual hold preserves only current, unresolved stop causes', () => {
+  const finished = run(2, { status: 'completed', conclusion: 'success' });
+  const ci = run(2, {
+    id: 300,
+    path: '.github/workflows/ci.yml',
+    head_branch: pull.head.ref,
+    head_sha: mergeSha,
+    pull_requests: [{ number: pull.number }],
+    status: 'completed',
+    conclusion: 'success',
+  });
+  const moved = { ...pull, head: { ...pull.head, sha: mergeSha } };
+  function observe(runs: Run[], comments: Comment[] = [], current = moved) {
+    const quests = makeQuests(
+      commitTrail,
+      [{ ...issue(2), labels: [{ name: 'ai:stop' }] }],
+      [current],
+      runs,
+      comments,
+      new Map(),
+      [],
+    );
+    const quest = quests[0];
+    const [forge] = makeForges(commitTrail, [current], runs, new Map(), quests);
+    const badge = issueMarkerBadge(quest);
+    assert.equal(quest.workActive, undefined);
+    assert.ok(quest.partyRoles?.every(({ active }) => !active));
+    return { quest, badge, glyph: badge && recoveryGlyph(badge), forge };
+  }
+
+  const reason = '게시 전에 PR이 변경되었습니다.';
+  const publication = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'publication',
+    reasonCode: 'pr_changed',
+    reason,
+  });
+  const blocked = observe([finished, ci], [publication]);
+  assert.equal(blocked.glyph, 'intervention');
+  assert.equal(blocked.badge?.reason, reason);
+  assert.equal(blocked.quest.reason, reason);
+  assert.equal(blocked.quest.evidence?.url, publication.html_url);
+  assert.equal(blocked.forge.recoveryBadge, undefined);
+
+  const failedCI = observe(
+    [finished, { ...ci, conclusion: 'failure' }],
+    [publication],
+  );
+  assert.equal(failedCI.badge?.reason, reason);
+  assert.deepEqual(failedCI.forge.recoveryBadge, {
+    kind: 'failed',
+    reason: 'CI · failure',
+    ciFailed: true,
+  });
+
+  const runningCI: Run = {
+    ...ci,
+    status: 'in_progress',
+    conclusion: null,
+    created_at: '2026-11-19T10:01:00Z',
+  };
+  const publicationFailure = comment(2, 'failed', {
+    pullNumber: pull.number,
+    phase: 'publication',
+    reasonCode: 'pr_changed',
+    reason,
+  });
+  const developmentFailure = { ...finished, conclusion: 'failure' };
+  for (const [run, comments, cause] of [
+    [finished, [publicationFailure], reason],
+    [developmentFailure, [], 'AI development · failure'],
+  ] as const) {
+    const duringCI = observe([run, runningCI], [...comments]);
+    assert.equal(duringCI.quest.issueCIStatus, 'running');
+    assert.equal(duringCI.badge?.kind, 'failed');
+    assert.equal(duringCI.glyph, 'intervention');
+    assert.equal(duringCI.badge?.reason, cause);
+    assert.equal(duringCI.quest.reason, cause);
+    assert.equal(duringCI.forge.recoveryBadge, undefined);
+  }
+
+  const unnumberedFailure = comment(2, 'failed', {
+    phase: 'review',
+    reasonCode: 'repeated_review',
+    reason,
+    head: mergeSha,
+  });
+  const failedDuringCI = observe([finished, runningCI], [unnumberedFailure]);
+  assert.equal(failedDuringCI.quest.issueCIStatus, 'running');
+  assert.equal(failedDuringCI.badge?.kind, 'failed');
+  assert.equal(failedDuringCI.badge?.issueFailure, true);
+  assert.equal(failedDuringCI.badge?.reason, reason);
+  assert.equal(failedDuringCI.forge.recoveryBadge, undefined);
+
+  const limit = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'development',
+    reasonCode: 'budget_exhausted',
+    reason: '이번 실행의 자동 처리 예산을 모두 사용했습니다.',
+  });
+  for (const runs of [[finished], [finished, runningCI]]) {
+    const limited = observe(runs, [limit]);
+    assert.equal(limited.glyph, 'limit');
+    assert.equal(limited.quest.reason, limited.badge?.reason);
+    assert.equal(limited.badge?.stageLabel, '자동 처리 한도 소진');
+    assert.equal(limited.forge.recoveryBadge, undefined);
+  }
+
+  const requested = observe(
+    [finished],
+    [
+      comment(2, 'stopped', {
+        reasonCode: 'stop_requested',
+        reason: '인계 요청',
+      }),
+    ],
+  );
+  assert.equal(requested.glyph, 'pause');
+  assert.equal(requested.badge?.reason, '인계 요청');
+  assert.equal(requested.quest.reason, '인계 요청');
+
+  const unfinished = comment(2, 'developing', { pullNumber: pull.number });
+  const withoutFinalRecord = observe([finished], [unfinished], pull);
+  assert.equal(withoutFinalRecord.badge?.stageLabel, '작업 종료 후 기록 없음');
+  assert.equal(withoutFinalRecord.glyph, 'intervention');
+  assert.equal(withoutFinalRecord.quest.evidence?.url, finished.html_url);
+  assert.equal(withoutFinalRecord.quest.reason, undefined);
+  assert.equal(withoutFinalRecord.forge.recoveryBadge, undefined);
+  assert.equal(observe([finished], [unfinished]).glyph, 'pause');
+
+  const timeout = {
+    ...finished,
+    conclusion: 'timed_out',
+    pull_requests: [{ number: pull.number }],
+  };
+  const timedOut = observe([timeout], [], pull);
+  assert.equal(timedOut.glyph, 'limit');
+  assert.equal(timedOut.badge?.stageLabel, '시간 초과');
+  assert.equal(timedOut.quest.evidence?.status, 'timed_out');
+  const oldHeadStop = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'review',
+    reasonCode: 'repeated_review',
+  });
+  const stoppedOnCurrentPR = observe([finished], [oldHeadStop], {
+    ...pull,
+    merged_at: null,
+  });
+  assert.equal(stoppedOnCurrentPR.quest.issueRecoveryBadge, undefined);
+  assert.equal(stoppedOnCurrentPR.forge.recoveryBadge?.kind, 'stopped');
+  const oldHeadStopWithoutPullNumber = comment(2, 'needs_human', {
+    phase: 'review',
+    reasonCode: 'repeated_review',
+  });
+  for (const paused of [
+    observe([]),
+    observe([timeout]),
+    observe([{ ...timeout, conclusion: 'cancelled' }], [], pull),
+    observe([finished, ci], [oldHeadStop]),
+    observe([finished, ci], [oldHeadStopWithoutPullNumber]),
+    observe([finished, { ...finished, run_attempt: 2 }], [publication]),
+    observe([finished, run(2, { id: finished.id + 1 })], [publication]),
+  ]) {
+    assert.equal(paused.glyph, 'pause');
+    assert.equal(paused.quest.evidence?.status, 'ai:stop');
+    assert.equal(paused.quest.automationStatus, undefined);
+    assert.equal(paused.forge.recoveryBadge, undefined);
+  }
 });
 
 test('only a confirmed queued retry marks the issue as waiting', () => {
@@ -3494,33 +3666,44 @@ test('a confirmed CI failure of the current HEAD marks only that PR', () => {
     { reasonCode: 'ci_repair_limit', phase: 'ci_repair' },
     { reasonCode: 'pre_review_ci_repair_limit' },
   ]) {
-    const stop = (ci: Run) => {
-      const runs = [finished, ci];
-      const quests = makeQuests(
-        commitTrail,
-        [issue(2)],
-        [pull],
-        runs,
-        [comment(2, 'needs_human', { pullNumber: pull.number, ...extra })],
-        new Map(),
-        [],
-      );
-      assert.equal(quests[0].issueRecoveryBadge, undefined, extra.reasonCode);
-      return pullMarkerBadge(
-        makeForges(commitTrail, [pull], runs, new Map(), quests)[0],
-      )!;
-    };
-    const limited = stop(failed);
-    assert.equal(limited.ciFailed, true, extra.reasonCode);
-    assert.equal(limited.limited, true, extra.reasonCode);
-    assert.equal(recoveryGlyph(limited), 'ci-failed');
-    assert.equal(recoveryLabel(limited), 'CI 실패');
-    assert.equal(recoveryDetail(limited), 'CI 수정 한도 도달');
-    // Without the failure of the current HEAD the limit is the warning.
-    const alone = stop({ ...failed, conclusion: 'success' });
-    assert.equal(alone.ciFailed, undefined, extra.reasonCode);
-    assert.equal(recoveryGlyph(alone), 'limit');
-    assert.equal(recoveryLabel(alone), 'CI 수정 한도 도달');
+    for (const labels of [[], [{ name: 'ai:stop' }]]) {
+      const reason = 'CI 자동 수정 기회를 모두 사용했습니다.';
+      const stop = (ci: Run) => {
+        const runs = [finished, ci];
+        const quests = makeQuests(
+          commitTrail,
+          [{ ...issue(2), labels }],
+          [pull],
+          runs,
+          [
+            comment(2, 'needs_human', {
+              pullNumber: pull.number,
+              reason,
+              ...extra,
+            }),
+          ],
+          new Map(),
+          [],
+        );
+        assert.equal(quests[0].issueRecoveryBadge, undefined, extra.reasonCode);
+        return pullMarkerBadge(
+          makeForges(commitTrail, [pull], runs, new Map(), quests)[0],
+        )!;
+      };
+      const limited = stop(failed);
+      assert.equal(limited.ciFailed, true, extra.reasonCode);
+      assert.equal(limited.limited, true, extra.reasonCode);
+      assert.equal(limited.reason, reason);
+      assert.equal(recoveryGlyph(limited), 'ci-failed');
+      assert.equal(recoveryLabel(limited), 'CI 실패');
+      assert.equal(recoveryDetail(limited), 'CI 수정 한도 도달');
+      // Without the failure of the current HEAD the limit is the warning.
+      const alone = stop({ ...failed, conclusion: 'success' });
+      assert.equal(alone.ciFailed, undefined, extra.reasonCode);
+      assert.equal(recoveryGlyph(alone), 'limit');
+      assert.equal(recoveryLabel(alone), 'CI 수정 한도 도달');
+      assert.equal(alone.reason, reason);
+    }
   }
 
   // A cancelled or timed-out CI of the current HEAD is the PR's own stop,
