@@ -1397,9 +1397,17 @@ export function makeQuests(
     if (
       allowed &&
       (!held || currentCIReplacesStop) &&
-      pull?.state === 'open' &&
-      !pull.merged_at &&
-      hasRunningPartyCI(ciHistory, pull.head.sha, latestAttempts)
+      [pull, partyPull].some(
+        (candidate) =>
+          candidate?.state === 'open' &&
+          !candidate.merged_at &&
+          (candidate === pull || !stalePartyState) &&
+          hasRunningPartyCI(
+            index.get(candidate.number)!.ciHistory,
+            candidate.head.sha,
+            latestAttempts,
+          ),
+      )
     )
       party.record('validator', 'github').active = true;
 

@@ -4469,21 +4469,21 @@ test('trusted engine Refs PRs carry party roles without adding an issue link', (
   const observe = (
     target: Pull,
     record = review,
-    workflow = run(2),
+    workflows: Run | Run[] = run(2),
     state = 'open',
+    stopped = false,
   ) => {
+    const runs = Array.isArray(workflows) ? workflows : [workflows];
     const [quest] = makeQuests(
       commitTrail,
-      [{ ...issue(2), state }],
+      [{ ...issue(2), state, labels: stopped ? [{ name: 'ai:stop' }] : [] }],
       [target],
-      [workflow],
+      runs,
       [record],
       new Map(),
       [],
     );
-    const [forge] = makeForges(commitTrail, [target], [workflow], new Map(), [
-      quest,
-    ]);
+    const [forge] = makeForges(commitTrail, [target], runs, new Map(), [quest]);
     assert.equal(quest.currentWorkPull, undefined);
     assert.equal(forge.issues?.length ?? 0, 0);
     return { quest, forge };
@@ -4510,6 +4510,37 @@ test('trusted engine Refs PRs carry party roles without adding an issue link', (
       unrelated.forge.partyRoles?.some(({ role }) => role === 'reviewer'),
       false,
     );
+  }
+
+  const waitingCI = comment(2, 'waiting_ci', {
+    pullNumber: refs.number,
+    phase: 'ci',
+  });
+  const ci = run(2, {
+    id: 200,
+    path: '.github/workflows/ci.yml',
+    pull_requests: [{ number: refs.number }],
+  });
+  const checking = observe(refs, waitingCI, ci);
+  assert.deepEqual(activeRoles(checking.quest), ['validator']);
+  assert.deepEqual(activeRoles(checking.forge), ['validator']);
+  const stopped = observe(refs, waitingCI, ci, 'open', true);
+  assert.deepEqual(activeRoles(stopped.quest), []);
+  assert.deepEqual(activeRoles(stopped.forge), []);
+  for (const inactive of [
+    observe(refs, waitingCI, { ...ci, head_sha: 'b'.repeat(40) }),
+    observe(
+      refs,
+      comment(2, 'waiting_ci', {
+        pullNumber: refs.number,
+        phase: 'ci',
+        head: 'b'.repeat(40),
+      }),
+      ci,
+    ),
+    observe(refs, waitingCI, [ci, { ...ci, run_attempt: 2, status: 'queued' }]),
+  ]) {
+    assert.deepEqual(activeRoles(inactive.quest), []);
   }
 
   const completed = comment(2, 'completed', {
