@@ -123,7 +123,9 @@ export function indexPulls(
       : (byHead.get(run.head_branch + ':' + run.head_sha) ?? []);
     if (
       !run.pull_requests?.length &&
-      (!completeOpenPullList || targets.length !== 1)
+      (!completeOpenPullList ||
+        targets.filter((pull) => pull?.state === 'open' && !pull.merged_at)
+          .length !== 1)
     )
       ambiguousRuns.add(run);
     for (const pull of targets) {

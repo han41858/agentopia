@@ -5060,6 +5060,14 @@ test('manual PR roles require recorded coauthors, submitted reviews or CI', () =
   assert.deepEqual(activeRoles(unique), ['validator']);
   const shared = makeForges(commitTrail, [manual, sibling], [push], links);
   assert.deepEqual(shared.map(activeRoles), [[], []]);
+  const closedSibling = { ...sibling, state: 'closed' };
+  const onlyOpen = makeForges(
+    commitTrail,
+    [manual, closedSibling],
+    [push],
+    links,
+  );
+  assert.deepEqual(onlyOpen.map(activeRoles), [['validator'], []]);
   const explicit = makeForges(
     commitTrail,
     [manual, sibling],
