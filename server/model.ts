@@ -19,7 +19,7 @@ import type { PartyMember } from './party.ts';
 import {
   automationCommit,
   checkpointPartyRole,
-  checkpointReviewHistory,
+  checkpointModelHistory,
   commonStages,
   recordCheckpointParty,
   selectIssueAutomation,
@@ -1265,12 +1265,34 @@ export function makeQuests(
           matches.length === 1 && historyByPull.get(matches[0].number);
         if (history) recordCheckpointParty(history, previous);
       }
-      for (const { pullNumber, provider } of checkpointReviewHistory(
+      const history =
+        previous.pullNumber === undefined
+          ? undefined
+          : historyByPull.get(previous.pullNumber);
+      for (const { role, provider, model } of checkpointModelHistory(
         comment,
         region,
       )) {
-        party.record('reviewer', provider);
-        historyByPull.get(pullNumber)?.record('reviewer', provider);
+        party.record(role, provider, model);
+        history?.record(role, provider, model);
+      }
+      // Older records list no model calls. The recorded candidate, merged
+      // from the engine's own branch, still shows its developer's work even
+      // when the PR text did not link the issue.
+      const candidate =
+        previous.developer &&
+        ['completed', 'merged'].includes(previous.status) &&
+        pulls.find(
+          (item) =>
+            item.number === previous.pullNumber &&
+            item.merged_at &&
+            item.head.ref === `ai/issue-${issue.number}`,
+        );
+      if (candidate) {
+        party.record('developer', previous.developer);
+        const merged = historyByPull.get(candidate.number) ?? new Party();
+        merged.record('developer', previous.developer);
+        historyByPull.set(candidate.number, merged);
       }
     }
 

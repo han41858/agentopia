@@ -179,41 +179,39 @@ export function recordCheckpointParty(party: Party, state: AutomationState) {
     party.record('reviewer', state.reviewer, state.model?.trim() || undefined);
 }
 
-// Only the publisher's explicit review-start entry is evidence. It has no
-// immutable HEAD or model, so it can restore participation but not activity.
-export function checkpointReviewHistory(comment: Comment, region: Region) {
-  const state = readState(comment, region);
-  if (!state) return [];
-  const repository = `https://github.com/${region.slug}`;
-  if (!comment.html_url.startsWith(`${repository}/issues/${state.issue}#`))
-    return [];
-  const lines = comment.body.split(/\r?\n/);
-  const start = lines.indexOf('**진행 기록**');
-  if (start < 0) return [];
-  let inAttempt = false;
-  return lines.slice(start + 1).flatMap((line) => {
-    const attempt = /^\*\*([1-9]\d*)차 실행\*\* · \[Actions\]\(([^)]+)\)$/.exec(
-      line,
-    );
-    if (attempt) {
-      const run = `${repository}/actions/runs/`;
-      const link = attempt[2];
-      inAttempt =
-        link.startsWith(run) &&
-        /^[1-9]\d*\/attempts\/[1-9]\d*$/.test(link.slice(run.length)) &&
-        link.endsWith(`/attempts/${attempt[1]}`);
-      return [];
-    }
-    if (!inAttempt) return [];
-    const review =
-      /^- \d{2}:\d{2} (?:리뷰 중|reviewing) · PR #([1-9]\d*)의 현재 HEAD를 (Codex가|Claude가) 검토합니다\. · \[PR #\1\]\(([^)]+)\)$/.exec(
-        line,
+const modelSteps: Record<string, 'developer' | 'reviewer'> = {
+  '최초 개발': 'developer',
+  '로컬 검사 보완': 'developer',
+  '리뷰 반영': 'developer',
+  'CI 보완': 'developer',
+  '독립 리뷰': 'reviewer',
+  '추가 독립 리뷰': 'reviewer',
+};
+
+function modelProvider(model: string): Agent | undefined {
+  if (model.startsWith('gpt-')) return 'codex';
+  if (model.startsWith('claude-')) return 'claude';
+}
+
+// The engine's status comment lists each step whose model was called, with
+// the model that answered and the number of calls. It names no HEAD or
+// attempt, so it restores participation but never activity.
+export function checkpointModelHistory(comment: Comment, region: Region) {
+  if (!readState(comment, region)) return [];
+  const summaries = comment.body
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('모델 구성 '));
+  if (summaries.length !== 1) return [];
+  return summaries[0].split(' · ').flatMap((entry) => {
+    const step =
+      /^(.+?) (?:요청 \S+ → 응답 )?([A-Za-z0-9][\w.:/-]*) \([1-9]\d*회\)$/.exec(
+        entry,
       );
-    if (!review || review[3] !== `${repository}/pull/${review[1]}`) return [];
-    const pullNumber = Number(review[1]);
-    if (!positiveInteger(pullNumber)) return [];
-    const provider: Agent = review[2] === 'Codex가' ? 'codex' : 'claude';
-    return [{ pullNumber, provider }];
+    if (!step || !Object.hasOwn(modelSteps, step[1])) return [];
+    const model = step[2];
+    return [
+      { role: modelSteps[step[1]], model, provider: modelProvider(model) },
+    ];
   });
 }
 

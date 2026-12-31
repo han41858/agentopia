@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import type { Comment, Issue, Pull, Run } from './model.ts';
 import { compactReportBody } from './report-fields.ts';
-import { checkpointReviewHistory } from './state-record.ts';
+import { checkpointModelHistory } from './state-record.ts';
 
 const region = repositoryRegion('han41858/agentopia');
 const head = '65296a4071ba2096842b5f13a2793fe0a28725e9';
@@ -225,36 +225,31 @@ test('markers from other authors or repositories are not classified', () => {
   );
 });
 
-test('only the structured Actions progress entry restores review history', () => {
-  const repo = `https://github.com/${region.slug}`;
+test("only the bot's list of answered model calls restores participation", () => {
   const marker = comment({
     common: { ...common, status: 'developing', phase: 'revision' },
     reviews: [{ model: 'not-public-evidence', head }],
   });
-  const progress = [
-    '**진행 기록**',
-    `**2차 실행** · [Actions](${repo}/actions/runs/${common.runId}/attempts/2)`,
-    `- 10:01 리뷰 중 · PR #437의 현재 HEAD를 Claude가 검토합니다. · [PR #437](${repo}/pull/437)`,
-  ];
-  const logged = { ...marker, body: [...progress, marker.body].join('\n') };
+  const summary =
+    '모델 구성 balanced · 최초 개발 claude-opus-5 (2회) · 추가 독립 리뷰 other-model (1회)';
+  const logged = { ...marker, body: `${summary}\n\n${marker.body}` };
   const cached = compactReportBody('/issues/comments?per_page=100', [
     logged,
   ]) as Comment[];
   for (const entry of [logged, ...cached]) {
-    assert.deepEqual(checkpointReviewHistory(entry, region), [
-      { pullNumber: 437, provider: 'claude' },
+    assert.deepEqual(checkpointModelHistory(entry, region), [
+      { role: 'developer', model: 'claude-opus-5', provider: 'claude' },
+      { role: 'reviewer', model: 'other-model', provider: undefined },
     ]);
     assert.equal(readState(entry, region)?.status, 'revising');
   }
   for (const entry of [
     marker,
     { ...logged, user: { login: 'contributor' } },
-    { ...logged, body: logged.body.replace('/pull/437', '/pull/438') },
-    { ...logged, body: logged.body.replace('**진행 기록**', '') },
-    { ...logged, html_url: `${repo}/issues/438#issuecomment-1` },
-  ]) {
-    assert.deepEqual(checkpointReviewHistory(entry, region), []);
-  }
+    { ...logged, body: `${summary}\n${logged.body}` },
+    { ...logged, body: summary },
+  ])
+    assert.deepEqual(checkpointModelHistory(entry, region), []);
 });
 
 const issue: Issue = {

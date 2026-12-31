@@ -1,6 +1,6 @@
 # PR 파티 / PR parties
 
-열린 PR의 커밋 표본에서 메시지 끝에 있는 `Co-authored-by` 트레일러가 `Codex <noreply@openai.com>` 또는 `Claude <noreply@anthropic.com>`와 일치하면 개발 참여로 표시합니다. 인증 조회에서 받은 신뢰할 수 있는 봇의 제출 리뷰와 기존 검증을 통과한 워크플로 리뷰 기록은 리뷰 참여로 표시합니다. 이전 커밋의 리뷰는 새 HEAD에 대한 승인이 아닙니다. 일반 댓글이나 리뷰 요청으로는 역할을 추가하지 않습니다.
+열리거나 병합된 PR의 커밋 표본에서 메시지 끝에 있는 `Co-authored-by` 트레일러가 `Codex <noreply@openai.com>` 또는 `Claude <noreply@anthropic.com>`와 일치하면 개발 참여로 표시합니다. 인증 조회에서 받은 신뢰할 수 있는 봇의 제출 리뷰와 기존 검증을 통과한 워크플로 리뷰 기록은 리뷰 참여로 표시합니다. 이전 커밋의 리뷰는 새 HEAD에 대한 승인이 아닙니다. 일반 댓글이나 리뷰 요청으로는 역할을 추가하지 않습니다.
 
 두 지도 모드 모두 `partyRoles`에서 확인된 파티장·개발자·검토자·검증자를 역할당 한 번 표시합니다. 같은 공급자가 여러 역할을 맡을 수 있으며, 공급자와 모델은 상세에 표시합니다. 커밋과 제출 리뷰는 참여 이력이며 현재 실행의 근거가 확인될 때만 역할을 활성화합니다. 캐릭터가 없다는 것은 기존 조회 범위에서 역할을 확인하지 못했다는 뜻입니다. 이전·부분 스냅샷 처리는 [이슈 파티](issue-party.md)와 같습니다.
 
@@ -14,7 +14,7 @@ PR 시설에는 그 PR에서 생긴 상태만 표시합니다. CI 실행 대기,
 
 ## English
 
-For open PRs, the commit sample attributes development to Codex or Claude when a trailing `Co-authored-by` entry matches the identity listed above. Submitted reviews by trusted bots from authenticated lookups and workflow review records that pass existing checks count as review participation. A review of an earlier commit does not approve the current HEAD. Ordinary comments and review requests do not add roles.
+For open or merged PRs, the commit sample attributes development to Codex or Claude when a trailing `Co-authored-by` entry matches the identity listed above. Submitted reviews by trusted bots from authenticated lookups and workflow review records that pass existing checks count as review participation. A review of an earlier commit does not approve the current HEAD. Ordinary comments and review requests do not add roles.
 
 Both map modes show each confirmed role once using `partyRoles`. A provider can fill multiple roles; the details list confirmed providers and models. Commits and submitted reviews record participation, not activity. A missing character means the role was not confirmed within the existing lookup window. Older and partial snapshots follow the same rules as [issue parties](issue-party.md).
 
