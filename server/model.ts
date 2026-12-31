@@ -139,8 +139,7 @@ export type RecoveryBadge = {
   // The current HEAD of the PR has a confirmed CI failure and no recovery is
   // under way. kind and stageLabel keep the more specific wording.
   ciFailed?: true;
-  // The stop was asked for: the ai:stop label, or a record whose reason code
-  // is stop_requested.
+  // The displayed cause is a requested stop, not just an execution hold.
   stopRequested?: true;
   // The stop has a known technical cause: a recorded automation limit, or a
   // run that timed out. Nothing but the picture depends on it.
@@ -374,20 +373,21 @@ export const limitReasons: Record<string, string> = {
 
 function confirmedIntervention(
   state: AutomationState | undefined,
-  developmentFailed: boolean,
   failureReason?: string,
 ): RecoveryBadge | undefined {
   const reason = typeof state?.reason === 'string' ? state.reason : undefined;
+  if (
+    state?.reasonCode === 'stop_requested' &&
+    ['needs_human', 'failed', 'stopped'].includes(state.status)
+  )
+    return { kind: 'stopped', reason, stopRequested: true };
   const limit = Object.hasOwn(limitReasons, state?.reasonCode ?? '')
     ? { stageLabel: limitReasons[state!.reasonCode!], limited: true as const }
     : undefined;
   if (state?.status === 'needs_human')
-    return state.reasonCode === 'stop_requested'
-      ? { kind: 'stopped', reason, stopRequested: true }
-      : { kind: 'stopped', reason, ...limit };
+    return { kind: 'stopped', reason, ...limit };
   if (state?.status === 'failed')
     return { kind: 'failed', reason: reason ?? failureReason, ...limit };
-  if (developmentFailed) return { kind: 'failed', reason: failureReason };
 }
 
 function interrupted(run?: Run): boolean {
@@ -682,12 +682,18 @@ export function makeQuests(
           }
         : undefined;
     let evidence: Source | undefined = automationStatus;
+    const publicationChanged =
+      state?.phase === 'publication' && state.reasonCode === 'pr_changed';
+    const stateReason =
+      publicationChanged && !/[\p{L}\p{N}]/u.test(state.reason ?? '')
+        ? '게시 대상 PR이 변경되었습니다.'
+        : state?.reason;
     const fallbackReason =
       state?.status === 'needs_human' &&
-      !/[\p{L}\p{N}]/u.test(state.reason ?? '')
+      !/[\p{L}\p{N}]/u.test(stateReason ?? '')
         ? '자동화가 사람 확인을 요청했습니다. 실행 기록에 구체적인 중단 사유가 없습니다.'
         : undefined;
-    let reason = outdated ? undefined : (fallbackReason ?? state?.reason);
+    let reason = outdated ? undefined : (fallbackReason ?? stateReason);
     const outcome = run && runStage(run);
     const findCompletion = (targetPull?: Pull) =>
       completions
@@ -729,8 +735,8 @@ export function makeQuests(
       stage = outcome;
       evidence = runSource(run);
       reason =
-        state?.status === 'failed'
-          ? state.reason
+        state?.status === 'failed' || state?.reasonCode === 'stop_requested'
+          ? stateReason
           : `AI development · ${evidence.status}`;
     } else if (
       run &&
@@ -792,6 +798,8 @@ export function makeQuests(
       !pull.merged_at &&
       ci &&
       (state?.status === 'needs_human' || state?.status === 'failed') &&
+      state.reasonCode !== 'stop_requested' &&
+      !publicationChanged &&
       Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
         ? ci
         : undefined;
@@ -818,70 +826,108 @@ export function makeQuests(
     const manuallyStopped =
       issue.state === 'open' &&
       issue.labels.some(({ name }) => name === 'ai:stop');
-    if (manuallyStopped) {
-      stage = 'attention';
-      evidence = {
-        title: 'Issue 라벨',
-        url: issue.html_url,
-        status: 'ai:stop',
-      };
-      reason = 'Issue에 ai:stop 라벨이 지정되어 있습니다.';
-    }
 
     const completion =
-      issue.state === 'open' && !manuallyStopped && !victory && !reopened
+      issue.state === 'open' && !victory && !reopened
         ? (latestCompletion ??
           (matchingRun && state?.status === 'merging' ? run : undefined))
         : undefined;
-    const completing = completion?.status === 'in_progress';
+    const completing = !manuallyStopped && completion?.status === 'in_progress';
     const completionFailed =
       completion?.status === 'completed' &&
       completion.conclusion === 'failure' &&
       (completion === latestCompletion || ci?.conclusion === 'success');
-    const issueStop =
-      issue.state !== 'open'
+    const pullScopedStop =
+      pullPhases.includes(state?.phase ?? '') ||
+      ciStopReasons.includes(state?.reasonCode ?? '');
+    // An old attempt or PR result is not the cause of a new manual hold.
+    // A publication conflict, however, can be about the HEAD having changed.
+    const staleManualCheckpoint =
+      manuallyStopped &&
+      state &&
+      ((latestAttempts.get(state.runId)?.run_attempt ?? 0) > state.attempt ||
+        (!publicationChanged &&
+          state.reasonCode !== 'stop_requested' &&
+          ((state.head && staleCheckpointHead) ||
+            (pullScopedStop &&
+              state.pullNumber !== undefined &&
+              !recordedPull))));
+    const currentDevelopment =
+      !manuallyStopped ||
+      (!staleManualCheckpoint &&
+        (!run?.pull_requests.length ||
+          runPulls.some((item) => item.head.sha === run.head_sha)));
+    const recordedStop = confirmedIntervention(
+      staleManualCheckpoint ? undefined : state,
+      reason,
+    );
+    const developmentFailed =
+      currentDevelopment &&
+      outcome === 'failed' &&
+      !interrupted(run) &&
+      stage === 'failed';
+    const runApproval = currentDevelopment ? approvalRequired(run) : undefined;
+    const ciApproval = approvalRequired(ci);
+    const confirmedStop: RecoveryBadge | undefined =
+      issue.state !== 'open' || completing
         ? undefined
-        : manuallyStopped
-          ? { kind: 'stopped' as const, reason, stopRequested: true as const }
-          : completing
+        : completionFailed
+          ? {
+              kind: 'stopped',
+              stageLabel: '완료 단계 실패',
+              reason: 'AI 개발 머지 및 종료 실행이 실패했습니다.',
+            }
+          : currentCIReplacesStop
             ? undefined
-            : completionFailed
-              ? {
-                  kind: 'stopped' as const,
-                  stageLabel: '완료 단계 실패',
-                  reason: 'AI 개발 머지 및 종료 실행이 실패했습니다.',
-                }
-              : currentCIReplacesStop
-                ? undefined
-                : (confirmedIntervention(
-                    state,
-                    outcome === 'failed' &&
-                      !interrupted(run) &&
-                      stage === 'failed',
-                    reason,
-                  ) ??
-                  (stage === 'attention'
-                    ? (approvalRequired(run) ?? approvalRequired(ci))
-                    : undefined));
+            : (recordedStop ??
+              (developmentFailed
+                ? { kind: 'failed', reason }
+                : stage === 'attention'
+                  ? (runApproval ?? ciApproval)
+                  : undefined));
     // A stop belongs to the PR only when the record names that PR and HEAD
     // and a PR phase or a CI reason, or when the PR's own CI asks for action.
     const stopOnPull =
-      Boolean(issueStop) &&
-      !manuallyStopped &&
+      Boolean(confirmedStop) &&
       !completionFailed &&
-      (state?.status === 'needs_human' || state?.status === 'failed'
-        ? Boolean(recordedPull) &&
-          (pullPhases.includes(state.phase ?? '') ||
-            ciStopReasons.includes(state.reasonCode ?? ''))
-        : !(outcome === 'failed' && !interrupted(run) && stage === 'failed') &&
-          !approvalRequired(run) &&
+      (recordedStop
+        ? Boolean(recordedPull) && pullScopedStop
+        : !developmentFailed &&
+          !runApproval &&
           pull?.state === 'open' &&
           !pull.merged_at &&
-          Boolean(approvalRequired(ci)));
+          Boolean(ciApproval));
+    let issueStop = confirmedStop;
     if (completing || completionFailed) {
       stage = completing ? 'merging' : 'attention';
       evidence = runSource(completion!);
-      reason = issueStop?.reason;
+      reason = confirmedStop?.reason;
+    }
+    if (manuallyStopped) {
+      // The label still gates activity, regardless of the displayed cause.
+      stage = 'attention';
+      if (confirmedStop) {
+        reason = confirmedStop.reason || reason;
+      } else if (
+        currentDevelopment &&
+        !currentCIReplacesStop &&
+        !victory &&
+        !reopened &&
+        run?.status === 'completed' &&
+        run.conclusion === 'timed_out'
+      ) {
+        issueStop = interruptedBadge(run);
+        evidence = runSource(run);
+        reason = undefined;
+      } else {
+        evidence = {
+          title: 'Issue 라벨',
+          url: issue.html_url,
+          status: 'ai:stop',
+        };
+        reason = 'Issue에 ai:stop 라벨이 지정되어 있습니다.';
+        issueStop = { kind: 'stopped', reason, stopRequested: true };
+      }
     }
     const queuedBadge: RecoveryBadge | undefined =
       stage === 'queued' && issue.state === 'open' && !dependencyWaiting
@@ -1042,7 +1088,7 @@ export function makeQuests(
           : (previewBadge ??
             (transition?.onPull ? transition.badge : undefined) ??
             repairingBadge);
-    if (recoveryBadge && evidence?.status !== 'ai:stop')
+    if (recoveryBadge && !manuallyStopped)
       stage = recoveryStages[recoveryBadge.kind];
     const adventurers = new Map<Agent, Adventurer>();
     const issueCIStatus =
@@ -1384,7 +1430,7 @@ export function makeQuests(
         fallbackReason && reason === fallbackReason ? true : undefined,
       evidence,
       automationStatus:
-        currentCIReplacesStop && !manuallyStopped
+        currentCIReplacesStop || staleManualCheckpoint
           ? undefined
           : automationStatus,
       developer,

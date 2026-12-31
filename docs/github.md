@@ -139,7 +139,11 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 | 취소됨                 | 개발 실행은 이슈, CI는 PR | 현재 개발 실행 또는 현재 HEAD의 CI가 취소·시간 초과로 끝났으며 그 뒤에 시작된 개발 실행이 없음                                                                                                                                                                                                                |
 | 작업 종료 후 기록 없음 | 이슈                      | 개발 실행이 종료됐지만 해당 시도의 체크포인트가 개발·리뷰·수정 등 진행 상태로 남음. `merging`은 제외                                                                                                                                                                                                          |
 
-마지막 두 단계는 물음표, 머지 대기는 병합 표시, 이슈 종료 대기는 체크 원, 재시도 대기는 새로고침, 나머지 대기는 시계로 표시합니다. 배지 그림은 배지 종류와 위 단계 문구, CI 실패 여부, 요청된 중단 여부로 정하며 새 조회를 하지 않습니다. 요청된 중단은 `ai:stop` 라벨이 있거나 상태 기록의 `reasonCode`가 `stop_requested`인 경우이며, 라벨이 없어도 기록만으로 일시정지로 표시합니다. `ai:stop`, 개발 실행의 실패, 완료 단계 실패와 PR 단계로 기록되지 않은 `needs_human`·`failed`는 이슈의 물음표로 표시하고 이슈의 단계 문구보다 우선합니다. 상태 기록의 `pullNumber`와 `head`가 열린 PR의 현재 HEAD와 일치하고 `phase`가 `ci`·`ci_repair`·`review`·`revision`이거나 `reasonCode`가 `pre_review_ci_repair_limit`·`human_review_required`인 `needs_human`·`failed`는 그 PR에만 표시합니다. 이슈의 중단은 PR의 단계 문구를 가리지 않습니다.
+취소와 기록 없는 작업 종료는 물음표, 시간 초과는 주황색 경고를 표시합니다. 머지 대기는 병합 표시, 이슈 종료 대기는 체크 원, 재시도 대기는 새로고침, 나머지 대기는 시계로 표시합니다. 배지 판정에 새 조회는 하지 않습니다.
+
+`ai:stop`은 실행 제어 라벨입니다. 라벨이 있어도 최신 유효 기록이나 실행으로 확인된 미해결 원인이 배지·툴팁·접근성 이름·상세에 우선합니다. 사람 확인은 물음표, 한도와 시간 초과는 주황색 경고를 사용합니다. 별도 원인이 없는 라벨 중단이나 기록으로 확인된 `stop_requested`는 일시정지입니다. 이전 실행·시도나 HEAD의 해소된 오류를 새 수동 중단의 원인으로 표시하지 않습니다.
+
+개발 실행 실패, 완료 단계 실패와 게시 단계의 `pr_changed` 같은 이슈 자체의 원인은 이슈에 남습니다. 상태 기록의 `pullNumber`와 `head`가 열린 PR의 현재 HEAD와 일치하고 `phase`가 `ci`·`ci_repair`·`review`·`revision`이거나 `reasonCode`가 `pre_review_ci_repair_limit`·`human_review_required`인 `needs_human`·`failed`는 그 PR에만 표시합니다. 이슈의 중단은 PR의 단계 문구를 가리지 않습니다.
 
 열린 PR의 현재 HEAD에서 최신 CI가 실패(`failure`, `startup_failure`, `stale`)로 끝났고, 그 PR을 대상으로 하는 자동 개발 실행이 대기 중이거나 진행 중이지 않으면 PR 상태에 `ciFailed`를 기록해 ‘CI 실패’로 표시합니다. 이슈에 연결되지 않은 PR도 같습니다. 이때 기존 단계 문구와 사유는 상세에 남습니다.
 
