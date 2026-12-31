@@ -215,6 +215,13 @@ export function checkpointModelHistory(comment: Comment, region: Region) {
   });
 }
 
+// Read from a trusted checkpoint comment. This records participation only.
+export function checkpointHasPassedLocalCheck(body: string) {
+  return /^최근 보완 · validation · check_[a-z][a-z0-9_-]* · passed\r?$/m.test(
+    body,
+  );
+}
+
 export type StateReading =
   | { kind: 'common'; state: AutomationState }
   // The record cannot be read: it has no shared fields, or it declares the

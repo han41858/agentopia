@@ -18,8 +18,9 @@ import {
 import type { PartyMember } from './party.ts';
 import {
   automationCommit,
-  checkpointPartyRole,
+  checkpointHasPassedLocalCheck,
   checkpointModelHistory,
+  checkpointPartyRole,
   commonStages,
   recordCheckpointParty,
   selectIssueAutomation,
@@ -1269,6 +1270,10 @@ export function makeQuests(
         previous.pullNumber === undefined
           ? undefined
           : historyByPull.get(previous.pullNumber);
+      if (checkpointHasPassedLocalCheck(comment.body)) {
+        party.record('validator', 'github');
+        history?.record('validator', 'github');
+      }
       for (const { role, provider, model } of checkpointModelHistory(
         comment,
         region,

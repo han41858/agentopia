@@ -4388,6 +4388,58 @@ const activeRoles = (item: Pick<Report['quests'][number], 'partyRoles'>) =>
     .map(({ role }) => role)
     .sort();
 
+test('passed local checks preserve resting validators after the checkpoint advances', () => {
+  const target = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'publication',
+    reasonCode: 'pr_changed',
+  });
+  const other = { ...pull, number: 21 };
+  const pulls = [pull, other];
+  const links = new Map(pulls.map(({ number }) => [number, { issues: [2] }]));
+  const passed = '최근 보완 · validation · check_node-test · passed';
+  const checkpoint = {
+    ...target,
+    body: [passed, target.body].join('\n\n'),
+  };
+  const validators = (record: Comment) => {
+    const quests = makeQuests(
+      commitTrail,
+      [issue(2)],
+      pulls,
+      [],
+      [record],
+      new Map(),
+      [],
+      links,
+    );
+    const forges = makeForges(commitTrail, pulls, [], links, quests);
+    return [quests[0], ...forges].map((item) =>
+      item.partyRoles?.find(({ role }) => role === 'validator'),
+    );
+  };
+  const resting = { role: 'validator', providers: [{ service: 'github' }] };
+  assert.deepEqual(validators(checkpoint), [resting, resting, undefined]);
+  for (const record of [
+    target,
+    { ...checkpoint, user: { login: 'contributor' } },
+    {
+      ...checkpoint,
+      body: checkpoint.body.replace(passed, passed.replace('passed', 'failed')),
+    },
+    {
+      ...checkpoint,
+      body: checkpoint.body.replace(
+        passed,
+        passed.replace('validation', 'ci_repair'),
+      ),
+    },
+    { ...checkpoint, body: checkpoint.body.replace(passed, '> ' + passed) },
+  ]) {
+    assert.deepEqual(validators(record), [undefined, undefined, undefined]);
+  }
+});
+
 test('role activity follows the working phase, attempt and PR HEAD', () => {
   const target = { pullNumber: pull.number };
   const development = run(2);
