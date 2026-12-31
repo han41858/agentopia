@@ -69,7 +69,7 @@ async function expectMarkerParty(marker: Locator, roles: readonly string[]) {
   if (!roles.length) return;
   await expect(party.locator('.adventurer')).toHaveCount(roles.length);
 
-  const { group, center, members } = await party.evaluate((node) => {
+  const { group, center, rows } = await party.evaluate((node) => {
     const map = node.closest('.map-viewport')!;
     const scale = Number(getComputedStyle(map).getPropertyValue('--map-scale'));
     function box(element: Element) {
@@ -85,12 +85,18 @@ async function expectMarkerParty(marker: Locator, roles: readonly string[]) {
     return {
       group: box(node),
       center: marker.x + marker.width / 2,
-      members: Array.from(node.querySelectorAll('.adventurer'), (member) => ({
-        ...box(member),
-        role: member.getAttribute('data-party-role'),
-      })),
+      rows: Array.from(node.children, (row) =>
+        Array.from(row.children, (member) => ({
+          ...box(member),
+          role: member.getAttribute('data-party-role'),
+        })),
+      ),
     };
   });
+  const rowSizes = Array<number>(Math.floor(roles.length / 2)).fill(2);
+  if (roles.length % 2) rowSizes.unshift(1);
+  expect(rows.map((row) => row.length)).toEqual(rowSizes);
+  const members = rows.flat();
   expect(members.map(({ role }) => role)).toEqual(roles);
   for (const { role, width, height } of members) {
     const size = role === 'leader' ? 32 : 28;
@@ -98,16 +104,12 @@ async function expectMarkerParty(marker: Locator, roles: readonly string[]) {
     expect(height).toBeCloseTo(size, 0);
   }
   expect(group.x + group.width / 2).toBeCloseTo(center, 0);
-  const [first, second] = members;
-  expect(group.width).toBeCloseTo(
-    first.width + (second ? second.width + 3 : 0),
-    0,
-  );
+  let widest = 0;
   let nextTop = group.y;
-  for (let index = 0; index < members.length; index += 2) {
-    const [left, right] = members.slice(index, index + 2);
+  for (const [left, right] of rows) {
     const last = right ?? left;
     const top = Math.min(left.y, last.y);
+    widest = Math.max(widest, last.x + last.width - left.x);
     expect(top).toBeCloseTo(nextTop, 0);
     expect((left.x + last.x + last.width) / 2).toBeCloseTo(center, 0);
     if (right) {
@@ -119,6 +121,7 @@ async function expectMarkerParty(marker: Locator, roles: readonly string[]) {
     }
     nextTop = top + Math.max(left.height, last.height) + 3;
   }
+  expect(group.width).toBeCloseTo(widest, 0);
   expect(group.y + group.height).toBeCloseTo(nextTop - 3, 0);
 }
 
@@ -5980,38 +5983,49 @@ for (const [width, deviceScale] of [
 
 for (const width of [1280, 390]) {
   for (const mode of ['world', 'simple'] as const) {
-    test(`${mode} ${width}px: 이슈와 PR의 파티를 한 줄에 두 명까지 배치한다`, async ({
+    test(`${mode} ${width}px: 이슈와 PR의 홀수 파티는 첫 줄에 한 명을 배치한다`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
-      const counts = [0, 1, 2, 3, 4, 5];
-      // 실제 보고서에는 없는 다섯 번째 역할을 합성 응답에만 넣습니다.
-      const partyForCount = (count: number) =>
-        count === 5
-          ? [
-              layoutParty[0],
-              { role: 'planner', providers: [] },
-              ...layoutParty.slice(1),
-            ]
-          : layoutParty.slice(0, count);
-      const quests = counts.map((count) => ({
-        number: 20 + count,
-        title: `파티 배치 이슈 ${count}`,
-        url: `https://github.com/${alpha}/issues/${20 + count}`,
+      const leaderless = layoutParty.slice(1);
+      const parties = [
+        ...[0, 1, 2, 3, 4].map((count) => layoutParty.slice(0, count)),
+        // 실제 보고서에는 없는 다섯 번째 역할을 합성 응답에만 넣습니다.
+        [layoutParty[0], { role: 'planner', providers: [] }, ...leaderless],
+        leaderless,
+      ];
+      // 명시적으로 확인된 역할은 갱신에서 누락돼도 유지됩니다.
+      // 인원 감소는 이전 형식에서 명시적 역할 목록으로 전환해 확인합니다.
+      const legacyIndex = 4;
+      const legacyAdventurers: Quest['adventurers'] = [
+        { agent: 'codex', roles: ['develop', 'review'] },
+      ];
+      const partyFields = (members: (typeof parties)[number], index: number) =>
+        index === legacyIndex
+          ? { partyRoles: undefined, adventurers: legacyAdventurers }
+          : { partyRoles: [...members].reverse() };
+      const quests = parties.map((members, index) => ({
+        number: 20 + index,
+        title: `파티 배치 이슈 ${index}`,
+        url: `https://github.com/${alpha}/issues/${20 + index}`,
         state: 'open',
         stage: 'idle',
-        partyRoles: partyForCount(count).reverse(),
+        ...partyFields(members, index),
+        issueLeader: index === legacyIndex ? 'resting' : undefined,
+        issueCIStatus: index === legacyIndex ? 'finished' : undefined,
         pulls: [],
         runs: [],
       }));
-      const forges = counts.map((count) => ({
-        number: 30 + count,
-        title: `파티 배치 PR ${count}`,
-        url: `https://github.com/${alpha}/pull/${30 + count}`,
+      const forges = parties.map((members, index) => ({
+        number: 30 + index,
+        title: `파티 배치 PR ${index}`,
+        url: `https://github.com/${alpha}/pull/${30 + index}`,
         stage: 'idle',
         draft: false,
-        partyRoles: partyForCount(count).reverse(),
-        issues: [20 + count],
+        ...partyFields(members, index),
+        automationParticipated: index === legacyIndex,
+        ciParticipated: index === legacyIndex,
+        issues: [20 + index],
         runs: [],
       }));
       await mockGitHub(page);
@@ -6029,10 +6043,20 @@ for (const width of [1280, 390]) {
       });
       const regions = page.locator('.kingdom-region');
       const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
-      const issue = (count: number) =>
-        kingdom.locator(`[data-road-issue="${20 + count}"]`);
-      const facility = (count: number) =>
-        kingdom.locator(`[data-road-pr="${30 + count}"] .facility-marker`);
+      const issue = (index: number) =>
+        kingdom.locator(`[data-road-issue="${20 + index}"]`);
+      const facility = (index: number) =>
+        kingdom.locator(`[data-road-pr="${30 + index}"] .facility-marker`);
+      const expectNoOverlap = async () => {
+        await expect(regions).toHaveCount(2);
+        await afterKingdomLayout(page);
+        expect(overlappingPairs(await boxes(regions))).toEqual([]);
+        expect(
+          overlappingPairs(
+            await boxes(kingdom.locator('.facility-marker, .monster-marker')),
+          ),
+        ).toEqual([]);
+      };
       for (const zoom of [100, 90, 110]) {
         const params = new URLSearchParams({
           repo: alpha,
@@ -6051,28 +6075,38 @@ for (const width of [1280, 390]) {
           String(zoom),
         );
         for (const marker of [issue, facility]) {
-          for (const count of counts) {
+          for (const [index, members] of parties.entries()) {
             await expectMarkerParty(
-              marker(count),
-              partyForCount(count).map(({ role }) => role),
+              marker(index),
+              members.map(({ role }) => role),
             );
           }
           const [two] = await boxes(marker(2));
-          for (const count of [3, 4, 5]) {
-            const [many] = await boxes(marker(count));
-            expect(many.width).toBeCloseTo(two.width, 0);
+          const [four] = await boxes(marker(4));
+          expect(four.width).toBeCloseTo(two.width, 0);
+          for (let index = 3; index < parties.length; index++) {
+            const [many] = await boxes(marker(index));
+            expect(many.width).toBeLessThanOrEqual(two.width + 0.5);
             expect(many.height).toBeGreaterThan(two.height);
           }
         }
-        await expect(regions).toHaveCount(2);
-        await afterKingdomLayout(page);
-        expect(overlappingPairs(await boxes(regions))).toEqual([]);
-        expect(
-          overlappingPairs(
-            await boxes(kingdom.locator('.facility-marker, .monster-marker')),
-          ),
-        ).toEqual([]);
+        await expectNoOverlap();
       }
+
+      for (const markers of [quests, forges]) {
+        markers[2].partyRoles = [...parties[3]].reverse();
+        markers[legacyIndex].partyRoles = [...leaderless].reverse();
+      }
+      const refresh = page.locator('.refresh-button');
+      if (!(await refresh.isVisible()))
+        await page.locator('.header-bookmark').click();
+      await refresh.click();
+      await settled(page);
+      for (const marker of [issue, facility]) {
+        await expectMarkerParty(marker(2), layoutRoles.slice(0, 3));
+        await expectMarkerParty(marker(legacyIndex), layoutRoles.slice(1));
+      }
+      await expectNoOverlap();
     });
   }
 }
