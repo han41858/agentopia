@@ -2126,7 +2126,7 @@ for (const [developer, reviewer] of [
         { agent: developer, roles: ['develop'] },
       ];
       await page.getByRole('button', { name: '새로 고침' }).click();
-      const party = marker.locator('.adventurer-party > .adventurer');
+      const party = marker.locator('.adventurer-party .adventurer');
       await expect(party).toHaveCount(3);
       const leader = party.nth(0).locator('.resting-party-leader');
       await expect(leader).toHaveCount(1);

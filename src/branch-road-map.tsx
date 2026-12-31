@@ -202,29 +202,32 @@ export function BranchRoadMap({
     if (courtyard) observer.observe(courtyard);
     const workshops = area.querySelector('.kingdom-workshops');
     if (workshops) observer.observe(workshops);
-    let issueMarkers = new Set<Element>();
-    function observeIssueMarkers() {
-      const next = new Set(area?.querySelectorAll('[data-road-issue]'));
-      for (const marker of issueMarkers) {
+    let markers = new Set<Element>();
+    function observeMarkers() {
+      const next = new Set(
+        area?.querySelectorAll('[data-road-issue], .facility-marker'),
+      );
+      for (const marker of markers) {
         if (!next.has(marker)) observer.unobserve(marker);
       }
       for (const marker of next) {
-        if (!issueMarkers.has(marker)) observer.observe(marker);
+        if (!markers.has(marker)) observer.observe(marker);
       }
-      issueMarkers = next;
+      markers = next;
     }
-    // A party can resize a marker without resizing the region or courtyard.
-    observeIssueMarkers();
+    // A party can resize a marker and its road cutout without resizing its row.
+    observeMarkers();
     const changes = new MutationObserver((records) => {
       if (
         records.some(
           (record) =>
             record.type === 'attributes' ||
             record.target instanceof HTMLUListElement ||
+            record.target === courtyard ||
             record.target === area,
         )
       ) {
-        observeIssueMarkers();
+        observeMarkers();
         measure();
       }
     });

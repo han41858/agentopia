@@ -146,21 +146,29 @@ export function AdventurerParty({
   forge?: boolean;
 }) {
   if (!members.length) return null;
+  const rows: DisplayMember[][] = [];
+  for (let index = 0; index < members.length; index += 2)
+    rows.push(members.slice(index, index + 2));
+
   return (
     <span className="adventurer-party" aria-hidden="true">
-      {members.map(({ role, active, fallen }) => (
-        <span
-          className="adventurer"
-          key={role}
-          data-party-role={role}
-          data-active={active}
-        >
-          <PartyRoleGlyph
-            role={role}
-            active={active}
-            fallen={fallen}
-            forge={forge}
-          />
+      {rows.map((row, index) => (
+        <span className="adventurer-party-row" key={index}>
+          {row.map(({ role, active, fallen }) => (
+            <span
+              className="adventurer"
+              key={role}
+              data-party-role={role}
+              data-active={active}
+            >
+              <PartyRoleGlyph
+                role={role}
+                active={active}
+                fallen={fallen}
+                forge={forge}
+              />
+            </span>
+          ))}
         </span>
       ))}
     </span>
