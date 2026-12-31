@@ -15,7 +15,11 @@ const roleArt: Record<
   validator: { sprite: 'adventurerGrok', palette: 'grok' },
 };
 
-const providerNames = { github: 'GitHub', codex: 'Codex', claude: 'Claude' };
+const providerNames = {
+  github: 'GitHub Actions',
+  codex: 'Codex',
+  claude: 'Claude',
+};
 
 function MonsterRevival() {
   const ref = useRef<HTMLSpanElement>(null);

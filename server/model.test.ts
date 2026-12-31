@@ -4478,6 +4478,72 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
       [{ service: 'claude', models: ['review-b', 'review-a'] }],
     );
   }
+  for (const [status, phase, active] of [
+    ['developing', 'revision', ['developer']],
+    ['developing', 'validation', ['validator']],
+    ['waiting_ci', 'ci', []],
+    ['waiting_merge', 'merge', []],
+  ] as const) {
+    const next = {
+      ...comment(2, status, {
+        ...target,
+        phase,
+        reviewer: 'codex',
+        model: 'editor',
+        ...(status === 'waiting_merge' ? { reasonCode: 'manual_merge' } : {}),
+      }),
+      updated_at: '2026-11-19T10:05:00Z',
+    };
+    const withoutReview = observe([next], [development]);
+    const afterReview = observe([...history, next], [development]);
+    for (const item of [withoutReview.quest, withoutReview.forge]) {
+      assert.equal(
+        item.partyRoles?.some(({ role }) => role === 'reviewer'),
+        false,
+      );
+      if (phase === 'validation')
+        assert.equal(
+          item.partyRoles?.some(({ role }) => role === 'developer'),
+          false,
+        );
+    }
+    for (const item of [afterReview.quest, afterReview.forge]) {
+      assert.deepEqual(activeRoles(item), active, phase);
+      assert.deepEqual(
+        item.partyRoles?.find(({ role }) => role === 'reviewer'),
+        {
+          role: 'reviewer',
+          providers: [{ service: 'claude', models: ['review-b', 'review-a'] }],
+        },
+      );
+    }
+  }
+  const repo = `https://github.com/${commitTrail.slug}`;
+  const overwritten = comment(2, 'developing', {
+    ...target,
+    phase: 'revision',
+    reviewer: 'codex',
+    model: 'editor',
+  });
+  overwritten.body = [
+    '**진행 기록**',
+    `**1차 실행** · [Actions](${repo}/actions/runs/${development.id}/attempts/1)`,
+    `- 10:01 리뷰 중 · PR #20의 현재 HEAD를 Claude가 검토합니다. · [PR #20](${pull.html_url})`,
+    '',
+    overwritten.body,
+  ].join('\n');
+  const reopenedPage = observe([overwritten], [development]);
+  for (const item of [reopenedPage.quest, reopenedPage.forge]) {
+    assert.deepEqual(activeRoles(item), ['developer']);
+    assert.deepEqual(
+      item.partyRoles?.find(({ role }) => role === 'reviewer'),
+      { role: 'reviewer', providers: [{ service: 'claude' }] },
+    );
+  }
+  assert.equal(
+    reopenedPage.sibling.partyRoles?.some(({ role }) => role === 'reviewer'),
+    false,
+  );
   const report: Report = {
     quests: [parallel.quest],
     forges: [parallel.forge],
@@ -4572,6 +4638,12 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
   );
   assert.deepEqual(activeRoles(stale.quest), []);
   assert.deepEqual(activeRoles(stale.forge), []);
+  for (const item of [stale.quest, stale.forge, unknown.quest, unknown.forge]) {
+    assert.equal(
+      item.partyRoles?.some(({ role }) => role === 'reviewer'),
+      true,
+    );
+  }
 });
 
 test('manual PR roles require recorded coauthors, submitted reviews or CI', () => {
@@ -4601,6 +4673,13 @@ test('manual PR roles require recorded coauthors, submitted reviews or CI', () =
     path: '.github/workflows/ci.yml',
     pull_requests: [{ number: manual.number }],
   });
+  for (const pending of [
+    { ...check, status: 'queued' },
+    { ...check, status: 'completed', conclusion: 'skipped' },
+  ]) {
+    const [waiting] = makeForges(commitTrail, [manual], [pending], links);
+    assert.deepEqual(waiting.partyRoles, resting.partyRoles);
+  }
   const [checking] = makeForges(commitTrail, [manual], [check], links);
   assert.deepEqual(activeRoles(checking), ['validator']);
   const [retried] = makeForges(

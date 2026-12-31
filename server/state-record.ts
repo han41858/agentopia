@@ -166,26 +166,55 @@ export function checkpointPartyRole(
 
 export function recordCheckpointParty(party: Party, state: AutomationState) {
   const role = checkpointPartyRole(state);
-  if (state.status !== 'queued') party.record('leader', 'github');
+  if (!['queued', 'waiting_dependency', 'reopened'].includes(state.status))
+    party.record('leader', 'github');
   if (role === 'validator') party.record('validator', 'github');
   if (role === 'developer')
-    party.record('developer', state.developer, state.model);
-  else if (
-    state.developer &&
-    [
-      'developing',
-      'revising',
-      'reviewing',
-      'ready',
-      'merging',
-      'merged',
-      'completed',
-    ].includes(state.status) &&
-    (!state.phase || !['preflight', 'publication'].includes(state.phase))
-  )
-    party.record('developer', state.developer);
+    party.record(
+      'developer',
+      state.developer,
+      state.model?.trim() || undefined,
+    );
   if (role === 'reviewer')
-    party.record('reviewer', state.reviewer, state.model);
+    party.record('reviewer', state.reviewer, state.model?.trim() || undefined);
+}
+
+// Only the publisher's explicit review-start entry is evidence. It has no
+// immutable HEAD or model, so it can restore participation but not activity.
+export function checkpointReviewHistory(comment: Comment, region: Region) {
+  const state = readState(comment, region);
+  if (!state) return [];
+  const repository = `https://github.com/${region.slug}`;
+  if (!comment.html_url.startsWith(`${repository}/issues/${state.issue}#`))
+    return [];
+  const lines = comment.body.split(/\r?\n/);
+  const start = lines.indexOf('**진행 기록**');
+  if (start < 0) return [];
+  let inAttempt = false;
+  return lines.slice(start + 1).flatMap((line) => {
+    const attempt = /^\*\*([1-9]\d*)차 실행\*\* · \[Actions\]\(([^)]+)\)$/.exec(
+      line,
+    );
+    if (attempt) {
+      const run = `${repository}/actions/runs/`;
+      const link = attempt[2];
+      inAttempt =
+        link.startsWith(run) &&
+        /^[1-9]\d*\/attempts\/[1-9]\d*$/.test(link.slice(run.length)) &&
+        link.endsWith(`/attempts/${attempt[1]}`);
+      return [];
+    }
+    if (!inAttempt) return [];
+    const review =
+      /^- \d{2}:\d{2} (?:리뷰 중|reviewing) · PR #([1-9]\d*)의 현재 HEAD를 (Codex가|Claude가) 검토합니다\. · \[PR #\1\]\(([^)]+)\)$/.exec(
+        line,
+      );
+    if (!review || review[3] !== `${repository}/pull/${review[1]}`) return [];
+    const pullNumber = Number(review[1]);
+    if (!positiveInteger(pullNumber)) return [];
+    const provider: Agent = review[2] === 'Codex가' ? 'codex' : 'claude';
+    return [{ pullNumber, provider }];
+  });
 }
 
 export type StateReading =

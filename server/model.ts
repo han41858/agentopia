@@ -19,6 +19,7 @@ import type { PartyMember } from './party.ts';
 import {
   automationCommit,
   checkpointPartyRole,
+  checkpointReviewHistory,
   commonStages,
   recordCheckpointParty,
   selectIssueAutomation,
@@ -171,7 +172,8 @@ export type Quest = {
   released?: boolean;
   victory?: boolean;
   partyRoles?: PartyMember[];
-  // Internal projection; stripped before publishing the report.
+  // Internal projections; stripped before publishing the report.
+  partyHistory?: { number: number; members: PartyMember[] }[];
   partyWork?: {
     number: number;
     head: string;
@@ -1201,6 +1203,9 @@ export function makeQuests(
     // Roles are additive report data and do not drive existing badges.
     const party = new Party();
     const pullParty = new Party();
+    const historyByPull = new Map(
+      issuePulls.map(({ number }) => [number, new Party()]),
+    );
     const exactCheckpointPull =
       checkpointPull?.head.sha === state?.head ? checkpointPull : undefined;
     const checkpointRun = state && latestAttempts.get(state.runId);
@@ -1228,7 +1233,11 @@ export function makeQuests(
       );
     const partyPull = partyRun?.pull_requests.length
       ? namedWork
-      : (exactCheckpointPull ?? priorWork);
+      : (exactCheckpointPull ??
+        priorWork ??
+        (state?.reviewInProgress && headPulls.length === 1
+          ? headPulls[0]
+          : undefined));
     const partyCompletion = partyPull?.merged_at
       ? findCompletion(partyPull)
       : latestCompletion;
@@ -1239,17 +1248,24 @@ export function makeQuests(
     )
       party.record('leader', 'github');
     for (const item of issuePulls) {
-      if (index.get(item.number)!.ciHistory.length)
+      if (index.get(item.number)!.ciHistory.some(automationRunParticipated))
         party.record('validator', 'github');
       recordPullParticipants(party, item, pullLinks.get(item.number));
     }
-    for (const { state: previous } of checkpoints) {
+    for (const { state: previous, comment } of checkpoints) {
       recordCheckpointParty(party, previous);
-      if (partyPull && previous.pullNumber === partyPull.number)
-        recordCheckpointParty(pullParty, previous);
+      if (previous.pullNumber !== undefined) {
+        const history = historyByPull.get(previous.pullNumber);
+        if (history) recordCheckpointParty(history, previous);
+      }
+      for (const { pullNumber, provider } of checkpointReviewHistory(
+        comment,
+        region,
+      )) {
+        party.record('reviewer', provider);
+        historyByPull.get(pullNumber)?.record('reviewer', provider);
+      }
     }
-    if (branch && developer && actionsParticipated)
-      party.record('developer', developer);
 
     const stalePartyState =
       state?.pullNumber !== undefined
@@ -1303,6 +1319,8 @@ export function makeQuests(
         currentAttemptRunning(partyRun) &&
         (!partyRun?.pull_requests.length || namedWork) &&
         (!partyPull || partyPull.state === 'open') &&
+        (role !== 'reviewer' ||
+          (partyPull && partyPull.head.sha === phaseState?.reviewInProgress)) &&
         !['ready', 'waiting_ci', 'ci_failed', 'merged', 'completed'].includes(
           status,
         )
@@ -1354,6 +1372,10 @@ export function makeQuests(
       recoveryBadge,
       issueRecoveryBadge,
       partyRoles: party.members,
+      partyHistory: [...historyByPull].flatMap(([number, history]) => {
+        const members = history.members;
+        return members.length ? [{ number, members }] : [];
+      }),
       partyWork: partyPull && {
         number: partyPull.number,
         head: partyPull.head.sha,

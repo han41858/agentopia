@@ -8,6 +8,8 @@ import {
   repositoryRegion,
 } from './model.ts';
 import type { Comment, Issue, Pull, Run } from './model.ts';
+import { compactReportBody } from './report-fields.ts';
+import { checkpointReviewHistory } from './state-record.ts';
 
 const region = repositoryRegion('han41858/agentopia');
 const head = '65296a4071ba2096842b5f13a2793fe0a28725e9';
@@ -221,6 +223,38 @@ test('markers from other authors or repositories are not classified', () => {
     classifyState(comment({ common }), repositoryRegion('han41858/videx')),
     undefined,
   );
+});
+
+test('only the structured Actions progress entry restores review history', () => {
+  const repo = `https://github.com/${region.slug}`;
+  const marker = comment({
+    common: { ...common, status: 'developing', phase: 'revision' },
+    reviews: [{ model: 'not-public-evidence', head }],
+  });
+  const progress = [
+    '**진행 기록**',
+    `**2차 실행** · [Actions](${repo}/actions/runs/${common.runId}/attempts/2)`,
+    `- 10:01 리뷰 중 · PR #437의 현재 HEAD를 Claude가 검토합니다. · [PR #437](${repo}/pull/437)`,
+  ];
+  const logged = { ...marker, body: [...progress, marker.body].join('\n') };
+  const cached = compactReportBody('/issues/comments?per_page=100', [
+    logged,
+  ]) as Comment[];
+  for (const entry of [logged, ...cached]) {
+    assert.deepEqual(checkpointReviewHistory(entry, region), [
+      { pullNumber: 437, provider: 'claude' },
+    ]);
+    assert.equal(readState(entry, region)?.status, 'revising');
+  }
+  for (const entry of [
+    marker,
+    { ...logged, user: { login: 'contributor' } },
+    { ...logged, body: logged.body.replace('/pull/437', '/pull/438') },
+    { ...logged, body: logged.body.replace('**진행 기록**', '') },
+    { ...logged, html_url: `${repo}/issues/438#issuecomment-1` },
+  ]) {
+    assert.deepEqual(checkpointReviewHistory(entry, region), []);
+  }
 });
 
 const issue: Issue = {
@@ -513,13 +547,11 @@ test('v2 and v3 checkpoints use the same public stages and preserve provider rol
       const item = quest([record], [activeRun]);
       assert.deepEqual(
         item.partyRoles?.filter(({ active }) => active).map(({ role }) => role),
-        stage === 'reviewing'
-          ? ['reviewer']
-          : stage === 'developing' || stage === 'revising'
-            ? ['developer']
-            : stage === 'merging'
-              ? ['leader']
-              : [],
+        stage === 'developing' || stage === 'revising'
+          ? ['developer']
+          : stage === 'merging'
+            ? ['leader']
+            : [],
         phase,
       );
       assert.equal(item.stage, stage, phase);
