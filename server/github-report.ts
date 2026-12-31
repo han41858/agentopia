@@ -256,6 +256,7 @@ export async function getReport(
       .map((issue) => [issue.number, issue]),
   );
   const pulls = [...pullPage];
+  let completeOpenPullList = pullPage.length < pageSize && !warnings.has('PR');
   if (pullPage.length === pageSize) {
     const seen = new Set(pullPage.map(({ number }) => number));
     const open = await optional(
@@ -267,6 +268,7 @@ export async function getReport(
       ),
       [],
     );
+    completeOpenPullList = open.length < pageSize && !warnings.has('열린 PR');
     pulls.push(...open.filter(({ number }) => !seen.has(number)));
     pulls.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
@@ -351,7 +353,13 @@ export async function getReport(
         });
     }
   }
-  const index = indexPulls(region, pulls, runs, pullLinks);
+  const index = indexPulls(
+    region,
+    pulls,
+    runs,
+    pullLinks,
+    completeOpenPullList,
+  );
   const linked = [
     ...new Set([
       ...runs.map(runIssue),
@@ -641,7 +649,10 @@ export async function getReport(
     ),
     forges: forges.map((forge) =>
       partyLookupFailed || unverifiedPulls.has(forge.number)
-        ? { ...forge, partyRoles: restingParty(forge.partyRoles) }
+        ? {
+            ...forge,
+            partyRoles: restingParty(forge.partyRoles, forge.partyCIActive),
+          }
         : forge,
     ),
     branchPulls: pulls.flatMap((pull) =>

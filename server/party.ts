@@ -99,18 +99,24 @@ export function incompletePartyLookup(warnings: Iterable<string>) {
   return false;
 }
 
-export function restingParty(members?: PartyMember[]) {
-  return members?.map(({ active: _, ...member }) => member);
+export function restingParty(members?: PartyMember[], keepCI = false) {
+  return members?.map(({ active, ...member }) =>
+    keepCI && member.role === 'validator' && active
+      ? { ...member, active }
+      : member,
+  );
 }
 
 export function retainParty(
   current: PartyMember[] | undefined,
   previous: PartyMember[] | undefined,
   active: boolean,
+  keepCI = false,
 ) {
-  if (!previous?.length) return active ? current : restingParty(current);
+  const observed = active ? current : restingParty(current, keepCI);
+  if (!previous?.length) return observed;
   const party = new Party();
-  party.include(current ?? [], active);
+  party.include(observed ?? [], true);
   party.include(previous, false);
   return party.members;
 }

@@ -2,7 +2,7 @@
 
 월드·간단 모드의 범례는 파티장, 기획자, 개발자, 검토자, 검증자 순입니다. 각각 기존 GitHub, Gemini, Codex, Claude, Grok 그림과 크기를 재사용하며, 이 그림은 실제 공급자를 뜻하지 않습니다. 기획자는 범례에만 표시합니다. 지도도 같은 순서에서 확인된 역할만 표시합니다. 툴팁과 접근성 이름에 전체 역할명을 쓰고, 확인된 공급자와 모델은 이슈·PR 상세의 파티 목록에 표시합니다.
 
-현재 실행 시도에서 확인된 역할만 움직입니다. 검토 중에는 개발자가 대기 상태로 남을 수 있고, 현재 PR HEAD에서 CI가 함께 실행되면 검증자도 활성화될 수 있습니다. 단계가 불명확하지만 실행이 확인되면 이슈의 파티장이 대신 움직일 수 있습니다. 모션 줄이기에서는 동작 대신 ▶를 표시합니다. 이전 HEAD의 CI와 종료된 실행은 참여 이력입니다. 부분 조회에서 현재 역할 활동을 확인할 수 없으면 참여만 남깁니다. 역할 목록이 없는 이전 스냅샷에서는 기존 참여 기록을 역할로 바꾸되, 단계명만으로 캐릭터를 활성화하지 않습니다. 이전 응답에 실제 CI 실행 근거가 있으면 검증자를 활성화합니다.
+현재 실행 시도에서 활동이 확인된 역할만 움직입니다. 사전 준비·PR 발행·기준 확인과 갱신·머지·완료 처리는 파티장, 개발과 수정은 개발자, 현재 HEAD의 독립 리뷰는 검토자, 내부 검사 또는 현재 작업 PR의 실행 중인 CI는 검증자로 표시합니다. 대기 중이거나 역할을 확인할 수 없으면 참여 이력만 남깁니다. 리뷰와 CI가 함께 실행되면 두 역할 모두 활성화할 수 있습니다. 모션 줄이기에서는 동작 대신 ▶를 표시합니다. 이전 HEAD의 CI와 종료된 실행은 참여 이력입니다. 역할 목록이 없는 이전 스냅샷은 기존 근거를 사용하며, 단계명만으로 캐릭터를 활성화하지 않습니다.
 
 두 모드의 [상태 배지](world-map.md#작업과-모험가)는 몬스터 그림 우측 상단에 고정하며, 시계(정상 대기), 체크 원(이슈 종료 대기), 일시정지(요청된 중단), 새로고침(재시도 대기), 경고 삼각형(한도·시간 초과로 인한 중단), 물음표(사람 조치 필요), 점선 원(확인 중)으로 구분합니다. ‘확인 중’ 상태에서는 직전 확인 상태를 상세에 남기고 캐릭터의 활성 표시를 끕니다. 배지는 항상 정적이며 툴팁·마커 접근성 이름·상세 팝업에는 단계 문구를 사용합니다.
 
@@ -20,7 +20,7 @@
 
 The World and Simple legends list Party Leader, Planner, Developer, Reviewer, and Validator, in that order. They reuse the existing GitHub, Gemini, Codex, Claude, and Grok graphics at the same sizes. The graphics identify roles, not actual providers. The Planner is legend-only; the map lists confirmed roles in the same order. Tooltips and accessible names use full role names, while the issue and PR dialogs list confirmed providers and models.
 
-Only roles confirmed active in the current attempt animate. A developer can stay at rest during review, and a validator can be active at the same time if CI is running on the current PR HEAD. If a run is confirmed but its phase is unknown, the issue can show the party leader working instead. Reduced motion uses ▶ in place of movement. Older HEADs and finished runs count as participation, not activity. Partial lookups retain participation without claiming unconfirmed activity. Older snapshots without role lists use their existing participation records, but a stage label alone does not activate a character.
+Only roles confirmed active in the current attempt animate. Waiting and unknown phases retain participation without activating a role. A developer can stay at rest during review, and a validator can be active at the same time if CI is running on the current work PR HEAD. Reduced motion uses ▶ in place of movement. Older HEADs and finished runs count as participation, not activity. Older snapshots without role lists use their existing evidence, but a stage label alone does not activate a character.
 
 Both modes use the same [status badges](world-map.md#작업과-모험가): pause for waiting, a magnifying glass for preview approval, a question mark for human action, and a dashed circle for an unverified status. The unverified badge is reserved for failed lookups or insufficient data and is not yet shown in live reports. Badges never animate. Tooltips, marker accessible names, and detail dialogs use the phase label.
 

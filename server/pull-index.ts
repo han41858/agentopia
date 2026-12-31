@@ -1,6 +1,6 @@
 import { branchIssueNumber } from './branch-roads.ts';
 import { runStage } from './forge.ts';
-import { runningAttempt } from './party.ts';
+import { latestWorkflowAttempts, runningAttempt } from './party.ts';
 import type { Region, Pull, PullLinks, Run, Stage } from './model.ts';
 
 export function pullIssue(pull: Pull, region: Region) {
@@ -51,7 +51,11 @@ const checkPriority: Partial<Record<Stage, number>> = {
   complete: 1,
 };
 
-function currentCheck(history: Run[], head: string): Run | undefined {
+function currentCheck(
+  history: Run[],
+  head: string,
+  eligible: (run: Run) => boolean = () => true,
+): Run | undefined {
   const latest = new Map<string, Run>();
   for (const run of history) {
     if (run.head_sha !== head) continue;
@@ -67,6 +71,7 @@ function currentCheck(history: Run[], head: string): Run | undefined {
   let result: Run | undefined;
   let priority = 0;
   for (const run of latest.values()) {
+    if (!eligible(run)) continue;
     const candidate = checkPriority[runStage(run)] ?? 0;
     if (
       candidate > priority ||
@@ -79,26 +84,12 @@ function currentCheck(history: Run[], head: string): Run | undefined {
   return result;
 }
 
-export function hasRunningPartyCI(
-  history: Run[],
-  head: string,
-  latestAttempts: ReadonlyMap<number, Run>,
-) {
-  return runningAttempt(
-    currentCheck(
-      history.filter(
-        (run) => latestAttempts.get(run.id)?.run_attempt === run.run_attempt,
-      ),
-      head,
-    ),
-  );
-}
-
 export function indexPulls(
   region: Region,
   pulls: Pull[],
   runs: Run[],
   links: ReadonlyMap<number, PullLinks>,
+  completeOpenPullList = true,
 ) {
   const byNumber = new Map(
     pulls.map((pull) => [
@@ -108,6 +99,7 @@ export function indexPulls(
         relatedRuns: [] as Run[],
         ciHistory: [] as Run[],
         ci: undefined as Run | undefined,
+        partyCI: false,
       },
     ]),
   );
@@ -122,12 +114,20 @@ export function indexPulls(
     group.push(pull);
     byHead.set(key, group);
   }
+  const ambiguousRuns = new Set<Run>();
   for (const run of runs) {
     const targets = run.pull_requests?.length
       ? [...new Set(run.pull_requests.map((ref) => ref.number))].map((number) =>
           pullsByNumber.get(number),
         )
       : (byHead.get(run.head_branch + ':' + run.head_sha) ?? []);
+    if (
+      !run.pull_requests?.length &&
+      (!completeOpenPullList ||
+        targets.filter((pull) => pull?.state === 'open' && !pull.merged_at)
+          .length !== 1)
+    )
+      ambiguousRuns.add(run);
     for (const pull of targets) {
       if (!pull) continue;
       const entry = byNumber.get(pull.number)!;
@@ -145,9 +145,23 @@ export function indexPulls(
       }
     }
   }
+  const latestAttempts = latestWorkflowAttempts(runs);
   for (const pull of pulls) {
     const entry = byNumber.get(pull.number)!;
     entry.ci = currentCheck(entry.ciHistory, pull.head.sha);
+    if (pull.state !== 'open' || pull.merged_at || !pull.head.sha) continue;
+    // Keep the badge projection unchanged. Only confirmed current runs
+    // contribute activity, and an ambiguous run cannot hide another check.
+    entry.partyCI = Boolean(
+      currentCheck(
+        entry.ciHistory,
+        pull.head.sha,
+        (run) =>
+          latestAttempts.get(run.id)?.run_attempt === run.run_attempt &&
+          runningAttempt(run) &&
+          !ambiguousRuns.has(run),
+      ),
+    );
   }
   return byNumber;
 }

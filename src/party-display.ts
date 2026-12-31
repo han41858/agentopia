@@ -84,12 +84,13 @@ export function issueParty(quest: Quest) {
     { leader, ci },
     (role) =>
       quest.state === 'open' &&
-      !blocksPartyActivity(quest.pullRecovery?.badge) &&
-      (!blocksPartyActivity(badge) ||
-        (role === 'leader' &&
-          quest.victory === true &&
-          badge?.kind === 'waiting' &&
-          badge.stageLabel === '이슈 종료 대기')),
+      (quest.partyRoles !== undefined ||
+        (!blocksPartyActivity(quest.pullRecovery?.badge) &&
+          (!blocksPartyActivity(badge) ||
+            (role === 'leader' &&
+              quest.victory === true &&
+              badge?.kind === 'waiting' &&
+              badge.stageLabel === '이슈 종료 대기')))),
     badge?.kind !== 'unverified' && badge?.kind !== 'preview',
   );
 }
@@ -111,7 +112,10 @@ export function pullParty(pull: PullQuest) {
           ? 'resting'
           : undefined,
     },
-    () => !pull.cancelled && !pull.merged && !blocksPartyActivity(badge),
+    () =>
+      !pull.cancelled &&
+      !pull.merged &&
+      (pull.partyRoles !== undefined || !blocksPartyActivity(badge)),
     badge?.kind !== 'unverified' && badge?.kind !== 'preview',
   );
 }
