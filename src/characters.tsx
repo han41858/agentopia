@@ -15,7 +15,11 @@ const roleArt: Record<
   validator: { sprite: 'adventurerGrok', palette: 'grok' },
 };
 
-const providerNames = { github: 'GitHub', codex: 'Codex', claude: 'Claude' };
+const providerNames = {
+  github: 'GitHub Actions',
+  codex: 'Codex',
+  claude: 'Claude',
+};
 
 function MonsterRevival() {
   const ref = useRef<HTMLSpanElement>(null);
@@ -146,8 +150,9 @@ export function AdventurerParty({
   forge?: boolean;
 }) {
   if (!members.length) return null;
-  const rows: DisplayMember[][] = [];
-  for (let index = 0; index < members.length; index += 2)
+  const leadCount = members.length % 2;
+  const rows = leadCount ? [members.slice(0, leadCount)] : [];
+  for (let index = leadCount; index < members.length; index += 2)
     rows.push(members.slice(index, index + 2));
 
   return (

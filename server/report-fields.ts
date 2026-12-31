@@ -121,7 +121,7 @@ function comment(value: unknown) {
   ]);
   nested(result, 'user', (user) => pick(user, ['login']));
   const source = row(result);
-  // Status records and preview notices are read only from the Actions bot.
+  // Keep the Actions bot's public progress history with its checkpoint.
   if (
     source &&
     row(source.user)?.login !== 'github-actions[bot]' &&

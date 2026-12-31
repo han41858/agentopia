@@ -62,7 +62,7 @@ export function recordPullParticipants(
   pull: Pull,
   links?: PullLinks,
 ) {
-  if (pull.state === 'open')
+  if (pull.state === 'open' || pull.merged_at)
     for (const agent of links?.commitCoauthors ?? [])
       party.record('developer', agent);
   for (const agent of links?.reviewParticipants ??

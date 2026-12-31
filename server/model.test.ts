@@ -17,6 +17,7 @@ import type {
   Comment,
   Issue,
   Pull,
+  PullLinks,
   RecoveryBadge,
   Report,
   Run,
@@ -3431,6 +3432,12 @@ test('a manual hold preserves only current, unresolved stop causes', () => {
     phase: 'review',
     reasonCode: 'repeated_review',
   });
+  const stoppedOnCurrentPR = observe([finished], [oldHeadStop], {
+    ...pull,
+    merged_at: null,
+  });
+  assert.equal(stoppedOnCurrentPR.quest.issueRecoveryBadge, undefined);
+  assert.equal(stoppedOnCurrentPR.forge.recoveryBadge?.kind, 'stopped');
   const oldHeadStopWithoutPullNumber = comment(2, 'needs_human', {
     phase: 'review',
     reasonCode: 'repeated_review',
@@ -4564,6 +4571,182 @@ const activeRoles = (item: Pick<Report['quests'][number], 'partyRoles'>) =>
     .map(({ role }) => role)
     .sort();
 
+test('passed local checks preserve resting validators after the checkpoint advances', () => {
+  const target = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'publication',
+    reasonCode: 'pr_changed',
+  });
+  const other = { ...pull, number: 21 };
+  const pulls = [pull, other];
+  const links = new Map(pulls.map(({ number }) => [number, { issues: [2] }]));
+  const passed = '최근 보완 · validation · check_node-test · passed';
+  const checkpoint = {
+    ...target,
+    body: [passed, target.body].join('\n\n'),
+  };
+  const validators = (record: Comment) => {
+    const quests = makeQuests(
+      commitTrail,
+      [issue(2)],
+      pulls,
+      [],
+      [record],
+      new Map(),
+      [],
+      links,
+    );
+    const forges = makeForges(commitTrail, pulls, [], links, quests);
+    return [quests[0], ...forges].map((item) =>
+      item.partyRoles?.find(({ role }) => role === 'validator'),
+    );
+  };
+  const resting = { role: 'validator', providers: [{ service: 'github' }] };
+  assert.deepEqual(validators(checkpoint), [resting, resting, undefined]);
+  const repairSummary =
+    '전체 보완 3/6회 · 리뷰 반영 1회 · 로컬 검사 보완 2회 (build 1회, ui-test 1회) · 수동 CI 보완 0/1회 (별도)';
+  assert.deepEqual(
+    validators({ ...target, body: [repairSummary, target.body].join('\n\n') }),
+    [resting, resting, undefined],
+  );
+  for (const record of [
+    target,
+    {
+      ...target,
+      body: [repairSummary.replace('보완 2회', '보완 0회'), target.body].join(
+        '\n\n',
+      ),
+    },
+    { ...checkpoint, user: { login: 'contributor' } },
+    {
+      ...checkpoint,
+      body: checkpoint.body.replace(passed, passed.replace('passed', 'failed')),
+    },
+    {
+      ...checkpoint,
+      body: checkpoint.body.replace(
+        passed,
+        passed.replace('validation', 'ci_repair'),
+      ),
+    },
+    { ...checkpoint, body: checkpoint.body.replace(passed, '> ' + passed) },
+  ]) {
+    assert.deepEqual(validators(record), [undefined, undefined, undefined]);
+  }
+});
+
+test('trusted engine Refs PRs carry party roles without adding an issue link', () => {
+  const refs = {
+    ...pull,
+    body: 'Refs #2',
+    head: { ...pull.head, ref: 'ai/issue-2' },
+  };
+  const review = comment(2, 'reviewing', {
+    phase: 'review',
+    pullNumber: refs.number,
+    reviewer: 'codex',
+    model: 'gpt-6.1-terra',
+  });
+  const summary =
+    '모델 구성 adaptive · 최초 개발 gpt-6.2-sol (3회) · 독립 리뷰 gpt-6.1-terra (2회)';
+  const observe = (
+    target: Pull,
+    record = review,
+    workflows: Run | Run[] = run(2),
+    state = 'open',
+    stopped = false,
+  ) => {
+    const runs = Array.isArray(workflows) ? workflows : [workflows];
+    const [quest] = makeQuests(
+      commitTrail,
+      [{ ...issue(2), state, labels: stopped ? [{ name: 'ai:stop' }] : [] }],
+      [target],
+      runs,
+      [record],
+      new Map(),
+      [],
+    );
+    const [forge] = makeForges(commitTrail, [target], runs, new Map(), [quest]);
+    assert.equal(quest.currentWorkPull, undefined);
+    assert.equal(forge.issues?.length ?? 0, 0);
+    return { quest, forge };
+  };
+  const active = observe(refs);
+  assert.deepEqual(activeRoles(active.quest), ['reviewer']);
+  assert.deepEqual(activeRoles(active.forge), ['reviewer']);
+  for (const inactive of [
+    observe({ ...refs, head: { ...refs.head, sha: 'b'.repeat(40) } }),
+    observe(refs, review, run(2, { run_attempt: 2 })),
+  ]) {
+    assert.deepEqual(activeRoles(inactive.forge), []);
+  }
+  for (const unrelated of [
+    observe({ ...refs, number: 21 }),
+    observe({ ...refs, head: { ...refs.head, ref: 'ai/issue-3' } }),
+    observe({
+      ...refs,
+      head: { ...refs.head, repo: { full_name: 'contributor/commit-trail' } },
+    }),
+    observe(refs, { ...review, user: { login: 'contributor' } }),
+  ]) {
+    assert.equal(
+      unrelated.forge.partyRoles?.some(({ role }) => role === 'reviewer'),
+      false,
+    );
+  }
+
+  const waitingCI = comment(2, 'waiting_ci', {
+    pullNumber: refs.number,
+    phase: 'ci',
+  });
+  const ci = run(2, {
+    id: 200,
+    path: '.github/workflows/ci.yml',
+    pull_requests: [{ number: refs.number }],
+  });
+  const checking = observe(refs, waitingCI, ci);
+  assert.deepEqual(activeRoles(checking.quest), ['validator']);
+  assert.deepEqual(activeRoles(checking.forge), ['validator']);
+  const stopped = observe(refs, waitingCI, ci, 'open', true);
+  assert.deepEqual(activeRoles(stopped.quest), []);
+  assert.deepEqual(activeRoles(stopped.forge), []);
+  for (const inactive of [
+    observe(refs, waitingCI, { ...ci, head_sha: 'b'.repeat(40) }),
+    observe(
+      refs,
+      comment(2, 'waiting_ci', {
+        pullNumber: refs.number,
+        phase: 'ci',
+        head: 'b'.repeat(40),
+      }),
+      ci,
+    ),
+    observe(refs, waitingCI, [ci, { ...ci, run_attempt: 2, status: 'queued' }]),
+  ]) {
+    assert.deepEqual(activeRoles(inactive.quest), []);
+  }
+
+  const completed = comment(2, 'completed', {
+    pullNumber: refs.number,
+    phase: 'completion',
+  });
+  const { forge } = observe(
+    { ...refs, state: 'closed', merged_at: stamp },
+    { ...completed, body: [summary, completed.body].join('\n\n') },
+    run(2, { status: 'completed', conclusion: 'success' }),
+    'closed',
+  );
+  assert.deepEqual(activeRoles(forge), []);
+  assert.deepEqual(
+    forge.partyRoles?.find(({ role }) => role === 'developer')?.providers,
+    [{ service: 'codex', models: ['gpt-6.2-sol'] }, { service: 'claude' }],
+  );
+  assert.deepEqual(
+    forge.partyRoles?.find(({ role }) => role === 'reviewer')?.providers,
+    [{ service: 'codex', models: ['gpt-6.1-terra'] }],
+  );
+});
+
 test('role activity follows the working phase, attempt and PR HEAD', () => {
   const target = { pullNumber: pull.number };
   const development = run(2);
@@ -4580,11 +4763,16 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     pull_requests: [{ number: pull.number }],
   });
   const other = { ...pull, number: 21 };
-  const observe = (records: Comment[], runs: Run[], available = true) => {
+  const observe = (
+    records: Comment[],
+    runs: Run[],
+    available = true,
+    pulls = [pull, other],
+  ) => {
     const quests = makeQuests(
       commitTrail,
       [issue(2)],
-      [pull, other],
+      pulls,
       runs,
       records,
       new Map(),
@@ -4595,7 +4783,7 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     );
     const [forge, sibling] = makeForges(
       commitTrail,
-      [pull, other],
+      pulls,
       runs,
       new Map(),
       quests,
@@ -4655,6 +4843,146 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
       [{ service: 'claude', models: ['review-b', 'review-a'] }],
     );
   }
+  for (const [status, phase, active] of [
+    ['developing', 'revision', ['developer']],
+    ['developing', 'validation', ['validator']],
+    ['waiting_ci', 'ci', []],
+    ['waiting_merge', 'merge', []],
+  ] as const) {
+    const next = {
+      ...comment(2, status, {
+        ...target,
+        phase,
+        reviewer: 'codex',
+        model: 'editor',
+        ...(status === 'waiting_merge' ? { reasonCode: 'manual_merge' } : {}),
+      }),
+      updated_at: '2026-11-19T10:05:00Z',
+    };
+    const withoutReview = observe([next], [development]);
+    const afterReview = observe([...history, next], [development]);
+    for (const item of [withoutReview.quest, withoutReview.forge]) {
+      assert.equal(
+        item.partyRoles?.some(({ role }) => role === 'reviewer'),
+        false,
+      );
+      if (phase === 'validation')
+        assert.equal(
+          item.partyRoles?.some(({ role }) => role === 'developer'),
+          false,
+        );
+    }
+    for (const item of [afterReview.quest, afterReview.forge]) {
+      assert.deepEqual(activeRoles(item), active, phase);
+      assert.deepEqual(
+        item.partyRoles?.find(({ role }) => role === 'reviewer'),
+        {
+          role: 'reviewer',
+          providers: [{ service: 'claude', models: ['review-b', 'review-a'] }],
+        },
+      );
+    }
+  }
+  // A reopened page sees only the latest record. The bot's list of model
+  // calls restores who took part, at rest and only on the recorded PR.
+  const summary =
+    '모델 구성 adaptive · 최초 개발 gpt-6.2-sol (14회) · 로컬 검사 보완 gpt-6.2-sol (24회) · 독립 리뷰 gpt-6.1-terra (8회) · 리뷰 반영 요청 gpt-6-luna → 응답 gpt-6-luna-1 (13회)';
+  const summarized = (
+    line: string,
+    status = 'needs_human',
+    fields: Parameters<typeof comment>[2] = {},
+  ) => {
+    const record = comment(2, status, {
+      ...target,
+      phase: 'revision',
+      developer: 'codex',
+      reviewer: 'codex',
+      ...(status === 'needs_human' ? { reasonCode: 'developer_blocked' } : {}),
+      ...fields,
+    });
+    return {
+      ...record,
+      body: ['**사람 확인 필요**', line, record.body].join('\n\n'),
+    };
+  };
+  const rolesOf = (item: Pick<Report['quests'][number], 'partyRoles'>) =>
+    item.partyRoles
+      ?.filter(({ role }) => role === 'developer' || role === 'reviewer')
+      .toSorted((a, b) => a.role.localeCompare(b.role));
+  const reopenedPage = observe([summarized(summary)], [development]);
+  for (const item of [reopenedPage.quest, reopenedPage.forge]) {
+    assert.deepEqual(activeRoles(item), []);
+    assert.deepEqual(rolesOf(item), [
+      {
+        role: 'developer',
+        providers: [
+          { service: 'codex', models: ['gpt-6.2-sol', 'gpt-6-luna-1'] },
+        ],
+      },
+      {
+        role: 'reviewer',
+        providers: [{ service: 'codex', models: ['gpt-6.1-terra'] }],
+      },
+    ]);
+  }
+  assert.deepEqual(rolesOf(reopenedPage.sibling), []);
+  // Planned, uncalled and unanswered steps, and other authors, prove nothing.
+  for (const unproven of [
+    summarized('모델 구성 adaptive'),
+    summarized('모델 구성 adaptive · 독립 리뷰 gpt-6.1-terra (0회)'),
+    summarized(
+      '모델 구성 adaptive · 독립 리뷰 요청 gpt-6.1-terra → 응답 미확인 (1회)',
+    ),
+    summarized('독립 리뷰 gpt-6.1-terra (8회)'),
+    { ...summarized(summary), user: { login: 'contributor' } },
+  ])
+    assert.deepEqual(rolesOf(observe([unproven], [development]).quest), []);
+
+  // Closing the issue keeps confirmed development. Older records without the
+  // list rely on the merged candidate or its commit trailers.
+  const merged = {
+    ...pull,
+    state: 'closed' as const,
+    merged_at: stamp,
+    head: { ...pull.head, ref: 'ai/issue-2' },
+  };
+  const closedWith = (
+    record: Comment,
+    item: Pull,
+    links: Map<number, PullLinks> = new Map(),
+  ) => {
+    const quests = makeQuests(
+      commitTrail,
+      [{ ...issue(2), state: 'closed' }],
+      [item],
+      [],
+      [record],
+      new Map(),
+      [],
+      links,
+    );
+    const [forge] = makeForges(commitTrail, [item], [], links, quests);
+    return [quests[0], forge];
+  };
+  const developed = [{ role: 'developer', providers: [{ service: 'codex' }] }];
+  const completed = comment(2, 'completed', {
+    ...target,
+    phase: 'completion',
+    developer: 'codex',
+    reviewer: 'claude',
+  });
+  const linked = new Map([[20, { issues: [2] }]]);
+  for (const links of [linked, undefined])
+    for (const item of closedWith(completed, merged, links))
+      assert.deepEqual(rolesOf(item), developed);
+  const manual = { ...merged, head: { ...merged.head, ref: 'fix/manual' } };
+  for (const item of closedWith(completed, manual, linked))
+    assert.deepEqual(rolesOf(item), []);
+  const trailers = new Map([
+    [20, { issues: [2], commitCoauthors: ['codex' as const] }],
+  ]);
+  for (const item of closedWith(completed, manual, trailers))
+    assert.deepEqual(rolesOf(item), developed);
   const report: Report = {
     quests: [parallel.quest],
     forges: [parallel.forge],
@@ -4737,6 +5065,37 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
   const ended = observe(history, [finished]);
   assert.deepEqual(activeRoles(ended.quest), []);
   assert.deepEqual(activeRoles(ended.forge), []);
+
+  const unnumberedHistory = [
+    comment(2, 'reviewing', {
+      phase: 'review',
+      reviewer: 'claude',
+      model: 'review-a',
+    }),
+    {
+      ...comment(2, 'developing', { ...target, phase: 'revision' }),
+      updated_at: '2026-11-19T10:05:00Z',
+    },
+  ];
+  const uniqueHead = observe(unnumberedHistory, [finished], true, [pull]);
+  for (const item of [uniqueHead.quest, uniqueHead.forge]) {
+    assert.deepEqual(activeRoles(item), []);
+    assert.deepEqual(
+      item.partyRoles?.find(({ role }) => role === 'reviewer'),
+      {
+        role: 'reviewer',
+        providers: [{ service: 'claude', models: ['review-a'] }],
+      },
+    );
+  }
+  const sharedHead = observe(unnumberedHistory, [finished]);
+  for (const item of [sharedHead.forge, sharedHead.sibling]) {
+    assert.equal(
+      item.partyRoles?.some(({ role }) => role === 'reviewer'),
+      false,
+    );
+  }
+
   const closing = observe(
     [comment(2, 'ready', target)],
     [finished, completion],
@@ -4749,6 +5108,12 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
   );
   assert.deepEqual(activeRoles(stale.quest), []);
   assert.deepEqual(activeRoles(stale.forge), []);
+  for (const item of [stale.quest, stale.forge, unknown.quest, unknown.forge]) {
+    assert.equal(
+      item.partyRoles?.some(({ role }) => role === 'reviewer'),
+      true,
+    );
+  }
 });
 
 test('manual PR roles require recorded coauthors, submitted reviews or CI', () => {
@@ -4778,6 +5143,13 @@ test('manual PR roles require recorded coauthors, submitted reviews or CI', () =
     path: '.github/workflows/ci.yml',
     pull_requests: [{ number: manual.number }],
   });
+  for (const pending of [
+    { ...check, status: 'queued' },
+    { ...check, status: 'completed', conclusion: 'skipped' },
+  ]) {
+    const [waiting] = makeForges(commitTrail, [manual], [pending], links);
+    assert.deepEqual(waiting.partyRoles, resting.partyRoles);
+  }
   const [checking] = makeForges(commitTrail, [manual], [check], links);
   assert.deepEqual(activeRoles(checking), ['validator']);
   const [retried] = makeForges(
