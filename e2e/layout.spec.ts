@@ -5200,6 +5200,166 @@ for (const width of [320, 360, 640, 1280]) {
 }
 
 test.describe('월드 모드의 초원 배경', () => {
+  test('초기 스크립트가 지연되면 중립색만 그린다', async ({ page }) => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mockGitHub(page);
+    await page.route('https://fonts.googleapis.com/**', (route) =>
+      route.fulfill({ contentType: 'text/css', body: '' }),
+    );
+    await page.route('**/assets/*.js', async (route) => {
+      await pending;
+      await route.continue();
+    });
+
+    try {
+      await page.goto('/?repo=', { waitUntil: 'commit' });
+      const root = page.locator('html');
+      await expect(root).toHaveCSS('background-color', 'rgb(17, 20, 24)');
+      await expect(root).toHaveCSS('background-image', 'none');
+      await expect(root).not.toHaveAttribute('data-meadow-season', /./);
+      await expect(page.locator('#root')).toBeEmpty();
+    } finally {
+      release();
+    }
+    await expect(page.locator('[data-display-mode]')).toBeAttached();
+  });
+
+  test('폰트 응답이 지연되어도 계절을 먼저 적용한다', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-03-01T00:00:00+09:00'));
+    let release!: () => void;
+    let markRequested!: () => void;
+    let fontResponseCompleted = false;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fontRequested = new Promise<void>((resolve) => {
+      markRequested = resolve;
+    });
+    await mockGitHub(page);
+    await page.route('https://fonts.googleapis.com/**', async (route) => {
+      markRequested();
+      await pending;
+      await route.fulfill({ contentType: 'text/css', body: '' });
+      fontResponseCompleted = true;
+    });
+
+    try {
+      await page.goto('/?repo=', { waitUntil: 'commit' });
+      await fontRequested;
+      const root = page.locator('html');
+      await expect(root).toHaveAttribute('data-meadow-season', 'spring');
+      await expect(root).toHaveCSS('background-color', 'rgb(56, 88, 59)');
+      expect(fontResponseCompleted).toBe(false);
+    } finally {
+      release();
+    }
+  });
+
+  const palettes = [
+    ['spring', '2026-03-01', 'rgb(56, 88, 59)', 'rgb(73, 102, 76)'],
+    ['summer', '2026-06-01', 'rgb(33, 62, 44)', 'rgb(64, 101, 70)'],
+    ['autumn', '2026-09-01', 'rgb(81, 72, 50)', 'rgb(93, 83, 61)'],
+    ['winter', '2026-12-01', 'rgb(54, 70, 76)', 'rgb(70, 86, 94)'],
+  ] as const;
+
+  for (const width of [1280, 390]) {
+    test.describe(`${width}px · 초기 팔레트`, () => {
+      test.use({ viewport: { width, height: 800 }, hasTouch: width < 640 });
+
+      test.beforeEach(async ({ page }) => {
+        await page.addInitScript(() => {
+          // Keep mutation order even when React commits in the same batch.
+          let seasonApplied = false;
+          const observer = new MutationObserver((records) => {
+            const root = document.documentElement;
+            for (const record of records) {
+              if (
+                record.target === root &&
+                record.attributeName === 'data-meadow-season'
+              ) {
+                seasonApplied = true;
+                const style = getComputedStyle(root);
+                root.dataset.startupGround = style.backgroundColor;
+                root.dataset.startupHasPattern = String(
+                  style.backgroundImage !== 'none',
+                );
+              }
+              if (
+                record.target === document.getElementById('root') &&
+                record.addedNodes.length
+              ) {
+                root.dataset.seasonBeforeMount = String(seasonApplied);
+                observer.disconnect();
+                break;
+              }
+            }
+          });
+          observer.observe(document, {
+            subtree: true,
+            childList: true,
+            attributeFilter: ['data-meadow-season'],
+          });
+        });
+      });
+
+      for (const [season, day, ground, center] of palettes) {
+        for (const mode of ['world', 'simple'] as const) {
+          test(`${season} · ${mode}`, async ({ page }) => {
+            await page.clock.setFixedTime(new Date(`${day}T00:00:00+09:00`));
+            await seedSettings(page, [alpha], mode);
+            let release!: () => void;
+            const pending = new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            await mockGitHub(page, { hold: () => pending });
+
+            const root = page.locator('html');
+            const display = page.locator('[data-display-mode]');
+            const patterned = mode === 'world';
+            const color = patterned ? ground : 'rgb(24, 35, 44)';
+            const checkPalette = async () => {
+              await expect(display).toHaveAttribute('data-display-mode', mode);
+              await expect(root).toHaveAttribute('data-meadow-season', season);
+              await expect(root).toHaveAttribute(
+                'data-season-before-mount',
+                'true',
+              );
+              await expect(root).toHaveAttribute('data-startup-ground', color);
+              await expect(root).toHaveAttribute(
+                'data-startup-has-pattern',
+                String(patterned),
+              );
+              await expect(root).toHaveCSS('background-color', color);
+              const image = await root.evaluate(
+                (node) => getComputedStyle(node).backgroundImage,
+              );
+              if (patterned) {
+                expect(image.match(/url\(/g)).toHaveLength(2);
+                expect(image).toContain('radial-gradient');
+                expect(image).toContain(center);
+              } else {
+                expect(image).toBe('none');
+              }
+            };
+
+            try {
+              await page.goto('/', { waitUntil: 'domcontentloaded' });
+              await checkPalette();
+            } finally {
+              release();
+            }
+            await settled(page);
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await checkPalette();
+          });
+        }
+      }
+    });
+  }
+
   for (const [width, scale] of [
     [1280, 1],
     [390, 0.8],
@@ -5320,20 +5480,30 @@ test.describe('월드 모드의 초원 배경', () => {
       if (season) await preview(season);
     }
 
+    await setLocalDay('2027-03-01');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(root).toHaveCSS('background-color', spring);
+
     const mode = page.locator('.mode-switch');
     await mode.click();
     await expect(root).toHaveCSS('background-color', 'rgb(24, 35, 44)');
     await expect(root).toHaveCSS('background-image', 'none');
     await expect(root).toHaveCSS('background-blend-mode', 'normal');
     await mode.click();
-    await expect(root).toHaveCSS('background-color', winter);
+    await expect(root).toHaveCSS('background-color', spring);
   });
 
-  test('간단 모드의 바탕은 무늬 없는 단색으로 유지한다', async ({ page }) => {
+  test('간단 모드로 시작해도 월드 배경으로 전환할 수 있다', async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date('2026-12-01T00:00:00+09:00'));
     await openWorld(page, [alpha], 'simple');
     const root = page.locator('html');
     await expect(root).toHaveCSS('background-color', 'rgb(24, 35, 44)');
     await expect(root).toHaveCSS('background-image', 'none');
+    await page.locator('.mode-switch').click();
+    await expect(root).toHaveCSS('background-color', 'rgb(54, 70, 76)');
+    await expect(root).toHaveCSS('background-image', /radial-gradient/);
   });
 });
 
