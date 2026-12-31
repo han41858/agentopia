@@ -2490,18 +2490,20 @@ for (const mode of ['world', 'simple'] as const) {
         html_url: `${repo}/issues/${issue}`,
         labels: [{ name: 'ai:stop' }],
       }));
-      const pulls: Pull[] = [
-        {
-          number: 11,
-          title: '게시 대상 변경 예제',
-          state: 'open',
-          draft: false,
-          html_url: `${repo}/pull/11`,
-          body: 'Closes #1',
-          head: { ref: 'ai/issue-1', sha: head, repo: { full_name: alpha } },
-          updated_at: stamp,
+      const pulls: Pull[] = cases.map(({ issue }) => ({
+        number: 10 + issue,
+        title: `PR 예제 ${issue}`,
+        state: 'open',
+        draft: false,
+        html_url: `${repo}/pull/${10 + issue}`,
+        body: `Closes #${issue}`,
+        head: {
+          ref: `ai/issue-${issue}`,
+          sha: issue === 1 ? head : 'b'.repeat(40),
+          repo: { full_name: alpha },
         },
-      ];
+        updated_at: stamp,
+      }));
       const comments: Comment[] = cases.map(
         ({ issue, phase, reasonCode, reason }) => {
           const record = Buffer.from(
@@ -2509,11 +2511,11 @@ for (const mode of ['world', 'simple'] as const) {
               common: {
                 version: 1,
                 issue,
-                status: 'needs_human',
+                status: issue === 1 ? 'needs_human' : 'failed',
                 runId: 100 + issue,
                 attempt: 1,
                 head,
-                ...(issue === 1 ? { pullNumber: 11 } : {}),
+                pullNumber: 10 + issue,
                 phase,
                 reasonCode,
                 reason,
@@ -2530,24 +2532,22 @@ for (const mode of ['world', 'simple'] as const) {
           };
         },
       );
-      const runs: Run[] = [
-        {
-          id: 300,
-          run_attempt: 1,
-          name: 'CI',
-          display_title: 'CI',
-          path: '.github/workflows/ci.yml',
-          event: 'pull_request',
-          status: 'completed',
-          conclusion: 'success',
-          html_url: `${repo}/actions/runs/300`,
-          head_sha: head,
-          head_branch: pulls[0].head.ref,
-          pull_requests: [{ number: 11 }],
-          created_at: stamp,
-          updated_at: stamp,
-        },
-      ];
+      const runs: Run[] = pulls.map((pull, index) => ({
+        id: 300 + index,
+        run_attempt: 1,
+        name: 'CI',
+        display_title: 'CI',
+        path: '.github/workflows/ci.yml',
+        event: 'pull_request',
+        status: index === 0 ? 'completed' : 'in_progress',
+        conclusion: index === 0 ? 'success' : null,
+        html_url: `${repo}/actions/runs/${300 + index}`,
+        head_sha: pull.head.sha,
+        head_branch: pull.head.ref,
+        pull_requests: [{ number: pull.number }],
+        created_at: '2026-11-19T10:01:00Z',
+        updated_at: '2026-11-19T10:01:00Z',
+      }));
       const region = repositoryRegion(alpha);
       const quests = makeQuests(
         region,
@@ -2577,6 +2577,9 @@ for (const mode of ['world', 'simple'] as const) {
       const facility = kingdom.locator('[data-road-pr="11"] .facility-marker');
       await expect(facility).toBeVisible();
       await expect(facility.locator('.facility-recovery')).toHaveCount(0);
+      const running = kingdom.locator('[data-road-pr="12"] .facility-marker');
+      await expect(running).toHaveAccessibleName(/CI 실행 중/);
+      await expect(running.locator('.facility-recovery')).toHaveCount(0);
       for (const { issue, glyph, reason, label } of cases) {
         const marker = kingdom.locator(`[data-road-issue="${issue}"]`);
         await expect(marker.locator('.monster-recovery')).toHaveAttribute(

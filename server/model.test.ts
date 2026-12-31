@@ -3342,14 +3342,45 @@ test('a manual hold preserves only current, unresolved stop causes', () => {
     ciFailed: true,
   });
 
+  const runningCI: Run = {
+    ...ci,
+    status: 'in_progress',
+    conclusion: null,
+    created_at: '2026-11-19T10:01:00Z',
+  };
+  const publicationFailure = comment(2, 'failed', {
+    pullNumber: pull.number,
+    phase: 'publication',
+    reasonCode: 'pr_changed',
+    reason,
+  });
+  const developmentFailure = { ...finished, conclusion: 'failure' };
+  for (const [run, comments, cause] of [
+    [finished, [publicationFailure], reason],
+    [developmentFailure, [], 'AI development · failure'],
+  ] as const) {
+    const duringCI = observe([run, runningCI], [...comments]);
+    assert.equal(duringCI.quest.issueCIStatus, 'running');
+    assert.equal(duringCI.badge?.kind, 'failed');
+    assert.equal(duringCI.glyph, 'intervention');
+    assert.equal(duringCI.badge?.reason, cause);
+    assert.equal(duringCI.quest.reason, cause);
+    assert.equal(duringCI.forge.recoveryBadge, undefined);
+  }
+
   const limit = comment(2, 'needs_human', {
+    pullNumber: pull.number,
+    phase: 'development',
     reasonCode: 'budget_exhausted',
     reason: '이번 실행의 자동 처리 예산을 모두 사용했습니다.',
   });
-  const limited = observe([finished], [limit]);
-  assert.equal(limited.glyph, 'limit');
-  assert.equal(limited.quest.reason, limited.badge?.reason);
-  assert.equal(limited.badge?.stageLabel, '자동 처리 한도 소진');
+  for (const runs of [[finished], [finished, runningCI]]) {
+    const limited = observe(runs, [limit]);
+    assert.equal(limited.glyph, 'limit');
+    assert.equal(limited.quest.reason, limited.badge?.reason);
+    assert.equal(limited.badge?.stageLabel, '자동 처리 한도 소진');
+    assert.equal(limited.forge.recoveryBadge, undefined);
+  }
 
   const requested = observe(
     [finished],
@@ -3363,6 +3394,15 @@ test('a manual hold preserves only current, unresolved stop causes', () => {
   assert.equal(requested.glyph, 'pause');
   assert.equal(requested.badge?.reason, '인계 요청');
   assert.equal(requested.quest.reason, '인계 요청');
+
+  const unfinished = comment(2, 'developing', { pullNumber: pull.number });
+  const withoutFinalRecord = observe([finished], [unfinished], pull);
+  assert.equal(withoutFinalRecord.badge?.stageLabel, '작업 종료 후 기록 없음');
+  assert.equal(withoutFinalRecord.glyph, 'intervention');
+  assert.equal(withoutFinalRecord.quest.evidence?.url, finished.html_url);
+  assert.equal(withoutFinalRecord.quest.reason, undefined);
+  assert.equal(withoutFinalRecord.forge.recoveryBadge, undefined);
+  assert.equal(observe([finished], [unfinished]).glyph, 'pause');
 
   const timeout = {
     ...finished,

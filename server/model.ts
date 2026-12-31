@@ -139,6 +139,8 @@ export type RecoveryBadge = {
   // The current HEAD of the PR has a confirmed CI failure and no recovery is
   // under way. kind and stageLabel keep the more specific wording.
   ciFailed?: true;
+  // A confirmed issue-level failure is independent of the linked PR's CI.
+  issueFailure?: true;
   // The displayed cause is a requested stop, not just an execution hold.
   stopRequested?: true;
   // The stop has a known technical cause: a recorded automation limit, or a
@@ -789,6 +791,12 @@ export function makeQuests(
       stage = 'returned';
       evidence = runSource(run);
     }
+    const manuallyStopped =
+      issue.state === 'open' &&
+      issue.labels.some(({ name }) => name === 'ai:stop');
+    const pullScopedStop =
+      pullPhases.includes(state?.phase ?? '') ||
+      ciStopReasons.includes(state?.reasonCode ?? '');
     const newerCI =
       issue.state === 'open' &&
       !automationRunning &&
@@ -800,6 +808,8 @@ export function makeQuests(
       (state?.status === 'needs_human' || state?.status === 'failed') &&
       state.reasonCode !== 'stop_requested' &&
       !publicationChanged &&
+      // A PR retry does not resolve the issue's own cause of a manual hold.
+      (!manuallyStopped || pullScopedStop) &&
       Date.parse(ci.created_at) > Date.parse(record.comment.updated_at)
         ? ci
         : undefined;
@@ -823,10 +833,6 @@ export function makeQuests(
       reason = undefined;
     }
 
-    const manuallyStopped =
-      issue.state === 'open' &&
-      issue.labels.some(({ name }) => name === 'ai:stop');
-
     const completion =
       issue.state === 'open' && !victory && !reopened
         ? (latestCompletion ??
@@ -837,21 +843,16 @@ export function makeQuests(
       completion?.status === 'completed' &&
       completion.conclusion === 'failure' &&
       (completion === latestCompletion || ci?.conclusion === 'success');
-    const pullScopedStop =
-      pullPhases.includes(state?.phase ?? '') ||
-      ciStopReasons.includes(state?.reasonCode ?? '');
-    // An old attempt or PR result is not the cause of a new manual hold.
-    // A publication conflict, however, can be about the HEAD having changed.
+    // A newer attempt supersedes the old record. A changed HEAD only
+    // invalidates a PR-scoped stop, not an issue-level cause.
     const staleManualCheckpoint =
       manuallyStopped &&
       state &&
       ((latestAttempts.get(state.runId)?.run_attempt ?? 0) > state.attempt ||
-        (!publicationChanged &&
+        (pullScopedStop &&
           state.reasonCode !== 'stop_requested' &&
-          ((state.head && staleCheckpointHead) ||
-            (pullScopedStop &&
-              state.pullNumber !== undefined &&
-              !recordedPull))));
+          state.pullNumber !== undefined &&
+          !recordedPull));
     const currentDevelopment =
       !manuallyStopped ||
       (!staleManualCheckpoint &&
@@ -903,6 +904,10 @@ export function makeQuests(
       evidence = runSource(completion!);
       reason = confirmedStop?.reason;
     }
+    const missingFinalCheckpoint: RecoveryBadge | undefined =
+      stage === 'returned' && state
+        ? { kind: 'stopped', stageLabel: '작업 종료 후 기록 없음' }
+        : undefined;
     if (manuallyStopped) {
       // The label still gates activity, regardless of the displayed cause.
       stage = 'attention';
@@ -918,6 +923,15 @@ export function makeQuests(
       ) {
         issueStop = interruptedBadge(run);
         evidence = runSource(run);
+        reason = undefined;
+      } else if (
+        missingFinalCheckpoint &&
+        currentDevelopment &&
+        !interrupted(run) &&
+        !victory &&
+        !reopened
+      ) {
+        issueStop = missingFinalCheckpoint;
         reason = undefined;
       } else {
         evidence = {
@@ -1048,11 +1062,7 @@ export function makeQuests(
         return onIssue({ kind: 'waiting', stageLabel: '순서 대기' });
       if (stage === 'queued' && dependencyWaiting)
         return onIssue({ kind: 'waiting', stageLabel: '선행 작업 대기' });
-      if (stage === 'returned' && state)
-        return onIssue({
-          kind: 'stopped',
-          stageLabel: '작업 종료 후 기록 없음',
-        });
+      if (missingFinalCheckpoint) return onIssue(missingFinalCheckpoint);
       const updated = Date.parse(issue.updated_at ?? '');
       if (
         developRequested &&
@@ -1076,9 +1086,14 @@ export function makeQuests(
         : workPull
           ? queuedBadge
           : undefined;
+    const issueFailure =
+      issueStop?.kind === 'failed' &&
+      !stopOnPull &&
+      (!recordedStop || !pullScopedStop);
     const stopBadge = issueStop && {
       ...issueStop,
       reason: issueStop.reason || reason,
+      ...(issueFailure ? { issueFailure: true as const } : {}),
     };
     const pullBadge =
       completing || pull?.state !== 'open' || pull.merged_at

@@ -143,7 +143,7 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 
 `ai:stop`은 실행 제어 라벨입니다. 라벨이 있어도 최신 유효 기록이나 실행으로 확인된 미해결 원인이 배지·툴팁·접근성 이름·상세에 우선합니다. 사람 확인은 물음표, 한도와 시간 초과는 주황색 경고를 사용합니다. 별도 원인이 없는 라벨 중단이나 기록으로 확인된 `stop_requested`는 일시정지입니다. 이전 실행·시도나 HEAD의 해소된 오류를 새 수동 중단의 원인으로 표시하지 않습니다.
 
-개발 실행 실패, 완료 단계 실패와 게시 단계의 `pr_changed` 같은 이슈 자체의 원인은 이슈에 남습니다. 상태 기록의 `pullNumber`와 `head`가 열린 PR의 현재 HEAD와 일치하고 `phase`가 `ci`·`ci_repair`·`review`·`revision`이거나 `reasonCode`가 `pre_review_ci_repair_limit`·`human_review_required`인 `needs_human`·`failed`는 그 PR에만 표시합니다. 이슈의 중단은 PR의 단계 문구를 가리지 않습니다.
+개발 실행 실패, 완료 단계 실패와 게시 단계의 `pr_changed` 같은 이슈 자체의 원인은 이슈에 남습니다. 상태 기록의 `pullNumber`와 `head`가 열린 PR의 현재 HEAD와 일치하고 `phase`가 `ci`·`ci_repair`·`review`·`revision`이거나 `reasonCode`가 `pre_review_ci_repair_limit`·`human_review_required`인 `needs_human`·`failed`는 그 PR에만 표시합니다. 이슈의 중단은 PR의 단계 문구를 가리지 않습니다. 반대로 PR의 CI 재실행이나 HEAD 변경만으로 이슈 자체의 중단 원인이 사라지지는 않습니다.
 
 열린 PR의 현재 HEAD에서 최신 CI가 실패(`failure`, `startup_failure`, `stale`)로 끝났고, 그 PR을 대상으로 하는 자동 개발 실행이 대기 중이거나 진행 중이지 않으면 PR 상태에 `ciFailed`를 기록해 ‘CI 실패’로 표시합니다. 이슈에 연결되지 않은 PR도 같습니다. 이때 기존 단계 문구와 사유는 상세에 남습니다.
 

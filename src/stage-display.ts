@@ -64,9 +64,10 @@ export function recoveryGlyph(
 export function issueMarkerBadge(quest: Quest) {
   if (quest.state === 'closed') return;
   const badge = quest.issueRecoveryBadge;
-  return quest.issueCIStatus === 'running' && badge?.kind === 'failed'
-    ? undefined
-    : badge;
+  // Keep the legacy suppression for failures without an explicit issue cause.
+  if (quest.issueCIStatus === 'running' && badge?.kind === 'failed')
+    return badge.issueFailure ? badge : undefined;
+  return badge;
 }
 
 export function pullCIIsRunning(pull: PullQuest) {
