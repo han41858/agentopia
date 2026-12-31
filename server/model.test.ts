@@ -3368,6 +3368,19 @@ test('a manual hold preserves only current, unresolved stop causes', () => {
     assert.equal(duringCI.forge.recoveryBadge, undefined);
   }
 
+  const unnumberedFailure = comment(2, 'failed', {
+    phase: 'review',
+    reasonCode: 'repeated_review',
+    reason,
+    head: mergeSha,
+  });
+  const failedDuringCI = observe([finished, runningCI], [unnumberedFailure]);
+  assert.equal(failedDuringCI.quest.issueCIStatus, 'running');
+  assert.equal(failedDuringCI.badge?.kind, 'failed');
+  assert.equal(failedDuringCI.badge?.issueFailure, true);
+  assert.equal(failedDuringCI.badge?.reason, reason);
+  assert.equal(failedDuringCI.forge.recoveryBadge, undefined);
+
   const limit = comment(2, 'needs_human', {
     pullNumber: pull.number,
     phase: 'development',
@@ -3418,11 +3431,16 @@ test('a manual hold preserves only current, unresolved stop causes', () => {
     phase: 'review',
     reasonCode: 'repeated_review',
   });
+  const oldHeadStopWithoutPullNumber = comment(2, 'needs_human', {
+    phase: 'review',
+    reasonCode: 'repeated_review',
+  });
   for (const paused of [
     observe([]),
     observe([timeout]),
     observe([{ ...timeout, conclusion: 'cancelled' }], [], pull),
     observe([finished, ci], [oldHeadStop]),
+    observe([finished, ci], [oldHeadStopWithoutPullNumber]),
     observe([finished, { ...finished, run_attempt: 2 }], [publication]),
     observe([finished, run(2, { id: finished.id + 1 })], [publication]),
   ]) {

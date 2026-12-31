@@ -845,14 +845,27 @@ export function makeQuests(
       (completion === latestCompletion || ci?.conclusion === 'success');
     // A newer attempt supersedes the old record. A changed HEAD only
     // invalidates a PR-scoped stop, not an issue-level cause.
+    const openIssuePulls = issuePulls.filter(
+      (item) => item.state === 'open' && !item.merged_at,
+    );
+    const currentPullForStop =
+      state?.pullNumber !== undefined
+        ? checkpointPull
+        : runPulls.length === 1
+          ? runPulls[0]
+          : openIssuePulls.length === 1
+            ? openIssuePulls[0]
+            : undefined;
     const staleManualCheckpoint =
       manuallyStopped &&
       state &&
       ((latestAttempts.get(state.runId)?.run_attempt ?? 0) > state.attempt ||
         (pullScopedStop &&
           state.reasonCode !== 'stop_requested' &&
-          state.pullNumber !== undefined &&
-          !recordedPull));
+          (!currentPullForStop ||
+            currentPullForStop.state !== 'open' ||
+            currentPullForStop.merged_at !== undefined ||
+            currentPullForStop.head.sha !== state.head)));
     const currentDevelopment =
       !manuallyStopped ||
       (!staleManualCheckpoint &&
@@ -1089,7 +1102,7 @@ export function makeQuests(
     const issueFailure =
       issueStop?.kind === 'failed' &&
       !stopOnPull &&
-      (!recordedStop || !pullScopedStop);
+      (!recordedStop || !pullScopedStop || !recordedPull);
     const stopBadge = issueStop && {
       ...issueStop,
       reason: issueStop.reason || reason,
