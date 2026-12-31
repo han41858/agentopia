@@ -81,7 +81,7 @@ import { useSettingsStorage } from './use-settings-storage.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { AppUpdate } from './app-update.tsx';
 import { MapZoomControls, MapZoomSelect, useMapZoom } from './map-zoom.tsx';
-import { observeMeadowSeason } from './meadow-season.ts';
+import { applyMeadowSeason, observeMeadowSeason } from './meadow-season.ts';
 import './styles.css';
 
 const initialSettings = initializeWorld();
@@ -1066,7 +1066,12 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
+const mount = document.getElementById('root')!;
+// Use the restored mode until the provider renders its own mode marker.
+mount.dataset.initialDisplayMode = currentWorld().mode;
+applyMeadowSeason();
+
+createRoot(mount).render(
   <DisplayModeProvider>
     <App />
   </DisplayModeProvider>,
