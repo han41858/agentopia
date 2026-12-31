@@ -16,6 +16,14 @@ import { expect, test } from './test.ts';
 
 type Box = { x: number; y: number; width: number; height: number };
 
+const layoutParty: NonNullable<Quest['partyRoles']> = [
+  { role: 'leader', providers: [] },
+  { role: 'developer', providers: [] },
+  { role: 'reviewer', providers: [] },
+  { role: 'validator', providers: [] },
+];
+const layoutRoles = layoutParty.map(({ role }) => role);
+
 async function mockRefreshUsage(page: Page) {
   // 공통 모의 응답은 유지하고 alpha 갱신 응답에만 사용량을 넣습니다.
   await page.route('**/api/github?**', async (route) => {
@@ -52,6 +60,66 @@ function boxes(locator: Locator) {
       return { x, y, width, height };
     }),
   );
+}
+
+async function expectMarkerParty(marker: Locator, roles: readonly string[]) {
+  await expect(marker).toHaveCount(1);
+  const party = marker.locator('.adventurer-party');
+  await expect(party).toHaveCount(roles.length ? 1 : 0);
+  if (!roles.length) return;
+  await expect(party.locator('.adventurer')).toHaveCount(roles.length);
+
+  const { group, center, members } = await party.evaluate((node) => {
+    const map = node.closest('.map-viewport')!;
+    const scale = Number(getComputedStyle(map).getPropertyValue('--map-scale'));
+    function box(element: Element) {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return {
+        x: x / scale,
+        y: y / scale,
+        width: width / scale,
+        height: height / scale,
+      };
+    }
+    const marker = box(node.parentElement!);
+    return {
+      group: box(node),
+      center: marker.x + marker.width / 2,
+      members: Array.from(node.querySelectorAll('.adventurer'), (member) => ({
+        ...box(member),
+        role: member.getAttribute('data-party-role'),
+      })),
+    };
+  });
+  expect(members.map(({ role }) => role)).toEqual(roles);
+  for (const { role, width, height } of members) {
+    const size = role === 'leader' ? 32 : 28;
+    expect(width).toBeCloseTo(size, 0);
+    expect(height).toBeCloseTo(size, 0);
+  }
+  expect(group.x + group.width / 2).toBeCloseTo(center, 0);
+  const [first, second] = members;
+  expect(group.width).toBeCloseTo(
+    first.width + (second ? second.width + 3 : 0),
+    0,
+  );
+  let nextTop = group.y;
+  for (let index = 0; index < members.length; index += 2) {
+    const [left, right] = members.slice(index, index + 2);
+    const last = right ?? left;
+    const top = Math.min(left.y, last.y);
+    expect(top).toBeCloseTo(nextTop, 0);
+    expect((left.x + last.x + last.width) / 2).toBeCloseTo(center, 0);
+    if (right) {
+      expect(right.x - left.x - left.width).toBeCloseTo(3, 0);
+      expect(right.y + right.height / 2).toBeCloseTo(
+        left.y + left.height / 2,
+        0,
+      );
+    }
+    nextTop = top + Math.max(left.height, last.height) + 3;
+  }
+  expect(group.y + group.height).toBeCloseTo(nextTop - 3, 0);
 }
 
 function afterKingdomLayout(page: Page) {
@@ -3670,13 +3738,9 @@ for (const width of [1280, 411, 390, 320]) {
     test('단일 도로와 이슈 파티가 두 모드에서 콘텐츠에 맞게 배치된다', async ({
       page,
     }, testInfo) => {
-      const party: NonNullable<Quest['partyRoles']> = [
-        { role: 'leader', providers: [] },
-        { role: 'developer', providers: [] },
-        { role: 'reviewer', providers: [] },
-        { role: 'validator', providers: [] },
-      ];
+      const party = layoutParty;
       let crowded = 2;
+      let facilityPartySize = 2;
       let fork = false;
       const reversedForkKey = 'e2e-reversed-plaza-fork';
       await page.addInitScript((key) => {
@@ -3727,6 +3791,7 @@ for (const width of [1280, 411, 390, 320]) {
           stage: 'idle',
           issues: [2],
           runs: [],
+          partyRoles: fork ? [] : party.slice(0, facilityPartySize),
         };
         await route.fulfill({
           json: {
@@ -4024,6 +4089,7 @@ for (const width of [1280, 411, 390, 320]) {
           reversedForkKey,
         );
         fork = false;
+        facilityPartySize = 2;
         await page.reload();
         await settled(page);
         await expect(branch).toHaveCount(1);
@@ -4085,18 +4151,16 @@ for (const width of [1280, 411, 390, 320]) {
         expect(zero.height).toBeGreaterThanOrEqual(43.9);
         expect(normal.width).toBeCloseTo(zero.width, 1);
         expect(one.width).toBeGreaterThanOrEqual(zero.width);
-        expect(many.width).toBeGreaterThan(one.width);
+        expect(many.height).toBeGreaterThan(one.height);
         expect(boss.x + boss.width / 2).toBeCloseTo(
           group.x + group.width / 2,
           0,
         );
-        await expect(issue(crowded).locator('.adventurer')).toHaveCount(
-          party.length,
-        );
-        await expect(issue(crowded).locator('.adventurer-party')).toHaveCSS(
-          'flex-wrap',
-          'nowrap',
-        );
+        await expectMarkerParty(issue(empty), []);
+        await expectMarkerParty(issue(10), ['developer']);
+        await expectMarkerParty(issue(crowded), layoutRoles);
+        await expectMarkerParty(facility, layoutRoles.slice(0, 2));
+        const [facilityBefore] = await boxes(facility);
 
         const wrap = await children.evaluate((list) => {
           const buttons = Array.from(list.querySelectorAll('button'));
@@ -4115,16 +4179,73 @@ for (const width of [1280, 411, 390, 320]) {
         const pathsBefore = await linkedPaths();
 
         crowded = empty;
+        facilityPartySize = party.length;
         const refresh = page.locator('.refresh-button');
         if (!(await refresh.isVisible()))
           await page.locator('.header-bookmark').click();
         await refresh.click();
         if (touch)
           await page.getByRole('button', { name: '상단 도구 접기' }).tap();
-        await expect(issue(crowded).locator('.adventurer')).toHaveCount(
-          party.length,
-        );
+        await expectMarkerParty(issue(crowded), layoutRoles);
+        await expectMarkerParty(facility, layoutRoles);
+        const [facilityAfter] = await boxes(facility);
+        expect(facilityAfter.width).toBeCloseTo(facilityBefore.width, 0);
+        expect(facilityAfter.height).toBeGreaterThan(facilityBefore.height);
         await expect.poll(linkedPaths).not.toEqual(pathsBefore);
+        await expect
+          .poll(() =>
+            road('pr-99-issue-2').evaluate((element) => {
+              if (!(element instanceof SVGPathElement)) return false;
+              const region = element.closest('.kingdom-region')!;
+              const origin = region
+                .querySelector('[data-road-pr="99"]')!
+                .getBoundingClientRect();
+              const destination = region
+                .querySelector('[data-road-issue="2"]')!
+                .getBoundingClientRect();
+              const party = region
+                .querySelector('.facility-marker .adventurer-party')!
+                .getBoundingClientRect();
+              const matrix = element.getScreenCTM()!;
+              const start = element.getPointAtLength(0).matrixTransform(matrix);
+              const end = element
+                .getPointAtLength(element.getTotalLength())
+                .matrixTransform(matrix);
+              const inverse = matrix.inverse();
+              const topLeft = new DOMPoint(
+                party.left,
+                party.top,
+              ).matrixTransform(inverse);
+              const bottomRight = new DOMPoint(
+                party.right,
+                party.bottom,
+              ).matrixTransform(inverse);
+              const cutouts =
+                element.ownerSVGElement!.querySelectorAll<SVGRectElement>(
+                  'mask rect[fill="black"]',
+                );
+              return (
+                Math.abs(start.y - origin.bottom) < 0.5 &&
+                Math.abs(end.y - destination.top) < 0.5 &&
+                Array.from(cutouts).some((cutout) => {
+                  const { x, y, width, height } = cutout.getBBox();
+                  return (
+                    x <= topLeft.x &&
+                    y <= topLeft.y &&
+                    x + width >= bottomRight.x &&
+                    y + height >= bottomRight.y
+                  );
+                })
+              );
+            }),
+          )
+          .toBe(true);
+        await afterKingdomLayout(page);
+        expect(
+          overlappingPairs(
+            await boxes(kingdom.locator('.facility-marker, .monster-marker')),
+          ),
+        ).toEqual([]);
         await expect
           .poll(async () => (await linkedPaths()).length)
           .toBeGreaterThan(0);
@@ -5200,6 +5321,166 @@ for (const width of [320, 360, 640, 1280]) {
 }
 
 test.describe('월드 모드의 초원 배경', () => {
+  test('초기 스크립트가 지연되면 중립색만 그린다', async ({ page }) => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mockGitHub(page);
+    await page.route('https://fonts.googleapis.com/**', (route) =>
+      route.fulfill({ contentType: 'text/css', body: '' }),
+    );
+    await page.route('**/assets/*.js', async (route) => {
+      await pending;
+      await route.continue();
+    });
+
+    try {
+      await page.goto('/?repo=', { waitUntil: 'commit' });
+      const root = page.locator('html');
+      await expect(root).toHaveCSS('background-color', 'rgb(17, 20, 24)');
+      await expect(root).toHaveCSS('background-image', 'none');
+      await expect(root).not.toHaveAttribute('data-meadow-season', /./);
+      await expect(page.locator('#root')).toBeEmpty();
+    } finally {
+      release();
+    }
+    await expect(page.locator('[data-display-mode]')).toBeAttached();
+  });
+
+  test('폰트 응답이 지연되어도 계절을 먼저 적용한다', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-03-01T00:00:00+09:00'));
+    let release!: () => void;
+    let markRequested!: () => void;
+    let fontResponseCompleted = false;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fontRequested = new Promise<void>((resolve) => {
+      markRequested = resolve;
+    });
+    await mockGitHub(page);
+    await page.route('https://fonts.googleapis.com/**', async (route) => {
+      markRequested();
+      await pending;
+      await route.fulfill({ contentType: 'text/css', body: '' });
+      fontResponseCompleted = true;
+    });
+
+    try {
+      await page.goto('/?repo=', { waitUntil: 'commit' });
+      await fontRequested;
+      const root = page.locator('html');
+      await expect(root).toHaveAttribute('data-meadow-season', 'spring');
+      await expect(root).toHaveCSS('background-color', 'rgb(56, 88, 59)');
+      expect(fontResponseCompleted).toBe(false);
+    } finally {
+      release();
+    }
+  });
+
+  const palettes = [
+    ['spring', '2026-03-01', 'rgb(56, 88, 59)', 'rgb(73, 102, 76)'],
+    ['summer', '2026-06-01', 'rgb(33, 62, 44)', 'rgb(64, 101, 70)'],
+    ['autumn', '2026-09-01', 'rgb(81, 72, 50)', 'rgb(93, 83, 61)'],
+    ['winter', '2026-12-01', 'rgb(54, 70, 76)', 'rgb(70, 86, 94)'],
+  ] as const;
+
+  for (const width of [1280, 390]) {
+    test.describe(`${width}px · 초기 팔레트`, () => {
+      test.use({ viewport: { width, height: 800 }, hasTouch: width < 640 });
+
+      test.beforeEach(async ({ page }) => {
+        await page.addInitScript(() => {
+          // Keep mutation order even when React commits in the same batch.
+          let seasonApplied = false;
+          const observer = new MutationObserver((records) => {
+            const root = document.documentElement;
+            for (const record of records) {
+              if (
+                record.target === root &&
+                record.attributeName === 'data-meadow-season'
+              ) {
+                seasonApplied = true;
+                const style = getComputedStyle(root);
+                root.dataset.startupGround = style.backgroundColor;
+                root.dataset.startupHasPattern = String(
+                  style.backgroundImage !== 'none',
+                );
+              }
+              if (
+                record.target === document.getElementById('root') &&
+                record.addedNodes.length
+              ) {
+                root.dataset.seasonBeforeMount = String(seasonApplied);
+                observer.disconnect();
+                break;
+              }
+            }
+          });
+          observer.observe(document, {
+            subtree: true,
+            childList: true,
+            attributeFilter: ['data-meadow-season'],
+          });
+        });
+      });
+
+      for (const [season, day, ground, center] of palettes) {
+        for (const mode of ['world', 'simple'] as const) {
+          test(`${season} · ${mode}`, async ({ page }) => {
+            await page.clock.setFixedTime(new Date(`${day}T00:00:00+09:00`));
+            await seedSettings(page, [alpha], mode);
+            let release!: () => void;
+            const pending = new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            await mockGitHub(page, { hold: () => pending });
+
+            const root = page.locator('html');
+            const display = page.locator('[data-display-mode]');
+            const patterned = mode === 'world';
+            const color = patterned ? ground : 'rgb(24, 35, 44)';
+            const checkPalette = async () => {
+              await expect(display).toHaveAttribute('data-display-mode', mode);
+              await expect(root).toHaveAttribute('data-meadow-season', season);
+              await expect(root).toHaveAttribute(
+                'data-season-before-mount',
+                'true',
+              );
+              await expect(root).toHaveAttribute('data-startup-ground', color);
+              await expect(root).toHaveAttribute(
+                'data-startup-has-pattern',
+                String(patterned),
+              );
+              await expect(root).toHaveCSS('background-color', color);
+              const image = await root.evaluate(
+                (node) => getComputedStyle(node).backgroundImage,
+              );
+              if (patterned) {
+                expect(image.match(/url\(/g)).toHaveLength(2);
+                expect(image).toContain('radial-gradient');
+                expect(image).toContain(center);
+              } else {
+                expect(image).toBe('none');
+              }
+            };
+
+            try {
+              await page.goto('/', { waitUntil: 'domcontentloaded' });
+              await checkPalette();
+            } finally {
+              release();
+            }
+            await settled(page);
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await checkPalette();
+          });
+        }
+      }
+    });
+  }
+
   for (const [width, scale] of [
     [1280, 1],
     [390, 0.8],
@@ -5320,20 +5601,30 @@ test.describe('월드 모드의 초원 배경', () => {
       if (season) await preview(season);
     }
 
+    await setLocalDay('2027-03-01');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(root).toHaveCSS('background-color', spring);
+
     const mode = page.locator('.mode-switch');
     await mode.click();
     await expect(root).toHaveCSS('background-color', 'rgb(24, 35, 44)');
     await expect(root).toHaveCSS('background-image', 'none');
     await expect(root).toHaveCSS('background-blend-mode', 'normal');
     await mode.click();
-    await expect(root).toHaveCSS('background-color', winter);
+    await expect(root).toHaveCSS('background-color', spring);
   });
 
-  test('간단 모드의 바탕은 무늬 없는 단색으로 유지한다', async ({ page }) => {
+  test('간단 모드로 시작해도 월드 배경으로 전환할 수 있다', async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date('2026-12-01T00:00:00+09:00'));
     await openWorld(page, [alpha], 'simple');
     const root = page.locator('html');
     await expect(root).toHaveCSS('background-color', 'rgb(24, 35, 44)');
     await expect(root).toHaveCSS('background-image', 'none');
+    await page.locator('.mode-switch').click();
+    await expect(root).toHaveCSS('background-color', 'rgb(54, 70, 76)');
+    await expect(root).toHaveCSS('background-image', /radial-gradient/);
   });
 });
 
@@ -5683,6 +5974,105 @@ for (const [width, deviceScale] of [
         await palace.tap();
         await expect(page.getByRole('dialog')).toBeVisible();
       });
+    });
+  }
+}
+
+for (const width of [1280, 390]) {
+  for (const mode of ['world', 'simple'] as const) {
+    test(`${mode} ${width}px: 이슈와 PR의 파티를 한 줄에 두 명까지 배치한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const counts = [0, 1, 2, 3, 4, 5];
+      // 실제 보고서에는 없는 다섯 번째 역할을 합성 응답에만 넣습니다.
+      const partyForCount = (count: number) =>
+        count === 5
+          ? [
+              layoutParty[0],
+              { role: 'planner', providers: [] },
+              ...layoutParty.slice(1),
+            ]
+          : layoutParty.slice(0, count);
+      const quests = counts.map((count) => ({
+        number: 20 + count,
+        title: `파티 배치 이슈 ${count}`,
+        url: `https://github.com/${alpha}/issues/${20 + count}`,
+        state: 'open',
+        stage: 'idle',
+        partyRoles: partyForCount(count).reverse(),
+        pulls: [],
+        runs: [],
+      }));
+      const forges = counts.map((count) => ({
+        number: 30 + count,
+        title: `파티 배치 PR ${count}`,
+        url: `https://github.com/${alpha}/pull/${30 + count}`,
+        stage: 'idle',
+        draft: false,
+        partyRoles: partyForCount(count).reverse(),
+        issues: [20 + count],
+        runs: [],
+      }));
+      await mockGitHub(page);
+      await page.route('**/api/github?**', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (
+          params.get('repo') !== alpha ||
+          ['owner', 'heritage', 'summary', 'activity', 'repository'].some(
+            (key) => params.has(key),
+          )
+        ) {
+          return route.fallback();
+        }
+        await route.fulfill({ json: { ...alphaReport, quests, forges } });
+      });
+      const regions = page.locator('.kingdom-region');
+      const kingdom = page.getByRole('region', { name: 'alpha', exact: true });
+      const issue = (count: number) =>
+        kingdom.locator(`[data-road-issue="${20 + count}"]`);
+      const facility = (count: number) =>
+        kingdom.locator(`[data-road-pr="${30 + count}"] .facility-marker`);
+      for (const zoom of [100, 90, 110]) {
+        const params = new URLSearchParams({
+          repo: alpha,
+          mode,
+          zoom: String(zoom),
+        });
+        params.append('repo', noPlaza);
+        await page.goto(`/?${params}`);
+        await settled(page);
+        await expect(page.locator('[data-display-mode]')).toHaveAttribute(
+          'data-display-mode',
+          mode,
+        );
+        await expect(page.locator('.map-viewport')).toHaveAttribute(
+          'data-map-zoom',
+          String(zoom),
+        );
+        for (const marker of [issue, facility]) {
+          for (const count of counts) {
+            await expectMarkerParty(
+              marker(count),
+              partyForCount(count).map(({ role }) => role),
+            );
+          }
+          const [two] = await boxes(marker(2));
+          for (const count of [3, 4, 5]) {
+            const [many] = await boxes(marker(count));
+            expect(many.width).toBeCloseTo(two.width, 0);
+            expect(many.height).toBeGreaterThan(two.height);
+          }
+        }
+        await expect(regions).toHaveCount(2);
+        await afterKingdomLayout(page);
+        expect(overlappingPairs(await boxes(regions))).toEqual([]);
+        expect(
+          overlappingPairs(
+            await boxes(kingdom.locator('.facility-marker, .monster-marker')),
+          ),
+        ).toEqual([]);
+      }
     });
   }
 }

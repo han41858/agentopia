@@ -322,8 +322,13 @@
   background: #15212f;
   border-radius: 2px;
 }
-.expedition .adventurer-party {
-  flex-wrap: nowrap;
+.adventurer-party:not(.detailed) {
+  flex-flow: column;
+}
+.adventurer-party-row {
+  display: flex;
+  align-items: center;
+  gap: inherit;
 }
 .adventurer-party.detailed {
   gap: 8px;
