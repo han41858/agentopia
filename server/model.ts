@@ -1257,6 +1257,13 @@ export function makeQuests(
       if (previous.pullNumber !== undefined) {
         const history = historyByPull.get(previous.pullNumber);
         if (history) recordCheckpointParty(history, previous);
+      } else if (checkpointPartyRole(previous) === 'reviewer') {
+        const matches = issuePulls.filter(
+          ({ head }) => head.sha === previous.reviewInProgress,
+        );
+        const history =
+          matches.length === 1 && historyByPull.get(matches[0].number);
+        if (history) recordCheckpointParty(history, previous);
       }
       for (const { pullNumber, provider } of checkpointReviewHistory(
         comment,

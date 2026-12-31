@@ -4403,11 +4403,16 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     pull_requests: [{ number: pull.number }],
   });
   const other = { ...pull, number: 21 };
-  const observe = (records: Comment[], runs: Run[], available = true) => {
+  const observe = (
+    records: Comment[],
+    runs: Run[],
+    available = true,
+    pulls = [pull, other],
+  ) => {
     const quests = makeQuests(
       commitTrail,
       [issue(2)],
-      [pull, other],
+      pulls,
       runs,
       records,
       new Map(),
@@ -4418,7 +4423,7 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     );
     const [forge, sibling] = makeForges(
       commitTrail,
-      [pull, other],
+      pulls,
       runs,
       new Map(),
       quests,
@@ -4626,6 +4631,37 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
   const ended = observe(history, [finished]);
   assert.deepEqual(activeRoles(ended.quest), []);
   assert.deepEqual(activeRoles(ended.forge), []);
+
+  const unnumberedHistory = [
+    comment(2, 'reviewing', {
+      phase: 'review',
+      reviewer: 'claude',
+      model: 'review-a',
+    }),
+    {
+      ...comment(2, 'developing', { ...target, phase: 'revision' }),
+      updated_at: '2026-11-19T10:05:00Z',
+    },
+  ];
+  const uniqueHead = observe(unnumberedHistory, [finished], true, [pull]);
+  for (const item of [uniqueHead.quest, uniqueHead.forge]) {
+    assert.deepEqual(activeRoles(item), []);
+    assert.deepEqual(
+      item.partyRoles?.find(({ role }) => role === 'reviewer'),
+      {
+        role: 'reviewer',
+        providers: [{ service: 'claude', models: ['review-a'] }],
+      },
+    );
+  }
+  const sharedHead = observe(unnumberedHistory, [finished]);
+  for (const item of [sharedHead.forge, sharedHead.sibling]) {
+    assert.equal(
+      item.partyRoles?.some(({ role }) => role === 'reviewer'),
+      false,
+    );
+  }
+
   const closing = observe(
     [comment(2, 'ready', target)],
     [finished, completion],
