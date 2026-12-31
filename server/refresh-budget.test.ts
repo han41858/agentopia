@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addCost,
   canSpend,
   estimateCost,
   mergeQuota,
   planRefresh,
   quotaBudget,
   recordCost,
+  zeroCost,
 } from '../src/refresh.ts';
 import { githubResponse } from './github.ts';
 import { withGitHubSlot } from './github-query.ts';
@@ -93,6 +95,50 @@ test('실행 가능한 왕국을 선택하고 복귀 속도를 제한한다', ()
   assert.deepEqual(observed, { core: 0, graphql: undefined });
   assert.equal(estimateCost(observed, true, true).core, 8);
   assert.equal(estimateCost(observed, false, false).graphql, 0);
+});
+
+test('왕국 1·5·10·20·30개의 동일 비용을 기본 간격과 예산 기반 간격으로 비교한다', () => {
+  const windowMs = 600_000;
+  const cadence = 20_000;
+  const reset = (now + windowMs) / 1000;
+  const ample = { limit: 5_000, remaining: 5_000, reset };
+  const shared = { limit: 5_000, remaining: 1_800, reset };
+  const reduced = [
+    ['core', { core: shared, graphql: ample }],
+    ['graphql', { core: ample, graphql: shared }],
+  ] as const;
+
+  for (const count of [1, 5, 10, 20, 30]) {
+    const costs = Array.from({ length: count }, () => cost);
+    const fullRound = costs.reduce(addCost, zeroCost);
+    const fixedRounds = windowMs / cadence;
+    const normal = planRefresh(
+      { core: ample, graphql: ample },
+      costs,
+      cadence,
+      now,
+      now,
+    );
+    assert.equal(normal.mode, 'normal');
+    assert.equal(normal.interval, cadence);
+
+    for (const [resource, quotas] of reduced) {
+      const plan = planRefresh(quotas, costs, cadence, now, now);
+      const fixedUsage = fixedRounds * fullRound[resource];
+      const rounds = Math.floor(windowMs / plan.interval);
+      const projectedUsage = rounds * fullRound[resource];
+      const budget = shared.remaining - shared.limit / 5;
+
+      assert.ok(projectedUsage <= budget, `${count}왕국 ${resource}`);
+      if (fixedUsage > budget) {
+        assert.equal(plan.mode, 'saving');
+        assert.ok(rounds < fixedRounds);
+      } else {
+        assert.equal(plan.mode, 'normal');
+        assert.equal(rounds, fixedRounds);
+      }
+    }
+  }
 });
 
 test('재확인 경로는 원본의 두 할당량을 가져오고 인증 사이에 재사용하지 않는다', async (t) => {
