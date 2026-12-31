@@ -1,4 +1,4 @@
-import { hasRunningPartyCI, indexPulls, pullIssue } from './pull-index.ts';
+import { indexPulls, pullIssue } from './pull-index.ts';
 export { linkedPullIssues, pullIssue } from './pull-index.ts';
 import type {
   BranchInventory,
@@ -9,7 +9,6 @@ import type { BranchWorkflows } from './palace-health.ts';
 import { summarizeActivity } from './activity.ts';
 import type { ActivityProfile, PullActivity } from './activity.ts';
 import {
-  blocksPartyActivity,
   latestWorkflowAttempts,
   Party,
   recordPullParticipants,
@@ -179,7 +178,6 @@ export type Quest = {
     number: number;
     head: string;
     members: PartyMember[];
-    blockCI: boolean;
   };
   adventurers?: Adventurer[];
   issueLeader?: 'active' | 'resting';
@@ -230,6 +228,8 @@ export type PullQuest = Source & {
   recoveryBadge?: RecoveryBadge;
   ciQueued?: boolean;
   ciParticipated?: boolean;
+  // Current PR CI, independent of the automation's internal validation.
+  partyCIActive?: true;
   automationParticipated?: boolean;
   automationActive?: boolean;
   head?: string;
@@ -1347,67 +1347,48 @@ export function makeQuests(
           'awaiting_preview',
         ].includes(status));
     const held = ['stopped', 'needs_human', 'failed'].includes(status);
-    const closing = !stalePartyState && currentAttemptRunning(partyCompletion);
-    // v3 can carry its merge-wait checkpoint into the merge job. The run
-    // alone cannot locate the job, so expose only the existing issue fallback.
-    const mergeFallback =
-      phaseState?.status === 'waiting_merge' &&
-      phaseState.phase === 'merge' &&
-      !phaseState.reasonCode &&
-      currentAttemptRunning(partyRun) &&
-      Boolean(issueAutomationRun);
-    const available =
+    const issueAvailable =
       actionsAvailable &&
       issue.state === 'open' &&
       !reopened &&
-      !manuallyStopped &&
-      (!waiting || mergeFallback);
-    const allowed =
-      available &&
-      !blocksPartyActivity(pullBadge) &&
-      (!blocksPartyActivity(issueRecoveryBadge) ||
-        (closing && victory && issueRecoveryBadge?.kind === 'waiting'));
-    const role = phaseState && checkpointPartyRole(phaseState);
-    if (allowed && !held && !stalePartyState) {
-      if (closing) {
+      !manuallyStopped;
+    const openPartyPull =
+      partyPull?.state === 'open' && !partyPull.merged_at
+        ? partyPull
+        : undefined;
+    if (issueAvailable && !waiting && !held && !stalePartyState) {
+      if (currentAttemptRunning(partyCompletion)) {
         party.record('leader', 'github').active = true;
-        if (partyPull?.state === 'open')
-          pullParty.record('leader', 'github').active = true;
-      } else if (mergeFallback) {
-        party.record('leader', 'github').active = true;
-      } else if (
+        if (openPartyPull) pullParty.record('leader', 'github').active = true;
+      }
+      const role = phaseState && checkpointPartyRole(phaseState);
+      if (
+        phaseState &&
+        role &&
         currentAttemptRunning(partyRun) &&
         (!partyRun?.pull_requests.length || namedWork) &&
-        (!partyPull || partyPull.state === 'open') &&
+        (!partyPull || openPartyPull) &&
         (role !== 'reviewer' ||
-          (partyPull && partyPull.head.sha === phaseState?.reviewInProgress)) &&
-        !['ready', 'waiting_ci', 'ci_failed', 'merged', 'completed'].includes(
-          status,
-        )
+          openPartyPull?.head.sha === phaseState.reviewInProgress)
       ) {
-        if (!role || role === 'leader') party.record('leader', 'github');
-        party.activate(role ?? 'leader');
-        // Unknown phase uses the issue's leader fallback, not a PR role.
-        if (role && partyPull) {
-          if (phaseState) recordCheckpointParty(pullParty, phaseState);
+        party.activate(role);
+        if (openPartyPull) {
+          recordCheckpointParty(pullParty, phaseState);
           pullParty.activate(role);
         }
       }
     }
+    // The issue can reflect CI on its own work PR, but never controls the
+    // activity projected on that PR.
+    const issueCIPull =
+      openPartyPull ?? workPull ?? (issuePulls.length === 1 ? pull : undefined);
     if (
-      allowed &&
-      (!held || currentCIReplacesStop) &&
-      [pull, partyPull].some(
-        (candidate) =>
-          candidate?.state === 'open' &&
-          !candidate.merged_at &&
-          (candidate === pull || !stalePartyState) &&
-          hasRunningPartyCI(
-            index.get(candidate.number)!.ciHistory,
-            candidate.head.sha,
-            latestAttempts,
-          ),
-      )
+      issueAvailable &&
+      !waiting &&
+      !['merged', 'completed'].includes(status) &&
+      ((!held && !stalePartyState) || currentCIReplacesStop) &&
+      issueCIPull &&
+      index.get(issueCIPull.number)?.partyCI
     )
       party.record('validator', 'github').active = true;
 
@@ -1448,7 +1429,6 @@ export function makeQuests(
         number: partyPull.number,
         head: partyPull.head.sha,
         members: pullParty.members,
-        blockCI: !allowed || Boolean(held && !currentCIReplacesStop),
       },
       pullRecovery:
         pull && pullBadge

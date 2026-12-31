@@ -4524,9 +4524,14 @@ test('trusted engine Refs PRs carry party roles without adding an issue link', (
   const checking = observe(refs, waitingCI, ci);
   assert.deepEqual(activeRoles(checking.quest), ['validator']);
   assert.deepEqual(activeRoles(checking.forge), ['validator']);
-  const stopped = observe(refs, waitingCI, ci, 'open', true);
+  const stopped = observe(refs, review, [run(2), ci], 'open', true);
   assert.deepEqual(activeRoles(stopped.quest), []);
-  assert.deepEqual(activeRoles(stopped.forge), []);
+  assert.deepEqual(activeRoles(stopped.forge), ['validator']);
+  assert.equal(stopped.quest.issueRecoveryBadge?.stopRequested, true);
+  assert.equal(stopped.forge.recoveryBadge, undefined);
+  const closedIssue = observe(refs, waitingCI, ci, 'closed');
+  assert.deepEqual(activeRoles(closedIssue.quest), []);
+  assert.deepEqual(activeRoles(closedIssue.forge), ['validator']);
   for (const inactive of [
     observe(refs, waitingCI, { ...ci, head_sha: 'b'.repeat(40) }),
     observe(
@@ -4807,16 +4812,43 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     releases: [],
     updatedAt: stamp,
   };
+  for (const warning of ['AI 상태 기록', 'PR 이슈 연결 및 리뷰', '열린 PR']) {
+    const partial = reportSnapshot(
+      { ...report, warnings: [warning] },
+      {
+        report,
+      },
+    );
+    assert.deepEqual(activeRoles(partial.report!.quests[0]), []);
+    assert.deepEqual(activeRoles(partial.report!.forges![0]), ['validator']);
+    assert.deepEqual(
+      activeRoles(failedReportSnapshot(partial).report!.forges![0]),
+      [],
+    );
+  }
+  const local = observe(
+    [comment(2, 'developing', { ...target, phase: 'validation' })],
+    [development],
+  );
+  const partialLocal = reportSnapshot(
+    { ...report, forges: [local.forge], warnings: ['AI 상태 기록'] },
+    { report },
+  );
+  assert.deepEqual(activeRoles(partialLocal.report!.forges![0]), []);
   for (const snapshot of [
     failedReportSnapshot({ report }),
-    reportSnapshot({ ...report, warnings: ['AI 상태 기록'] }, { report }),
+    reportSnapshot({ ...report, warnings: ['Actions'] }, { report }),
+    reportSnapshot(
+      { ...report, forges: [], warnings: ['열린 PR'] },
+      { report },
+    ),
   ]) {
     assert.deepEqual(activeRoles(snapshot.report!.quests[0]), []);
     assert.deepEqual(activeRoles(snapshot.report!.forges![0]), []);
     assert.equal(snapshot.report!.quests[0].partyRoles?.length, 4);
   }
   assert.deepEqual(activeRoles(parallel.quest), ['reviewer', 'validator']);
-  const unavailable = observe(history, [development, check], false);
+  const unavailable = observe(history, [], false);
   assert.deepEqual(activeRoles(unavailable.quest), []);
   assert.deepEqual(activeRoles(unavailable.forge), []);
 
@@ -4830,11 +4862,12 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
       [development, check],
     );
     assert.deepEqual(activeRoles(waiting.quest), [], status);
-    assert.deepEqual(activeRoles(waiting.forge), [], status);
+    assert.deepEqual(activeRoles(waiting.forge), ['validator'], status);
+    assert.deepEqual(activeRoles(waiting.sibling), [], status);
   }
   const mergeWait = comment(2, 'waiting_merge', { ...target, phase: 'merge' });
   const mergeRunning = observe([mergeWait], [development]);
-  assert.deepEqual(activeRoles(mergeRunning.quest), ['leader']);
+  assert.deepEqual(activeRoles(mergeRunning.quest), []);
   assert.deepEqual(activeRoles(mergeRunning.forge), []);
   const mergeResting = observe(
     [mergeWait],
@@ -4867,12 +4900,12 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     check,
   ]);
   assert.deepEqual(activeRoles(retry.quest), []);
-  assert.deepEqual(activeRoles(retry.forge), []);
+  assert.deepEqual(activeRoles(retry.forge), ['validator']);
   const unknown = observe(history, [
     development,
     { ...development, run_attempt: 2 },
   ]);
-  assert.deepEqual(activeRoles(unknown.quest), ['leader']);
+  assert.deepEqual(activeRoles(unknown.quest), []);
   assert.deepEqual(activeRoles(unknown.forge), []);
   const finished = {
     ...development,
@@ -4976,4 +5009,48 @@ test('manual PR roles require recorded coauthors, submitted reviews or CI', () =
     links,
   );
   assert.deepEqual(activeRoles(retried), []);
+
+  for (const conclusion of ['success', 'cancelled', 'timed_out']) {
+    const [ended] = makeForges(
+      commitTrail,
+      [manual],
+      [check, { ...check, run_attempt: 2, status: 'completed', conclusion }],
+      links,
+    );
+    assert.deepEqual(activeRoles(ended), []);
+    assert.equal(ended.partyCIActive, undefined);
+  }
+  for (const merged_at of [stamp, undefined]) {
+    const [closed] = makeForges(
+      commitTrail,
+      [{ ...manual, state: 'closed', merged_at }],
+      [check],
+      links,
+    );
+    assert.deepEqual(activeRoles(closed), []);
+  }
+
+  const push = {
+    ...check,
+    id: check.id + 1,
+    event: 'push',
+    head_branch: manual.head.ref,
+    pull_requests: [],
+  };
+  const sibling = { ...manual, number: manual.number + 1 };
+  const [unique] = makeForges(commitTrail, [manual], [push], links);
+  assert.deepEqual(activeRoles(unique), ['validator']);
+  const shared = makeForges(commitTrail, [manual, sibling], [push], links);
+  assert.deepEqual(shared.map(activeRoles), [[], []]);
+  const explicit = makeForges(
+    commitTrail,
+    [manual, sibling],
+    [push, check],
+    links,
+  );
+  assert.deepEqual(explicit.map(activeRoles), [['validator'], []]);
+  const partialIndex = indexPulls(commitTrail, [manual], [push], links, false);
+  assert.equal(partialIndex.get(manual.number)?.partyCI, false);
+  const namedIndex = indexPulls(commitTrail, [manual], [check], links, false);
+  assert.equal(namedIndex.get(manual.number)?.partyCI, true);
 });

@@ -929,10 +929,10 @@ test.describe('왕국 기본 표시', () => {
     const expectParties = async () => {
       await expect(issue).toBeVisible();
       await expect(issue.locator('.adventurer-party')).toHaveCount(0);
-      // This older checkpoint names an assignee but confirms no model work.
-      await expect(developing).toHaveAccessibleName(/파티장 · 실행 중/);
+      // This older checkpoint confirms participation but not the active role.
+      await expect(developing).toHaveAccessibleName(/파티장 · 대기/);
       await expect(developing).not.toHaveAccessibleName(/개발자 ·/);
-      await expect(developing.locator('.working-party-leader')).toBeVisible();
+      await expect(developing.locator('.resting-party-leader')).toBeVisible();
       await expect(developing.locator('.adventurer-glyph.active')).toHaveCount(
         0,
       );
@@ -1010,16 +1010,22 @@ test.describe('왕국 기본 표시', () => {
           },
         ];
         preview.stage = 'idle';
-        preview.partyRoles = running.partyRoles.filter(
-          ({ role }) => role !== 'developer',
-        );
+        preview.partyRoles = running.partyRoles
+          .filter(({ role }) => role !== 'developer')
+          .map((member) => ({
+            ...member,
+            active: member.role === 'validator' ? true : undefined,
+          }));
+        preview.partyCIActive = true;
         preview.recoveryBadge = {
           kind: 'preview',
           previewUrl: 'https://alpha-preview.vercel.app',
         };
         manual.partyRoles = [];
         manual.adventurers = running.adventurers;
-        issue.partyRoles = running.partyRoles;
+        issue.partyRoles = running.partyRoles.map(
+          ({ active: _, ...member }) => member,
+        );
         issue.issueRecoveryBadge = { kind: 'unverified' };
         await mockGitHub(page);
         await page.route('**/api/github?**', async (route) => {
@@ -1095,10 +1101,28 @@ test.describe('왕국 기본 표시', () => {
           ['leader', 'developer'],
           ['reviewer', 'validator'],
         ]);
-        for (const marker of [waiting, monster]) {
-          await expect(marker.locator('[data-active]')).toHaveCount(0);
-          await expect(marker.locator('.marker-running')).toHaveCount(0);
-        }
+        await expect(
+          waiting.locator('[data-party-role][data-active]'),
+        ).toHaveCount(1);
+        await expect(waiting).toHaveAccessibleName(
+          /검토자 · 대기 · 검증자 · 검증 중/,
+        );
+        await expect(monster.locator('[data-active]')).toHaveCount(0);
+        await expect(monster.locator('.marker-running')).toHaveCount(0);
+
+        await waiting.focus();
+        await waiting.press('Enter');
+        const previewDetail = page.getByRole('dialog', {
+          name: 'PR #12',
+          exact: true,
+        });
+        const previewParty = previewDetail.getByRole('region', {
+          name: '파티',
+        });
+        await expect(previewParty.getByText('검증자 · 검증 중')).toBeVisible();
+        await expect(previewParty.getByText('검토자 · 대기')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(previewDetail).toBeHidden();
         await expect(
           page
             .getByRole('button', { name: /^PR #13 · / })

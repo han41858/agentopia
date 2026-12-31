@@ -1,12 +1,7 @@
 import { summarizeActivity } from './activity.ts';
 import type { PullActivity } from './activity.ts';
-import { hasRunningPartyCI, indexPulls } from './pull-index.ts';
-import {
-  blocksPartyActivity,
-  latestWorkflowAttempts,
-  Party,
-  recordPullParticipants,
-} from './party.ts';
+import { indexPulls } from './pull-index.ts';
+import { Party, recordPullParticipants } from './party.ts';
 import { interruptedBadge, runIssue } from './model.ts';
 import type {
   Adventurer,
@@ -139,7 +134,6 @@ export function makeForges(
   const currentWork = new Map<number, Quest[]>();
   const partyWork = new Map<number, NonNullable<Quest['partyWork']>[]>();
   const partyHistory = new Map<number, Party>();
-  const latestAttempts = latestWorkflowAttempts(runs);
   for (const quest of quests) {
     for (const { number, members } of quest.partyHistory ?? []) {
       const history = partyHistory.get(number) ?? new Party();
@@ -311,11 +305,8 @@ export function makeForges(
       const contributions = (partyWork.get(pull.number) ?? []).filter(
         (entry) => entry.head === pull.head.sha,
       );
-      const active =
-        pull.state === 'open' &&
-        !pull.merged_at &&
-        !blocksPartyActivity(recoveryBadge);
-      for (const entry of contributions) party.include(entry.members, active);
+      const open = pull.state === 'open' && !pull.merged_at;
+      for (const entry of contributions) party.include(entry.members, open);
       party.include(partyHistory.get(pull.number)?.members ?? [], false);
       recordPullParticipants(party, pull, review);
       const namedAutomation = runs.some(
@@ -327,16 +318,13 @@ export function makeForges(
       if (namedAutomation) party.record('leader', 'github');
       if (ciHistory.some(automationRunParticipated))
         party.record('validator', 'github');
-      if (
-        active &&
-        !contributions.some((entry) => entry.blockCI) &&
-        hasRunningPartyCI(ciHistory, pull.head.sha, latestAttempts)
-      )
-        party.activate('validator');
+      const partyCIActive = index.get(pull.number)!.partyCI ? true : undefined;
+      if (partyCIActive) party.activate('validator');
       return {
         number: pull.number,
         head: pull.head.sha,
         partyRoles: party.members,
+        partyCIActive,
         title: pull.title,
         url: pull.html_url,
         draft: pull.draft,

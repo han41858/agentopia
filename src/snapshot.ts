@@ -239,12 +239,22 @@ function withObservation(
     }),
     forges: reportForges(report).map((pull) => {
       const old = oldPulls.get(pull.number);
+      const partyCIActive =
+        !failed &&
+        pull.head &&
+        !pull.cancelled &&
+        !pull.merged &&
+        !report.warnings.includes('Actions') &&
+        !report.warnings.includes('PR')
+          ? pull.partyCIActive
+          : undefined;
       const partyRoles = retainParty(
         pull.partyRoles,
         old?.partyRoles,
         !failed && !partial && !pullIds.has(pull.number),
+        partyCIActive,
       );
-      if (partyRoles) pull = { ...pull, partyRoles };
+      pull = { ...pull, partyRoles, partyCIActive };
       const sameHead = old && pull.head === old.head;
       if (
         !pull.cancelled &&
@@ -373,6 +383,7 @@ export function reportSnapshot(report: Report, previous?: Snapshot): Snapshot {
             )
             .map((pull) => ({
               ...pull,
+              partyCIActive: undefined,
               adventurers: pull.adventurers?.map(
                 ({ active: _, ...member }) => member,
               ),
