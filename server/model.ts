@@ -18,7 +18,7 @@ import {
 import type { PartyMember } from './party.ts';
 import {
   automationCommit,
-  checkpointHasPassedLocalCheck,
+  checkpointShowsLocalCheck,
   checkpointModelHistory,
   checkpointPartyRole,
   commonStages,
@@ -526,6 +526,7 @@ export function makeQuests(
     latestAttempts.get(run.id)?.run_attempt === run.run_attempt &&
     runningAttempt(run);
 
+  const pullsByNumber = new Map(pulls.map((pull) => [pull.number, pull]));
   const pullsByIssue = new Map<number, Pull[]>();
   for (const pull of pulls) {
     for (const number of index.get(pull.number)!.issues) {
@@ -1204,11 +1205,31 @@ export function makeQuests(
     // Roles are additive report data and do not drive existing badges.
     const party = new Party();
     const pullParty = new Party();
+    const partyPulls = new Map(issuePulls.map((item) => [item.number, item]));
+    // v3 uses Refs and an unsuffixed branch. A trusted checkpoint can
+    // associate its local PR for roles without changing issue linkage.
+    const engineBranch = `ai/issue-${issue.number}`;
+    for (const { state: previous } of checkpoints) {
+      if (previous.pullNumber === undefined) continue;
+      const item = pullsByNumber.get(previous.pullNumber);
+      if (
+        item?.head.ref === engineBranch &&
+        item.head.repo?.full_name.toLowerCase() === region.slug
+      )
+        partyPulls.set(item.number, item);
+    }
+    const partyCandidates = [...partyPulls.values()];
     const historyByPull = new Map(
-      issuePulls.map(({ number }) => [number, new Party()]),
+      partyCandidates.map(({ number }) => [number, new Party()]),
     );
+    const partyCheckpointPull =
+      state?.pullNumber === undefined
+        ? undefined
+        : partyPulls.get(state.pullNumber);
     const exactCheckpointPull =
-      checkpointPull?.head.sha === state?.head ? checkpointPull : undefined;
+      partyCheckpointPull?.head.sha === state?.head
+        ? partyCheckpointPull
+        : undefined;
     const checkpointRun = state && latestAttempts.get(state.runId);
     // Follow-ups can lack an issue number; only an exact checkpoint can
     // identify the phase of such a run, not a checkpoint from a prior attempt.
@@ -1218,7 +1239,7 @@ export function makeQuests(
     const phaseState =
       state && partyRun && stateMatchesRun(state, partyRun) ? state : undefined;
     const namedPulls = partyRun?.pull_requests.length
-      ? issuePulls.filter(
+      ? partyCandidates.filter(
           (item) =>
             referencesPull(partyRun, item) &&
             partyRun.head_sha === item.head.sha,
@@ -1227,18 +1248,25 @@ export function makeQuests(
     const namedWork = namedPulls.length === 1 ? namedPulls[0] : undefined;
     const priorWork =
       pendingRetry &&
-      issuePulls.find(
+      partyCandidates.find(
         (item) =>
           item.number === pendingRetry.pullNumber &&
           item.head.sha === pendingRetry.head,
       );
+    const reviewHeadPulls = state?.reviewInProgress
+      ? partyCandidates.filter(
+          (item) =>
+            item.state === 'open' &&
+            item.head.sha === state.reviewInProgress &&
+            (state.pullNumber === undefined ||
+              item.number === state.pullNumber),
+        )
+      : [];
     const partyPull = partyRun?.pull_requests.length
       ? namedWork
       : (exactCheckpointPull ??
         priorWork ??
-        (state?.reviewInProgress && headPulls.length === 1
-          ? headPulls[0]
-          : undefined));
+        (reviewHeadPulls.length === 1 ? reviewHeadPulls[0] : undefined));
     const partyCompletion = partyPull?.merged_at
       ? findCompletion(partyPull)
       : latestCompletion;
@@ -1248,7 +1276,7 @@ export function makeQuests(
       (partyCompletion && automationRunParticipated(partyCompletion))
     )
       party.record('leader', 'github');
-    for (const item of issuePulls) {
+    for (const item of partyCandidates) {
       if (index.get(item.number)!.ciHistory.some(automationRunParticipated))
         party.record('validator', 'github');
       recordPullParticipants(party, item, pullLinks.get(item.number));
@@ -1259,7 +1287,7 @@ export function makeQuests(
         const history = historyByPull.get(previous.pullNumber);
         if (history) recordCheckpointParty(history, previous);
       } else if (checkpointPartyRole(previous) === 'reviewer') {
-        const matches = issuePulls.filter(
+        const matches = partyCandidates.filter(
           ({ head }) => head.sha === previous.reviewInProgress,
         );
         const history =
@@ -1270,7 +1298,7 @@ export function makeQuests(
         previous.pullNumber === undefined
           ? undefined
           : historyByPull.get(previous.pullNumber);
-      if (checkpointHasPassedLocalCheck(comment.body)) {
+      if (checkpointShowsLocalCheck(comment.body)) {
         party.record('validator', 'github');
         history?.record('validator', 'github');
       }
@@ -1281,23 +1309,21 @@ export function makeQuests(
         party.record(role, provider, model);
         history?.record(role, provider, model);
       }
-      // Older records list no model calls. The recorded candidate, merged
-      // from the engine's own branch, still shows its developer's work even
-      // when the PR text did not link the issue.
+      // Older records can establish developer participation from their
+      // merged engine PR even when they do not list any model calls.
       const candidate =
+        previous.pullNumber === undefined
+          ? undefined
+          : partyPulls.get(previous.pullNumber);
+      if (
         previous.developer &&
         ['completed', 'merged'].includes(previous.status) &&
-        pulls.find(
-          (item) =>
-            item.number === previous.pullNumber &&
-            item.merged_at &&
-            item.head.ref === `ai/issue-${issue.number}`,
-        );
-      if (candidate) {
+        candidate?.merged_at &&
+        candidate.head.ref === engineBranch &&
+        candidate.head.repo?.full_name.toLowerCase() === region.slug
+      ) {
         party.record('developer', previous.developer);
-        const merged = historyByPull.get(candidate.number) ?? new Party();
-        merged.record('developer', previous.developer);
-        historyByPull.set(candidate.number, merged);
+        history?.record('developer', previous.developer);
       }
     }
 

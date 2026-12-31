@@ -216,9 +216,12 @@ export function checkpointModelHistory(comment: Comment, region: Region) {
 }
 
 // Read from a trusted checkpoint comment. This records participation only.
-export function checkpointHasPassedLocalCheck(body: string) {
-  return /^최근 보완 · validation · check_[a-z][a-z0-9_-]* · passed\r?$/m.test(
-    body,
+export function checkpointShowsLocalCheck(body: string) {
+  return (
+    /^최근 보완 · validation · check_[a-z][a-z0-9_-]* · passed\r?$/m.test(
+      body,
+    ) ||
+    /^전체 보완 [^\r\n]* · 로컬 검사 보완 [1-9]\d*회(?:[ (]|\r?$)/m.test(body)
   );
 }
 

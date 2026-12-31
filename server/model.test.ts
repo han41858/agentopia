@@ -4420,8 +4420,20 @@ test('passed local checks preserve resting validators after the checkpoint advan
   };
   const resting = { role: 'validator', providers: [{ service: 'github' }] };
   assert.deepEqual(validators(checkpoint), [resting, resting, undefined]);
+  const repairSummary =
+    '전체 보완 3/6회 · 리뷰 반영 1회 · 로컬 검사 보완 2회 (build 1회, ui-test 1회) · 수동 CI 보완 0/1회 (별도)';
+  assert.deepEqual(
+    validators({ ...target, body: [repairSummary, target.body].join('\n\n') }),
+    [resting, resting, undefined],
+  );
   for (const record of [
     target,
+    {
+      ...target,
+      body: [repairSummary.replace('보완 2회', '보완 0회'), target.body].join(
+        '\n\n',
+      ),
+    },
     { ...checkpoint, user: { login: 'contributor' } },
     {
       ...checkpoint,
@@ -4438,6 +4450,87 @@ test('passed local checks preserve resting validators after the checkpoint advan
   ]) {
     assert.deepEqual(validators(record), [undefined, undefined, undefined]);
   }
+});
+
+test('trusted engine Refs PRs carry party roles without adding an issue link', () => {
+  const refs = {
+    ...pull,
+    body: 'Refs #2',
+    head: { ...pull.head, ref: 'ai/issue-2' },
+  };
+  const review = comment(2, 'reviewing', {
+    phase: 'review',
+    pullNumber: refs.number,
+    reviewer: 'codex',
+    model: 'gpt-6.1-terra',
+  });
+  const summary =
+    '모델 구성 adaptive · 최초 개발 gpt-6.2-sol (3회) · 독립 리뷰 gpt-6.1-terra (2회)';
+  const observe = (
+    target: Pull,
+    record = review,
+    workflow = run(2),
+    state = 'open',
+  ) => {
+    const [quest] = makeQuests(
+      commitTrail,
+      [{ ...issue(2), state }],
+      [target],
+      [workflow],
+      [record],
+      new Map(),
+      [],
+    );
+    const [forge] = makeForges(commitTrail, [target], [workflow], new Map(), [
+      quest,
+    ]);
+    assert.equal(quest.currentWorkPull, undefined);
+    assert.equal(forge.issues?.length ?? 0, 0);
+    return { quest, forge };
+  };
+  const active = observe(refs);
+  assert.deepEqual(activeRoles(active.quest), ['reviewer']);
+  assert.deepEqual(activeRoles(active.forge), ['reviewer']);
+  for (const inactive of [
+    observe({ ...refs, head: { ...refs.head, sha: 'b'.repeat(40) } }),
+    observe(refs, review, run(2, { run_attempt: 2 })),
+  ]) {
+    assert.deepEqual(activeRoles(inactive.forge), []);
+  }
+  for (const unrelated of [
+    observe({ ...refs, number: 21 }),
+    observe({ ...refs, head: { ...refs.head, ref: 'ai/issue-3' } }),
+    observe({
+      ...refs,
+      head: { ...refs.head, repo: { full_name: 'contributor/commit-trail' } },
+    }),
+    observe(refs, { ...review, user: { login: 'contributor' } }),
+  ]) {
+    assert.equal(
+      unrelated.forge.partyRoles?.some(({ role }) => role === 'reviewer'),
+      false,
+    );
+  }
+
+  const completed = comment(2, 'completed', {
+    pullNumber: refs.number,
+    phase: 'completion',
+  });
+  const { forge } = observe(
+    { ...refs, state: 'closed', merged_at: stamp },
+    { ...completed, body: [summary, completed.body].join('\n\n') },
+    run(2, { status: 'completed', conclusion: 'success' }),
+    'closed',
+  );
+  assert.deepEqual(activeRoles(forge), []);
+  assert.deepEqual(
+    forge.partyRoles?.find(({ role }) => role === 'developer')?.providers,
+    [{ service: 'codex', models: ['gpt-6.2-sol'] }, { service: 'claude' }],
+  );
+  assert.deepEqual(
+    forge.partyRoles?.find(({ role }) => role === 'reviewer')?.providers,
+    [{ service: 'codex', models: ['gpt-6.1-terra'] }],
+  );
 });
 
 test('role activity follows the working phase, attempt and PR HEAD', () => {
