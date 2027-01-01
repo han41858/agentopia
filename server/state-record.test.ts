@@ -99,6 +99,43 @@ test('common engine HTTP reasons retain the issue state', () => {
   }
 });
 
+test('check failure codes preserve the original identifier', () => {
+  for (const reasonCode of ['check_ui-test', 'check_ui_test']) {
+    const state = readState(
+      comment({ common: { ...common, status: 'failed', reasonCode } }),
+      region,
+    );
+    assert.equal(state?.status, 'failed');
+    assert.equal(state?.reasonCode, reasonCode);
+  }
+});
+
+test('check failure compatibility rejects malformed codes and untrusted authors', () => {
+  for (const reasonCode of [
+    'provider-timeout',
+    'check-ui-test',
+    'check_-ui',
+    'check_ui--test',
+    'check_ui-',
+    'check_ui-test/extra',
+    'check_UI-test',
+  ]) {
+    const record = comment({
+      common: { ...common, status: 'failed', reasonCode },
+    });
+    assert.deepEqual(
+      classifyState(record, region),
+      { kind: 'unsupported', issue: 436 },
+      reasonCode,
+    );
+  }
+  const untrusted = comment(
+    { common: { ...common, status: 'failed', reasonCode: 'check_ui-test' } },
+    { user: { login: 'guest' } },
+  );
+  assert.equal(classifyState(untrusted, region), undefined);
+});
+
 test('a valid common object is read on its own', () => {
   const full = {
     ...common,

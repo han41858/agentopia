@@ -163,6 +163,7 @@ PR 검사는 현재 HEAD와 연결된 `pull_request`·`push` 워크플로 실행
 | 미지원 | `common` 키가 없거나, 있으나 신형 조건을 충족하지 않음                                            | 기록을 해석하지 않고 GitHub Actions 실행 상태만 표시합니다.         |
 
 - 필수 필드는 `version`, `issue`, `status`, `runId`, `attempt`, `updatedAt`입니다. `status`가 `needs_human`·`failed`·`stopped`·`ci_failed`이면 `reasonCode`도 있어야 합니다.
+- 이전 공통 엔진이 남긴 검사 실패 사유도 읽을 수 있도록 `reasonCode`의 `check_` 뒤 검사 식별자에는 하이픈을 허용합니다. 예를 들어 `check_ui-test`와 `check_ui_test`를 모두 원문 그대로 읽습니다. 다른 사유 코드나 필드의 형식은 바뀌지 않습니다.
 - `common.issue`가 댓글이 달린 이슈와 다르거나 `common.status`가 아래 표에 없는 값이면 미지원으로 처리합니다.
 - `common` 키가 없는 기록은 최상위에 `issue`·`runId`·`status`가 있어도 읽지 않습니다. 최상위 `issue`가 댓글이 달린 이슈와 같으면 미지원으로 처리하고, 다르면 상태 기록으로 보지 않습니다.
 - 미지원 기록이 있으면 같은 이슈에서 그보다 먼저 수정된 기록은 현재 상태로 쓰지 않습니다. 그 뒤에 수정된 읽을 수 있는 기록은 다시 사용합니다.

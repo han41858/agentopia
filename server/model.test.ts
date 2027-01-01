@@ -4931,6 +4931,32 @@ test('role activity follows the working phase, attempt and PR HEAD', () => {
     ]);
   }
   assert.deepEqual(rolesOf(reopenedPage.sibling), []);
+  const reason = '로컬 UI 검사가 실패했습니다.';
+  for (const [status, stage, badgeKind] of [
+    ['failed', 'failed', 'failed'],
+    ['needs_human', 'attention', 'stopped'],
+  ] as const) {
+    const { quest, forge, sibling } = observe(
+      [summarized(summary, status, { reasonCode: 'check_ui-test', reason })],
+      [development],
+    );
+    assert.equal(quest.automationStatus?.status, status);
+    assert.equal(quest.stage, stage);
+    assert.equal(quest.pullRecovery?.badge.kind, badgeKind);
+    assert.equal(quest.pullRecovery?.badge.reason, reason);
+    assert.deepEqual(
+      quest.partyRoles?.find(({ role }) => role === 'leader'),
+      {
+        role: 'leader',
+        providers: [{ service: 'github' }],
+      },
+    );
+    for (const item of [quest, forge]) {
+      assert.deepEqual(rolesOf(item), rolesOf(reopenedPage.quest));
+      assert.deepEqual(activeRoles(item), []);
+    }
+    assert.deepEqual(rolesOf(sibling), []);
+  }
   // Planned, uncalled and unanswered steps, and other authors, prove nothing.
   for (const unproven of [
     summarized('모델 구성 adaptive'),
