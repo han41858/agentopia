@@ -38,6 +38,7 @@ import {
   refreshBudgetKeys,
 } from './refresh-coordination.ts';
 import { settingsKey } from './settings.ts';
+import { isInstalledApp } from './world-url.ts';
 import {
   activeStages,
   failedReportSnapshot,
@@ -103,7 +104,7 @@ export function useRegionRefresh({
   refreshInterval: number;
   refresh: RefObject<(() => void) | null>;
   refreshJobs: RefObject<RefreshJobs>;
-  setLoading: Dispatch<SetStateAction<boolean>>;
+  setLoading: Dispatch<SetStateAction<boolean | 'quota'>>;
   setDocumentVisible: Dispatch<SetStateAction<boolean>>;
   setProgress: Dispatch<SetStateAction<RefreshProgress | undefined>>;
   setRefreshUsage: Dispatch<SetStateAction<RefreshUsage | undefined>>;
@@ -135,6 +136,9 @@ export function useRegionRefresh({
     let quotaWaitFrom: number | undefined;
     let quotaRetryAt = 0;
     let quotaRetryDelay = 15_000;
+    let previousVisible: boolean | undefined =
+      document.visibilityState === 'visible' ? true : undefined;
+    let resumeListsPending = false;
 
     function cost(slug: string, force = false) {
       const job = jobs.get(slug);
@@ -173,7 +177,7 @@ export function useRegionRefresh({
       resources: NonNullable<RefreshPlan['check']>['resources'],
     ) {
       running++;
-      setLoading(true);
+      setLoading('quota');
       const signal = lifecycle.signal;
       try {
         const reading = await requestRefreshQuota(
@@ -355,6 +359,7 @@ export function useRegionRefresh({
                 canSpend(quotas, cost(slug, true), now),
                 false,
                 plan,
+                true,
               );
           setLoading(false);
           return;
@@ -395,7 +400,7 @@ export function useRegionRefresh({
                   .filter((slug) => canSpend(quotas, cost(slug), now))
                   .slice(0, 1)
               : candidates;
-          return () => syncBatch(batch, false, true, plan);
+          return () => syncBatch(batch, false, true, plan, true);
         }
         const added = members.filter((slug) => !jobs.has(slug));
         if (added.length && plan.mode === 'normal')
@@ -439,9 +444,11 @@ export function useRegionRefresh({
       force: boolean,
       fullRound: boolean,
       plan: RefreshPlan,
+      automatic = false,
     ) {
       running++;
       const cycle = lifecycle.signal;
+      let revalidateLists: boolean | undefined;
       const probe = state.rateLimit;
       if (fullRound) previousPlan = plan;
       const scopes = batch.map((slug) => slugs.get(slug)!);
@@ -478,13 +485,25 @@ export function useRegionRefresh({
             wave.push({ slug, scope, estimate });
           }
           if (!wave.length) break;
+          // Consume only when the first budget-approved wave will send reports.
+          if (revalidateLists === undefined) {
+            revalidateLists = automatic && resumeListsPending;
+            if (revalidateLists) resumeListsPending = false;
+          }
           const allowRecovery = () =>
             state.rateLimit === probe &&
             mode === 'normal' &&
             canSpend(quotas, addCost(reserved, reserved), Date.now());
           const settled = await Promise.allSettled(
             wave.map(({ slug, scope }) =>
-              sync(slug, waveForce, scope, mode, allowRecovery),
+              sync(
+                slug,
+                waveForce,
+                scope,
+                mode,
+                allowRecovery,
+                revalidateLists,
+              ),
             ),
           );
           if (cycle.aborted) return;
@@ -584,6 +603,7 @@ export function useRegionRefresh({
       controller: AbortController,
       mode: RefreshPlan['mode'],
       allowRecovery: () => boolean,
+      revalidateLists = false,
     ) {
       const probe = state.rateLimit;
       const previous = jobs.get(slug);
@@ -630,6 +650,7 @@ export function useRegionRefresh({
         }, refreshTimeout);
         const params = new URLSearchParams({ repo: slug, measure: 'refresh' });
         if (force) params.set('refresh', '1');
+        if (revalidateLists) params.set('revalidateLists', '1');
         if (economy && token) params.set('economy', '1');
         if (limited) params.set('limited', '1');
         if (checkBranches) params.set('branches', '1');
@@ -835,7 +856,12 @@ export function useRegionRefresh({
       );
     }
     function syncWindow() {
-      setDocumentVisible(document.visibilityState === 'visible');
+      const visible = document.visibilityState === 'visible';
+      if (visible && previousVisible === false && isInstalledApp())
+        resumeListsPending = true;
+      // An initially hidden document has not yet returned from the background.
+      if (visible || previousVisible !== undefined) previousVisible = visible;
+      setDocumentVisible(visible);
       syncPresence();
       schedule();
     }
@@ -844,6 +870,8 @@ export function useRegionRefresh({
       else if (refreshBudgetKeys.some((key) => key === event.key)) schedule();
     }
     function suspend() {
+      if (previousVisible && document.visibilityState === 'hidden')
+        previousVisible = false;
       coordination.setActive(false);
       window.clearTimeout(timer);
       lifecycle.abort();

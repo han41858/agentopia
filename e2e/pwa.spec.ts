@@ -658,6 +658,158 @@ test.describe('일반 탭과 설치 앱의 갱신 조율', () => {
     await page.clock.pauseAt(new Date(time.getTime() + 1_000));
   }
 
+  async function setVisibility(page: Page, visible: boolean) {
+    await page.evaluate((visible) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: visible ? 'visible' : 'hidden',
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+      if (visible) window.dispatchEvent(new Event('focus'));
+    }, visible);
+  }
+
+  for (const [mode, elapsed] of [
+    ['설치 앱', 30_000],
+    ['iOS 설치 앱', 100_000],
+    ['일반 탭', 100_000],
+  ] as const) {
+    test(`복귀 시 공통 갱신 시각과 목록 재검증 일회성을 지킨다: ${mode}`, async ({
+      page,
+    }) => {
+      if (mode !== '일반 탭')
+        await emulateInstalledApp(page, mode === 'iOS 설치 앱');
+      await pauseClock(page);
+      const github = await mockGitHub(page);
+      const queries = () => github.queries('report');
+      await page.goto(`/?repo=${empty}&repo=~${alpha}`);
+      await expect.poll(queries).toHaveLength(1);
+      await settled(page);
+      expect(queries()[0].revalidateLists).toBeUndefined();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await setVisibility(page, false);
+      await page.clock.fastForward(elapsed);
+      expect(queries()).toHaveLength(1);
+      await setVisibility(page, true);
+      if (elapsed < 60_000) {
+        await page.clock.fastForward(59_999 - elapsed);
+        expect(queries()).toHaveLength(1);
+        await page.clock.fastForward(1);
+      }
+      await expect.poll(queries).toHaveLength(2);
+      await settled(page);
+      expect(queries()[1].revalidateLists).toBe(
+        mode === '일반 탭' ? undefined : '1',
+      );
+      expect(queries()[1].refresh).toBeUndefined();
+      await page.clock.fastForward(89_999);
+      expect(queries()).toHaveLength(2);
+      await page.clock.fastForward(1);
+      await expect.poll(queries).toHaveLength(3);
+      expect(queries()[2].revalidateLists).toBeUndefined();
+      expect(queries().every(({ repo }) => repo === empty)).toBe(true);
+    });
+  }
+
+  test('다른 창의 갱신이 끝날 때까지 복귀 재검증을 보류한다', async ({
+    page,
+    context,
+  }) => {
+    await emulateInstalledApp(page);
+    await pauseClock(page);
+    const github = await mockGitHub(page);
+    const queries = () => github.queries('report');
+    await page.goto(`/?repo=${empty}`);
+    await expect.poll(queries).toHaveLength(1);
+    await settled(page);
+    await setVisibility(page, false);
+    await page.clock.fastForward(60_000);
+
+    const peer = await context.newPage();
+    await mockGitHub(peer);
+    await peer.goto('/?repo=');
+    await peer.evaluate(
+      () =>
+        new Promise<void>((acquired) => {
+          void navigator.locks.request(
+            'agentopia.refresh-round:anonymous',
+            () => {
+              acquired();
+              return new Promise<void>(() => {});
+            },
+          );
+        }),
+    );
+    await setVisibility(page, true);
+    await expect(page.locator('.refresh-button')).toHaveAccessibleDescription(
+      /다음 자동 갱신까지 약 1초/,
+    );
+    expect(queries()).toHaveLength(1);
+    await peer.close();
+    await page.clock.fastForward(1_000);
+    await expect.poll(queries).toHaveLength(2);
+    expect(queries()[1].revalidateLists).toBe('1');
+  });
+
+  test('한도 확인 중 안내를 구분하고 다음 리포트에 복귀 재검증을 적용한다', async ({
+    page,
+  }) => {
+    await emulateInstalledApp(page);
+    await pauseClock(page);
+    await mockGitHub(page);
+    const reset = Date.parse('2026-12-01T00:01:01Z') / 1000;
+    const reports: (string | null)[] = [];
+    let finishCheck!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      finishCheck = resolve;
+    });
+    await page.route('**/api/github?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.has('quota')) {
+        await hold;
+        return route.fulfill({
+          json: { core: { limit: 1000, remaining: 1000, reset: reset + 3600 } },
+        });
+      }
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      reports.push(params.get('revalidateLists'));
+      return route.fulfill({
+        headers:
+          reports.length === 1
+            ? {
+                'X-Agentopia-GitHub-Usage': JSON.stringify({
+                  core: { limit: 1000, remaining: 0, reset },
+                  refresh: { consumed: 4 },
+                }),
+              }
+            : {},
+        json: emptyReport,
+      });
+    });
+    await page.goto(`/?repo=${empty}`);
+    await expect.poll(() => reports).toEqual([null]);
+    await settled(page);
+    const button = page.getByRole('button', { name: '새로 고침' });
+    try {
+      await setVisibility(page, false);
+      await page.clock.fastForward(30_000);
+      await setVisibility(page, true);
+      await page.clock.fastForward(30_000);
+      await expect(button).toHaveAttribute('title', 'GitHub API 한도 확인 중');
+      await expect(button).toHaveAccessibleDescription(
+        'GitHub API 한도 확인 중',
+      );
+      expect(reports).toEqual([null]);
+    } finally {
+      finishCheck();
+    }
+    await settled(page);
+    await page.clock.fastForward(89_999);
+    expect(reports).toEqual([null]);
+    await page.clock.fastForward(1);
+    await expect.poll(() => reports).toEqual([null, '1']);
+  });
+
   for (const action of ['닫기', '숨기기', '동결', '활성 유지', '미지원']) {
     test(`활성 화면 우선 갱신과 독립 월드의 조회 복구: ${action}`, async ({
       page,

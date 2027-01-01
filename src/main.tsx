@@ -228,7 +228,8 @@ function App() {
     [],
   );
   const refresh = useRef<(() => void) | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [refreshActivity, setLoading] = useState<boolean | 'quota'>(false);
+  const loading = Boolean(refreshActivity);
   const [documentVisible, setDocumentVisible] = useState(
     () => document.visibilityState === 'visible',
   );
@@ -667,9 +668,10 @@ function App() {
     !loading && progress
       ? `${progress.retry ? '다음 재시도' : '다음 자동 갱신'}까지 약 ${remaining}초`
       : undefined;
-  const refreshDescription = [refreshMessages[refreshStatus], waitMessage]
-    .filter(Boolean)
-    .join(' ');
+  const refreshDescription =
+    refreshActivity === 'quota'
+      ? 'GitHub API 한도 확인 중'
+      : [refreshMessages[refreshStatus], waitMessage].filter(Boolean).join(' ');
   const refreshFill = refreshRegions.length > 0 && !loading && progress && (
     <span
       className="refresh-fill"

@@ -85,8 +85,10 @@ function isRefreshCacheRequest(
         'measure',
         'branches',
         'refresh',
+        'revalidateLists',
         'history',
         'economy',
+        'limited',
         'backlog',
         'branchRetry',
       ].includes(key),
@@ -203,6 +205,7 @@ async function loadReportRoute(
         force,
         branches ? url.searchParams.get('branchRetry') : null,
         deferOptional,
+        url.searchParams.get('revalidateLists') === '1',
       )
     : undefined;
   const loadBranches = () =>

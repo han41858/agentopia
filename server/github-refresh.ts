@@ -14,12 +14,14 @@ export function newRefreshRound(
   force: boolean,
   branchRetry: string | null,
   deferOptional = false,
+  revalidateLists = false,
 ) {
   return {
     repo,
     force,
     branchRetry,
     deferOptional,
+    revalidateLists,
     periods: refreshPeriods(saving),
     commentsChanged: false,
     branchesChanged: false,
@@ -44,7 +46,7 @@ export function refreshResourceTtl(
     return force || authenticated ? 0 : periods.actions;
   }
   if (path === issuesPath || path === allPulls || path === openPulls)
-    return force ? 0 : periods.lists;
+    return force || round.revalidateLists ? 0 : periods.lists;
   if (path === '/') return force || retryList ? 0 : periods.repository;
   if (
     path === '/branches?per_page=100' ||
