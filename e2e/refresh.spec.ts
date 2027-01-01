@@ -2601,6 +2601,9 @@ test('제한 상태에서 시작하지 않은 왕국을 연기하고 다음 회�
   const time = new Date('2026-11-22T03:00:00Z');
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true });
+  });
   await mockGitHub(page);
   await seedSettings(page, [alpha, empty, added], 'world');
   const reports: string[] = [];
@@ -2631,6 +2634,16 @@ test('제한 상태에서 시작하지 않은 왕국을 연기하고 다음 회�
   await usage.hover();
   await expect(page.getByRole('tooltip')).toContainText('왕국 순환');
   await expect(page.getByRole('tooltip')).toContainText('288초');
+  await page.evaluate(() => {
+    for (const value of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    window.dispatchEvent(new Event('focus'));
+  });
   await page.getByRole('button', { name: '새로 고침' }).click();
   await page.clock.fastForward(287_000);
   expect(reports).toHaveLength(2);
@@ -2639,6 +2652,7 @@ test('제한 상태에서 시작하지 않은 왕국을 연기하고 다음 회�
   await settled(page);
   expect(new Set(reports)).toEqual(new Set([alpha, empty, added]));
   expect(limitedQueries).toHaveLength(1);
+  expect(limitedQueries[0].get('revalidateLists')).toBe('1');
   expect(limitedQueries[0].has('branches')).toBe(false);
   expect(limitedQueries[0].get('history')).toBe('cached');
 });

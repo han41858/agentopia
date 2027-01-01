@@ -258,13 +258,18 @@ export function resetPwaWorldAuthorization(token: string) {
   }
 }
 
+export function isInstalledApp() {
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
 export function initializeWorld(): GitHubSettings {
   cleanWorldAddress();
   const token = readToken();
   const params = new URLSearchParams(location.search);
-  const installed =
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const installed = isInstalledApp();
   const explicit = installed
     ? hasWorldConfiguration(params)
     : params.has('repo') || params.has('mode');

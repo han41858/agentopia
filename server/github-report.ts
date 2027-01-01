@@ -801,6 +801,7 @@ export function regionReport(
   if (!includeHistory) return getReport(region, undefined, force, false);
   if (
     cached &&
+    !refreshRound.getStore()?.revalidateLists &&
     (cached.pending || (!force && now - cached.requestedAt < publicReportTtl))
   ) {
     observeGitHub(

@@ -202,6 +202,114 @@ test('auxiliary ticket entries revalidate checkpoints and expire preview checks'
   assert.equal(calls.get(preview), null);
 });
 
+test('resume revalidates fresh lists without forcing other report resources', async (t) => {
+  let now = 1_800_000_000_000;
+  let version = 1;
+  t.mock.method(Date, 'now', () => now);
+  const calls = new Map<string, string | null>();
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init: RequestInit) => {
+      const { pathname } = new URL(input);
+      const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/, '');
+      const base = 'https://github.com' + pathname.slice(6, -path.length);
+      const etag = new Headers(init.headers).get('if-none-match');
+      calls.set(path, etag);
+      const tag =
+        path === '/issues' || path === '/pulls' ? `"${version}"` : '"stable"';
+      if (etag === tag) return new Response(null, { status: 304 });
+      const bodies: Record<string, unknown> = {
+        '/issues': [
+          {
+            number: 1,
+            title: `Issue ${version}`,
+            html_url: `${base}/issues/1`,
+            state: 'open',
+            comments: 1,
+            labels: [],
+          },
+        ],
+        '/pulls': [
+          {
+            number: 2,
+            title: `Pull ${version}`,
+            html_url: `${base}/pull/2`,
+            body: 'Closes #1',
+            state: 'closed',
+            head: { ref: 'topic', sha: 'fixture' },
+          },
+        ],
+        '/actions/runs': { workflow_runs: [] },
+        '/issues/comments': [],
+        '/releases': [],
+        '/tags': [],
+      };
+      assert.ok(path in bodies, `Unexpected request: ${path}`);
+      return Response.json(bodies[path], { headers: { etag: tag } });
+    },
+  );
+
+  for (const [mode, authorization] of [
+    ['public', undefined],
+    ['normal', 'Bearer resume_fixture'],
+    ['limited', 'Bearer resume_fixture'],
+  ] as const) {
+    version = 1;
+    const repo = `example/resume-${mode}`;
+    let ticket = authorization ? '' : undefined;
+    async function load(revalidateLists = false) {
+      calls.clear();
+      const url = new URL('https://app.test/api/github');
+      url.search = new URLSearchParams({
+        repo,
+        measure: 'refresh',
+        history: 'cached',
+        ...(mode === 'limited' ? { economy: '1', limited: '1' } : {}),
+        ...(revalidateLists ? { revalidateLists: '1' } : {}),
+      }).toString();
+      const response = await githubResponse(
+        url,
+        ticket ? 'POST' : 'GET',
+        authorization,
+        ticket,
+      );
+      assert.equal(response.status, 200);
+      const report = JSON.parse(response.body);
+      assert.deepEqual(report.warnings, []);
+      if (authorization) {
+        assert.ok(report.refreshTicket);
+        ticket = report.refreshTicket;
+      }
+      return report;
+    }
+
+    const first = await load();
+    now += 1_000;
+    await load();
+    const ordinary = authorization ? ['/actions/runs'] : [];
+    assert.deepEqual([...calls.keys()], ordinary);
+    const expected = [...ordinary, '/issues', '/pulls'].sort();
+    const reused = await load(true);
+    assert.deepEqual([...calls.keys()].sort(), expected);
+    assert.equal(calls.get('/issues'), '"1"');
+    assert.equal(calls.get('/pulls'), '"1"');
+    assert.deepEqual(reused.quests, first.quests);
+
+    version++;
+    now += 1_000;
+    const updated = await load(true);
+    assert.deepEqual([...calls.keys()].sort(), expected);
+    assert.equal(calls.get('/issues'), '"1"');
+    assert.equal(calls.get('/pulls'), '"1"');
+    assert.equal(updated.quests[0].title, 'Issue 2');
+    assert.equal(updated.quests[0].pulls[0].title, 'Pull 2');
+    const next = await load();
+    assert.deepEqual([...calls.keys()], ordinary);
+    assert.deepEqual(next.quests, updated.quests);
+  }
+});
+
 test('authenticated reports reuse slow lists and refresh activity on change or expiry', async (t) => {
   let now = 1_800_000_000_000;
   t.mock.method(Date, 'now', () => now);
