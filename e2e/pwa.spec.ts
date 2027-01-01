@@ -728,25 +728,48 @@ test.describe('일반 탭과 설치 앱의 갱신 조율', () => {
     const peer = await context.newPage();
     await mockGitHub(peer);
     await peer.goto('/?repo=');
+    const lockName = 'agentopia.refresh-round:anonymous';
     await peer.evaluate(
-      () =>
+      (name) =>
         new Promise<void>((acquired) => {
           void navigator.locks.request(
-            'agentopia.refresh-round:anonymous',
-            () => {
-              acquired();
-              return new Promise<void>(() => {});
-            },
+            name,
+            () =>
+              new Promise<void>((release) => {
+                window.addEventListener(
+                  'release-refresh-lock',
+                  () => release(),
+                  {
+                    once: true,
+                  },
+                );
+                acquired();
+              }),
           );
         }),
+      lockName,
     );
     await setVisibility(page, true);
     await expect(page.locator('.refresh-button')).toHaveAccessibleDescription(
       /다음 자동 갱신까지 약 1초/,
     );
     expect(queries()).toHaveLength(1);
-    await peer.close();
-    await page.clock.fastForward(1_000);
+
+    await peer.evaluate(() =>
+      window.dispatchEvent(new Event('release-refresh-lock')),
+    );
+    // Browser lock release is asynchronous and independent of the fake clock.
+    await expect
+      .poll(() =>
+        page.evaluate(async (name) => {
+          const { held } = await navigator.locks.query();
+          return held?.some((lock) => lock.name === name) ?? false;
+        }, lockName),
+      )
+      .toBe(false);
+    await page.clock.fastForward(999);
+    expect(queries()).toHaveLength(1);
+    await page.clock.fastForward(1);
     await expect.poll(queries).toHaveLength(2);
     expect(queries()[1].revalidateLists).toBe('1');
   });
