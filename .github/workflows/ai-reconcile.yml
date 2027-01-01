@@ -30,7 +30,7 @@ jobs:
          (github.event.workflow_run.head_branch == github.event.repository.default_branch &&
           (github.event.workflow_run.conclusion == 'success' ||
            github.event.workflow_run.conclusion == 'failure')))))
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 15
     environment: ai-development
     permissions:
@@ -41,7 +41,7 @@ jobs:
       deployments: read
     steps:
       - name: 대기 또는 중단된 이슈 재확인
-        uses: han41858/ai-dev-workflows@89cd99b3f1d6d9b1e6ee3705052166707f71a5fb7ce6e8e05235fd3c3ee91238
+        uses: han41858/ai-dev-workflows@bf8b79765a2ba76d7cba172822cabb4f6e76c8ad5632585a2c5acc2dd663ed77
         with:
           stage: v3-reconcile
         env:
