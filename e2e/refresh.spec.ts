@@ -1215,6 +1215,90 @@ for (const [mode, base] of [
   });
 }
 
+for (const { count, mode, width, busy } of [
+  { count: 1, mode: 'world', width: 390, busy: 0 },
+  { count: 5, mode: 'simple', width: 1280, busy: 0 },
+  { count: 10, mode: 'world', width: 1280, busy: 1 },
+  { count: 20, mode: 'simple', width: 390, busy: 1 },
+  { count: 30, mode: 'world', width: 1280, busy: 30 },
+] as const) {
+  test(`활성 왕국 ${count}개의 최초·자동·수동 공통 갱신 (${mode}, ${width}px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const time = new Date('2026-11-22T03:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1_000));
+    await page.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'visible',
+      });
+    });
+
+    const repos = Array.from(
+      { length: count },
+      (_, index) => `fixture/kingdom-${String(index).padStart(2, '0')}`,
+    );
+    const dormant = 'fixture/sleeping';
+    const calls: { repo: string; forced: boolean }[] = [];
+    await mockGitHub(page);
+    await page.route('**/api/github?**', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const repo = params.get('repo') ?? '';
+      expect(repo).not.toBe(dormant);
+      if (params.get('measure') !== 'refresh') return route.fallback();
+      calls.push({ repo, forced: params.has('refresh') });
+      if (repos.indexOf(repo) >= 0 && repos.indexOf(repo) < busy) {
+        const report: Report = {
+          ...emptyReport,
+          quests: [
+            {
+              number: 1,
+              title: '진행 중인 과제',
+              url: `https://github.com/${repo}/issues/1`,
+              stage: 'developing',
+              state: 'open',
+              pulls: [],
+              runs: [],
+            },
+          ],
+        };
+        return route.fulfill({ json: report });
+      }
+      return route.fulfill({ json: emptyReport });
+    });
+
+    const query = new URLSearchParams({ mode });
+    for (const repo of [...repos, `~${dormant}`]) query.append('repo', repo);
+    await page.goto(`/?${query}`);
+
+    const expectRound = async (round: number, forced: boolean) => {
+      await expect.poll(() => calls.length).toBe(round * count);
+      await settled(page);
+      const batch = calls.slice((round - 1) * count);
+      expect(batch.map(({ repo }) => repo).sort()).toEqual(repos);
+      expect(batch.every((call) => call.forced === forced)).toBe(true);
+    };
+
+    await expectRound(1, false);
+    const fill = page.locator(
+      width === 390
+        ? '.header-bookmark .refresh-fill'
+        : '.refresh-button .refresh-fill',
+    );
+    await expect(fill).toHaveCSS('animation-duration', '60s');
+    await page.clock.fastForward(59_999);
+    expect(calls).toHaveLength(count);
+    await page.clock.fastForward(1);
+    await expectRound(2, false);
+    if (width === 390)
+      await page.getByRole('button', { name: '상단 도구 열기' }).click();
+    await page.getByRole('button', { name: '새로 고침' }).click();
+    await expectRound(3, true);
+  });
+}
+
 test('편집 목록을 저장해도 유지한 왕국의 진행 중인 조회를 다시 시작하지 않는다', async ({
   page,
 }) => {
